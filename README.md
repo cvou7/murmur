@@ -1,91 +1,120 @@
 <p align="center">
-  <img src="app/src-tauri/icons/128x128.png" alt="" width="96">
+  <img src="app/src-tauri/icons/128x128@2x.png" alt="" width="128">
 </p>
 
 <h1 align="center">Murmur</h1>
 
 <p align="center">
-  <b>Your music files, YouTube Music and SoundCloud in one player.</b><br>
-  Free and open source, for Windows.
+  <b>Your music files, YouTube Music and SoundCloud in one player.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/cvou7/murmur/releases/latest"><img src="https://img.shields.io/github/v/release/cvou7/murmur?label=release&color=ec4f8a" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-11-0078d4" alt="Windows 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3da639" alt="License: GPL 3.0 or later"></a>
+  <img src="https://img.shields.io/badge/account-not%20needed-555" alt="No account needed">
 </p>
 
 <p align="center">
   <a href="https://github.com/cvou7/murmur/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
-  <a href="docs/getting-started.md">Getting started</a>
+  <a href="#highlights">Highlights</a>
   &nbsp;·&nbsp;
-  <a href="docs/faq.md">Questions and problems</a>
+  <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
-  <a href="CHANGELOG.md">What's in it</a>
-  &nbsp;·&nbsp;
-  <a href="docs/DEVELOPMENT.md">Build it yourself</a>
+  <a href="#documentation">Documentation</a>
 </p>
+
+Murmur is a desktop music player for the library you already have and for everything you haven't saved yet. Search YouTube Music and SoundCloud, stream what you find, and keep the songs you like as files of your own. It's free and open source.
 
 ![Murmur playing a song, with playlists on the left, the song list in the middle and the queue on the right](docs/screenshots/library.jpg)
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/full-screen.jpg" alt="Full screen with the cover and large synced lyrics"><p align="center"><sub>Full screen with synced lyrics</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/albums.jpg" alt="An album page with ratings, beside the Now playing panel"><p align="center"><sub>Albums, with your own ratings</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/import.jpg" alt="A playlist from a link, matched song by song before importing"><p align="center"><sub>A playlist brought in from a link</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/battle.jpg" alt="Two songs side by side in a battle"><p align="center"><sub>Battle: pick the one you like more</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/palette.jpg" alt="The Ctrl+K box listing artists, albums and songs"><p align="center"><sub>Ctrl+K finds anything</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/stats.jpg" alt="The first page of Stats over a wall of album covers"><p align="center"><sub>Stats you can scroll through</sub></p></td>
+  </tr>
+</table>
+
 <p align="center"><sub>These are real albums, shown under Creative Commons licenses. <a href="docs/screenshots/CREDITS.md">Credits</a></sub></p>
 
-Play the library you already have, search and stream what you don't, and keep the songs you like as files of your own. No Murmur account, no subscription.
+## Highlights
 
-## Find it, keep it
+### Find and keep
 
-- Search songs, artists, albums, playlists and lyrics on YouTube Music and SoundCloud, or paste a link.
-- Stream right away, or download into your own library with tidied names.
-- Follow an artist through their releases, and find new ones with Discover and mixes.
-- Bring in playlists from YouTube, SoundCloud, Spotify and Apple Music links.
-- Coming from MusicBee? Import your ratings, play counts and playlists.
+- **One search** for songs, artists, albums and playlists on YouTube Music and SoundCloud, and for songs by a line of their lyrics. Or paste a link.
+- **Stream or download.** Play right away, or save into your own library with tidied names.
+- **Playlists from anywhere.** Bring them in from YouTube, SoundCloud, Spotify and Apple Music links, and check the matches before anything is saved.
+- **Something new.** Artist pages, mixes, new releases and Autoplay when your queue ends.
+- **Coming from MusicBee?** Import your ratings, play counts and playlists.
 
-## Play it
+### Play
 
-- A waveform you can click to seek, gapless playback, a queue and media keys.
-- Synced lyrics, with romaji or an English translation for some languages. Add and time your own where there are none.
-- Equalizer, playback speed, crossfade and a sleep timer.
-- Full screen with effects that move with the song, and music videos.
+- **Waveform seek bar**, gapless playback, a queue, media keys and a sleep timer.
+- **Lyrics that follow the song**, with romaji or an English translation for some languages. Write and time your own where there are none.
+- **Sound to taste**: 10-band equalizer, playback speed, crossfade and volume normalizing.
+- **Full screen** with effects that move with the music, and music videos.
 
-![The full screen view, with the cover and large synced lyrics](docs/screenshots/full-screen.jpg)
+<p align="center">
+  <img src="docs/screenshots/full-screen-effects.webp" alt="The full screen view with its colors and waveform moving to the music" width="720">
+</p>
 
-## Look after your library
+### Organize
 
-- Albums, artists, playlists, folders, ratings, and auto playlists built from your own rules.
-- Fix song details, edit tags, find duplicates and organize files, with a preview or Undo.
-- Rank songs head to head in battle mode.
-- Daily backups.
+- **A real library**: albums, artists, playlists in folders, and auto playlists built from your own rules.
+- **Ratings and battles.** Rate from 0.0 to 10.0, or pick between two songs at a time until you have a ranking.
+- **Tidy up safely.** Fix song details, edit tags, find duplicates and organize files, with a preview or Undo.
+- **Stats and Wrapped** from your own listening, with history import from Last.fm and ListenBrainz.
+- **Daily backups.**
 
-## Look back
+The full list, and where to find each thing, is in [Features](docs/features.md).
 
-Stats for any week, month or year, as figures or as pages you scroll through while your top songs play, plus a yearly Wrapped. You can also import your history from Last.fm or ListenBrainz, and scrobble to them.
+## Quick start
 
-![The first page of the Stats story, over a wall of album covers](docs/screenshots/stats.jpg)
-
-## Getting started
-
-You need a 64-bit Windows 11 computer. Windows 10 should work but hasn't been tested. There's no Linux or phone version.
+You need a 64-bit Windows 11 computer. Windows 10 should work but hasn't been tested. There's no Mac, Linux or phone version.
 
 1. Download the installer from the [latest release](https://github.com/cvou7/murmur/releases/latest) and run it. It brings everything Murmur needs.
 2. The installer isn't code-signed, so Windows SmartScreen may warn you. If you downloaded it from this page, choose **More info**, then **Run anyway**.
-3. Open Murmur. It starts with your Music folder, and you can add others in **Settings**, under **Library folders**.
-4. Double-click a song to play it. Press **Ctrl+K** to jump to any song, page or action.
+3. Open Murmur, say where your music is, and double-click a song. Press **Ctrl+K** to jump to any song, page or action.
 
 To update, open **Settings** and choose **Check for updates** under **About**.
 
-More help: [getting started](docs/getting-started.md), [features](docs/features.md), [backing up and moving your library](docs/moving-and-backup.md), and [questions and problems](docs/faq.md).
+## Documentation
+
+| Guide | What's in it |
+|---|---|
+| [Getting started](docs/getting-started.md) | Installing, the first run, importing from MusicBee, handy keys |
+| [Features](docs/features.md) | What Murmur does and where to find it |
+| [Backing up and moving](docs/moving-and-backup.md) | Keeping your library safe, or moving it to another computer |
+| [Questions and problems](docs/faq.md) | Common questions and fixes |
+| [What Murmur is and isn't](docs/scope.md) | What fits, worth a read before asking for a feature |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+| [Developing](docs/DEVELOPMENT.md) | Running from source, how it works, the local API |
 
 ## Your files and your privacy
 
-- Reading your folders never changes them. Murmur changes a file only if it downloaded it, or when you ask, for example by editing tags or organizing files.
-- Your library, ratings, playlists and history are stored on your computer.
-- Murmur goes online to search and play, and to look up things like lyrics, pictures and song details. Last.fm, ListenBrainz and Discord stay off until you turn them on.
-- Translation and automatic lyric timing run on your computer. They download their models the first time you use them.
+- **Your folders are only read.** Murmur changes a file only if it downloaded it, or when you ask, for example by editing tags or organizing.
+- **Your library stays on your computer**, with its ratings, playlists and history.
+- **Online** is used to search and play, and to look up lyrics, pictures and song details. Last.fm, ListenBrainz and Discord stay off until you turn them on.
+- **Translation and lyric timing** run on your computer, after downloading their models the first time.
 
 Downloading from YouTube or SoundCloud is subject to those sites' terms and to copyright where you live. Only download what you're allowed to. Murmur isn't affiliated with any of the services named here.
 
-## Feedback and problems
+## Under the hood
 
-[Report a bug or ask for a feature](https://github.com/cvou7/murmur/issues/new/choose). [What Murmur is and isn't](docs/scope.md) says what fits, and [SECURITY.md](SECURITY.md) how to report a security problem privately.
+A Rust backend runs as a local server and owns your library and playback, using SQLite, mpv, yt-dlp and ffmpeg. The desktop app is Tauri with a Svelte interface. Most features are separate modules that you can [turn off](docs/features.md#turning-features-off). To run it from source, see [Developing](docs/DEVELOPMENT.md).
 
-## For developers
+## Feedback
 
-Murmur is a Rust backend with a Tauri and Svelte desktop app. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers running it from source, how it works and its local API. Parts you don't want can be switched off in its config file, and then they disappear from the app.
+[Report a bug or ask for a feature](https://github.com/cvou7/murmur/issues/new/choose). To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
 ## How it's made
 
