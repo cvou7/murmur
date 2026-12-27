@@ -20,6 +20,10 @@ fn main() {
 
     if args.iter().any(|a| a == "--dump-single-json") {
         let url = args.last().cloned().unwrap_or_default();
+        if url.contains("v=agegated") {
+            eprintln!("ERROR: [youtube] agegated001: Sign in to confirm your age. This video may be inappropriate for some users.");
+            std::process::exit(1);
+        }
         if url.contains("fail") {
             eprintln!("WARNING: [youtube] a warning first");
             eprintln!("ERROR: [youtube] failfailfai: Video unavailable");

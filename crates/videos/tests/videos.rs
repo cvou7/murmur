@@ -23,6 +23,9 @@ struct Fake {
     searches: AtomicUsize,
     /// The search says "No results", as when asked too much.
     tired: bool,
+    /// YouTube Music lists no video; YouTube's own search has this upload on
+    /// the artist's channel, which the player calls `kind`.
+    on_their_channel: Option<&'static str>,
 }
 
 fn found() -> Value {
@@ -39,17 +42,42 @@ fn found() -> Value {
 
 impl Site for Fake {
     fn player(&self, id: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        let kind = self.on_their_channel.unwrap_or("MUSIC_VIDEO_TYPE_OMV");
         Box::pin(async move {
             Ok(json!({ "contents": [{ "playlistPanelVideoRenderer": {
                 "videoId": id,
-                "navigationEndpoint": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" },
+                "navigationEndpoint": { "musicVideoType": kind },
             }}]}))
         })
     }
     fn search(&self, _: String, _: Option<&'static str>) -> BoxFuture<'_, anyhow::Result<Value>> {
         self.searches.fetch_add(1, Ordering::SeqCst);
         let tired = self.tired;
-        Box::pin(async move { Ok(if tired { json!({}) } else { found() }) })
+        let none = self.on_their_channel.is_some();
+        Box::pin(async move {
+            Ok(if tired {
+                json!({})
+            } else if none {
+                json!({ "musicResponsiveListItemRenderer": {} })
+            } else {
+                found()
+            })
+        })
+    }
+    fn web_search(&self, _: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        let there = self.on_their_channel.is_some();
+        Box::pin(async move {
+            Ok(if there {
+                json!({ "videoRenderer": {
+                    "videoId": "wwwwwwwwwww",
+                    "title": { "runs": [{ "text": "Otuka - Moon" }] },
+                    "ownerText": { "runs": [{ "text": "Otuka" }] },
+                    "ownerBadges": [{ "metadataBadgeRenderer": { "style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST" } }],
+                }})
+            } else {
+                Value::Null
+            })
+        })
     }
 }
 
@@ -225,7 +253,8 @@ async fn no_results_is_no_answer_and_the_site_is_left_alone() {
         let (s, b) = post(&v, "/find", song()).await;
         assert_eq!((s, &b["video_id"]), (StatusCode::OK, &Value::Null));
     }
-    assert_eq!(site.searches.load(Ordering::SeqCst), 1);
+    // Both searches of the first ask, then nothing more.
+    assert_eq!(site.searches.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -321,4 +350,178 @@ async fn a_video_is_lined_up_with_the_songs_file_by_sound() {
     assert_eq!(shape.len(), 2000);
     assert_eq!(shape.iter().max(), Some(&255));
     assert!(v.waveform("closed").await.unwrap().is_none());
+}
+
+/// Notes the videos it's asked for.
+struct Noting(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Resolver for Noting {
+    fn streams(&self, id: String) -> BoxFuture<'_, anyhow::Result<Streams>> {
+        self.0.lock().unwrap().push(id);
+        Box::pin(async { anyhow::bail!("not here") })
+    }
+}
+
+#[tokio::test]
+async fn the_artists_channel_is_asked_when_no_video_is_listed() {
+    for (kind, want) in [
+        ("MUSIC_VIDEO_TYPE_OMV", json!("wwwwwwwwwww")),
+        // How some artists' own videos are filed.
+        (
+            "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC",
+            json!("wwwwwwwwwww"),
+        ),
+        // The still song, on the same channel.
+        ("MUSIC_VIDEO_TYPE_ATV", Value::Null),
+    ] {
+        let site = Arc::new(Fake {
+            on_their_channel: Some(kind),
+            ..Default::default()
+        });
+        let v = module(site, String::new());
+        let (s, b) = post(&v, "/find", song()).await;
+        assert_eq!((s, &b["video_id"]), (StatusCode::OK, &want), "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_streams_own_address_is_read_as_the_video_opens() {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let site = Arc::new(Fake::default());
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let v = Videos::with(
+        db,
+        Tools::path_only(),
+        site.clone(),
+        site,
+        Arc::new(Noting(asked.clone())),
+    )
+    .unwrap();
+    let wanted = Wanted {
+        title: "Moon".into(),
+        artist: None,
+        duration: None,
+        url: Some("https://www.youtube.com/watch?v=sssssssssss".into()),
+        file: None,
+    };
+    v.read_ahead("vvvvvvvvvvv", &wanted);
+    v.read_ahead("vvvvvvvvvvv", &wanted);
+    tokio::task::yield_now().await;
+    assert_eq!(*asked.lock().unwrap(), ["sssssssssss"]);
+}
+
+#[tokio::test]
+async fn a_picked_video_wins_until_looked_for_again() {
+    let site = Arc::new(Fake::default());
+    let v = module(site.clone(), String::new());
+    for link in ["https://soundcloud.com/a/b", "https://evil.example/x", "hi"] {
+        let (s, _) = post(&v, "/pick", json!({ "song": song(), "link": link })).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{link}");
+    }
+    let link = "https://youtu.be/ppppppppppp";
+    let (s, b) = post(&v, "/pick", json!({ "song": song(), "link": link })).await;
+    assert_eq!((s, &b["video_id"]), (StatusCode::OK, &json!("ppppppppppp")));
+    let (_, b) = post(&v, "/find", song()).await;
+    assert_eq!(
+        (&b["video_id"], &b["picked"]),
+        (&json!("ppppppppppp"), &json!(true))
+    );
+    assert_eq!(site.searches.load(Ordering::SeqCst), 0);
+    let (_, b) = post(&v, "/again", song()).await;
+    assert_eq!(
+        (&b["video_id"], &b["picked"]),
+        (&json!("vvvvvvvvvvv"), &json!(false))
+    );
+}
+
+/// Addresses the server refuses until it's told to read them another way.
+struct Refused {
+    good: String,
+    told: AtomicUsize,
+}
+impl Resolver for Refused {
+    fn streams(&self, _: String) -> BoxFuture<'_, anyhow::Result<Streams>> {
+        let url = match self.told.load(Ordering::SeqCst) {
+            0 => self.good.replace("/v", "/gone"),
+            _ => self.good.clone(),
+        };
+        let video = Stream {
+            url,
+            headers: vec![("x-from".into(), "yt-dlp".into())],
+        };
+        Box::pin(async move { Ok(Streams { video, audio: None }) })
+    }
+    fn refused(&self, _: &str) {
+        self.told.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// A server that answers `/gone` with 403.
+async fn refusing() -> String {
+    let file: Arc<Vec<u8>> = Arc::new(wav(1, 20));
+    let app = axum::Router::new()
+        .route(
+            "/gone",
+            axum::routing::get(|| async { StatusCode::FORBIDDEN }),
+        )
+        .route(
+            "/v",
+            axum::routing::get(move || async move {
+                let size = file.len();
+                (
+                    StatusCode::PARTIAL_CONTENT,
+                    [(
+                        header::CONTENT_RANGE,
+                        format!("bytes 0-{}/{size}", size - 1),
+                    )],
+                    file.to_vec(),
+                )
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{at}/v")
+}
+
+fn refused_module(resolver: Arc<Refused>) -> Videos {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let site = Arc::new(Fake::default());
+    Videos::with(db, Tools::path_only(), site.clone(), site, resolver).unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_address_is_read_again_when_opened_again() {
+    let resolver = Arc::new(Refused {
+        good: refusing().await,
+        told: AtomicUsize::new(0),
+    });
+    let v = refused_module(resolver.clone());
+    post(&v, "/find", song()).await;
+    for want in [StatusCode::BAD_GATEWAY, StatusCode::OK] {
+        let (_, b) = post(&v, "/open", json!({ "video_id": "vvvvvvvvvvv" })).await;
+        let path = b["video"].as_str().unwrap();
+        let path = path.strip_prefix("/api/videos").unwrap();
+        let req = Request::get(path).body(Body::empty()).unwrap();
+        assert_eq!(v.router().oneshot(req).await.unwrap().status(), want);
+    }
+}
+
+#[tokio::test]
+async fn listening_gets_a_new_address_when_refused() {
+    if Tools::path_only()
+        .find(murmur_core::tools::Tool::Ffmpeg, None)
+        .is_err()
+    {
+        eprintln!("skipped: no ffmpeg");
+        return;
+    }
+    let resolver = Arc::new(Refused {
+        good: refusing().await,
+        told: AtomicUsize::new(0),
+    });
+    let v = refused_module(resolver.clone());
+    let (token, _) = v.open("vvvvvvvvvvv").await.unwrap();
+    assert!(v.waveform(&token).await.unwrap().is_some());
+    assert_eq!(resolver.told.load(Ordering::SeqCst), 1);
 }

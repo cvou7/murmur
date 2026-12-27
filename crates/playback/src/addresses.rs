@@ -8,17 +8,22 @@
 //! address; its own yt-dlp hook stays as the way back when that won't open.
 //!
 //! Only a cleaned link ever reaches yt-dlp, with fixed options.
+//!
+//! An age-restricted video is answered with the address of another exact copy
+//! of the song (`murmur_core::other_copy`), under the link it was asked by.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
+use murmur_core::other_copy::{self, OtherCopies};
 use murmur_core::process::hide_window;
+use murmur_core::ready::opens_in;
 use murmur_core::source_url;
 use murmur_core::tools::{Tool, Tools};
 use serde_json::Value;
@@ -39,6 +44,8 @@ const KEPT: usize = 200;
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// A yt-dlp waiting for the next link is let go after this long unused.
 const SPARE_LIFE: Duration = Duration::from_secs(10 * 60);
+/// Copies of an age-restricted song tried before giving up.
+const COPIES_TRIED: usize = 3;
 
 /// The error of a lookup called off with [`Addresses::abandon`].
 pub const ABANDONED: &str = "another song was picked";
@@ -50,7 +57,26 @@ pub struct Found {
     pub audio: Option<Audio>,
     /// yt-dlp's whole answer, for a later yt-dlp run to start from.
     pub json: Vec<u8>,
+    /// The page the audio really comes from, when not the one asked for.
+    pub other: Option<String>,
     until: Instant,
+    /// A new YouTube address is refused (HTTP 403) before this.
+    opens: Instant,
+    /// Found the fast way, so the usual way is still to be tried.
+    fast: bool,
+}
+
+/// How yt-dlp is asked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    /// As YouTube's Vision Pro app: no script to solve and no wait before the
+    /// address works. It can't get every video, and not every address opens.
+    /// Other sites are asked as with [`Ask::Usual`].
+    Fast,
+    /// yt-dlp's own choice, without the slower kinds of address.
+    Usual,
+    /// Every kind of address.
+    All,
 }
 
 /// mpv options for one file, by name.
@@ -76,6 +102,8 @@ struct Known {
     found: HashMap<String, Arc<Found>>,
     running: HashMap<String, Running>,
     started: u64,
+    /// Links whose fast address didn't open.
+    slow: HashSet<String>,
 }
 
 /// A yt-dlp that has started up and waits for its link. Starting takes it up
@@ -91,6 +119,7 @@ pub struct Addresses {
     cfg: PlaybackConfig,
     known: Mutex<Known>,
     spare: Mutex<(u64, Option<Spare>)>,
+    copies: OnceLock<OtherCopies>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -104,7 +133,18 @@ impl Addresses {
             cfg,
             known: Mutex::default(),
             spare: Mutex::default(),
+            copies: OnceLock::new(),
         })
+    }
+
+    /// Where to look when a video can't be had without signing in. Set once.
+    pub fn use_copies(&self, copies: OtherCopies) {
+        let _ = self.copies.set(copies);
+    }
+
+    /// The copy a link plays from, when one was needed.
+    pub fn copy_of(&self, url: &str) -> Option<String> {
+        self.copies.get()?.copy_of(url)
     }
 
     /// The address of a cleaned page link, when it's known already.
@@ -156,9 +196,18 @@ impl Addresses {
         answer.await
     }
 
-    /// Drops an address that turned out not to play.
-    pub fn forget(&self, url: &str) {
-        lock(&self.known).found.remove(url);
+    /// Drops an address that turned out not to play. True when it was found
+    /// the fast way: asking again then goes the usual way.
+    pub fn forget(&self, url: &str) -> bool {
+        let mut known = lock(&self.known);
+        let fast = known.found.remove(url).is_some_and(|f| f.fast);
+        if fast {
+            if known.slow.len() >= KEPT {
+                known.slow.clear();
+            }
+            known.slow.insert(url.to_string());
+        }
+        fast
     }
 
     /// Calls off a lookup nobody waits for anymore; whoever still does gets
@@ -200,26 +249,103 @@ impl Addresses {
             .ok()
             .map(|l| l.js_runtime_arg());
         let began = Instant::now();
-        let mut answer = self.ask(&program, js.clone(), url, true).await;
-        // Some videos (live ones) only come as the kinds left out at first.
-        if answer
-            .as_ref()
-            .is_err_and(|e| lacks_formats(&format!("{e:#}")))
-        {
-            answer = self.ask(&program, js, url, false).await;
+        let copies = self.copies.get();
+        // One that needed a copy before goes straight to it.
+        if let Some((copies, copy)) = copies.and_then(|c| Some((c, c.copy_of(url)?))) {
+            match self.ask_fully(&program, js.clone(), &copy, url).await {
+                Ok(mut found) => {
+                    found.other = Some(copy);
+                    opened(&found).await;
+                    return Ok(Arc::new(found));
+                }
+                Err(e) => {
+                    tracing::warn!(url = %url, "the other copy didn't open: {e:#}");
+                    copies.forget(url);
+                }
+            }
         }
-        match answer {
+        match self.ask_fully(&program, js.clone(), url, url).await {
             Ok(found) => {
-                tracing::info!(url = %url, took = ?began.elapsed(), "found the stream's address");
+                let wait = opened(&found).await;
+                tracing::info!(url = %url, took = ?began.elapsed(), waited = ?wait, "found the stream's address");
                 Ok(Arc::new(found))
             }
             Err(e) => {
                 let why = format!("{e:#}");
                 tracing::warn!(url = %url, "couldn't find the stream's address: {why}");
+                if let Some(copies) = copies.filter(|_| other_copy::is_age_restricted(&why)) {
+                    return self.from_copy(copies, &program, js, url).await;
+                }
                 self.tools.yt_dlp_failed(&program, &why);
                 Err(why.into())
             }
         }
+    }
+
+    /// The address of another copy of an age-restricted song.
+    async fn from_copy(
+        self: &Arc<Self>,
+        copies: &OtherCopies,
+        program: &Path,
+        js: Option<OsString>,
+        url: &str,
+    ) -> Answer {
+        let none = || Err(Arc::<str>::from(other_copy::NO_COPY));
+        let candidates = match copies.candidates(url, program).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(url = %url, "couldn't look for another copy: {e:#}");
+                return Err(
+                    "This song is age-restricted on YouTube, and another copy couldn't be looked for just now."
+                        .into(),
+                );
+            }
+        };
+        for c in candidates.into_iter().take(COPIES_TRIED) {
+            match self.ask_fully(program, js.clone(), &c.url, url).await {
+                Ok(mut found) => {
+                    tracing::info!(url = %url, copy = %c.url, "using another copy");
+                    copies.remember(url, &c.url);
+                    found.other = Some(c.url);
+                    opened(&found).await;
+                    return Ok(Arc::new(found));
+                }
+                Err(e) => tracing::warn!(copy = %c.url, "that copy didn't open: {e:#}"),
+            }
+        }
+        copies.nothing_for(url);
+        none()
+    }
+
+    /// Asks for `url` the quickest way that answers. `wanted` is the link being
+    /// played, which is another one when `url` is a copy of it.
+    async fn ask_fully(
+        self: &Arc<Self>,
+        program: &Path,
+        js: Option<OsString>,
+        url: &str,
+        wanted: &str,
+    ) -> Result<Found> {
+        // Only YouTube has a fast way, and only until it fails for a link.
+        let fast = is_youtube(url) && !lock(&self.known).slow.contains(wanted);
+        let first = if fast { Ask::Fast } else { Ask::Usual };
+        let mut answer = self.ask(program, js.clone(), url, first).await;
+        // A bot check is about the connection: asking again only adds to it.
+        if fast
+            && answer
+                .as_ref()
+                .is_err_and(|e| !bot_check(&format!("{e:#}")))
+        {
+            answer = self.ask(program, js.clone(), url, Ask::Usual).await;
+        }
+        // Some videos (live ones) only come as the kinds left out at first.
+        if answer
+            .as_ref()
+            .is_err_and(|e| lacks_formats(&format!("{e:#}")))
+        {
+            answer = self.ask(program, js, url, Ask::All).await;
+        }
+        answer
     }
 
     async fn ask(
@@ -227,16 +353,14 @@ impl Addresses {
         program: &Path,
         js: Option<OsString>,
         url: &str,
-        quick: bool,
+        how: Ask,
     ) -> Result<Found> {
-        let spare = if quick {
-            self.take_spare(program)
-        } else {
-            None
-        };
+        // The spare asks the fast way, which is the usual one elsewhere.
+        let fits = how == Ask::Fast || (how == Ask::Usual && !is_youtube(url));
+        let spare = if fits { self.take_spare(program) } else { None };
         let mut child = match spare {
             Some(c) => c,
-            None => start(program, js.clone(), quick)?,
+            None => start(program, js.clone(), how)?,
         };
         // Now, not after: this lookup may be called off for another song's.
         self.start_spare(program.to_path_buf(), js);
@@ -259,7 +383,9 @@ impl Addresses {
                     .trim()
             );
         }
-        read(out.stdout)
+        let mut found = read(out.stdout)?;
+        found.fast = how == Ask::Fast;
+        Ok(found)
     }
 
     fn take_spare(&self, program: &Path) -> Option<Child> {
@@ -272,7 +398,7 @@ impl Addresses {
     fn start_spare(self: &Arc<Self>, program: PathBuf, js: Option<OsString>) {
         let mut slot = lock(&self.spare);
         if slot.1.is_none() {
-            let Ok(child) = start(&program, js, true) else {
+            let Ok(child) = start(&program, js, Ask::Fast) else {
                 return;
             };
             slot.0 += 1;
@@ -303,7 +429,7 @@ impl Addresses {
 
 /// `js_runtime` is yt-dlp's `--js-runtimes` value. The link itself comes on
 /// standard input, so yt-dlp can be started before there is one.
-pub fn args(js_runtime: Option<OsString>, quick: bool) -> Vec<OsString> {
+pub fn args(js_runtime: Option<OsString>, how: Ask) -> Vec<OsString> {
     let mut a: Vec<OsString> = [
         "--ignore-config",
         "--no-playlist",
@@ -319,10 +445,15 @@ pub fn args(js_runtime: Option<OsString>, quick: bool) -> Vec<OsString> {
     .into_iter()
     .map(OsString::from)
     .collect();
-    if quick {
-        // The best audio is a plain file; these lists are extra requests.
+    // The best audio is a plain file; the skipped lists are extra requests.
+    let youtube = match how {
+        Ask::Fast => Some("youtube:skip=hls,dash;player_client=visionos"),
+        Ask::Usual => Some("youtube:skip=hls,dash"),
+        Ask::All => None,
+    };
+    if let Some(y) = youtube {
         a.push("--extractor-args".into());
-        a.push("youtube:skip=hls,dash".into());
+        a.push(y.into());
     }
     if let Some(js) = js_runtime {
         a.push("--js-runtimes".into());
@@ -333,15 +464,32 @@ pub fn args(js_runtime: Option<OsString>, quick: bool) -> Vec<OsString> {
     a
 }
 
-fn start(program: &Path, js: Option<OsString>, quick: bool) -> Result<Child> {
+fn start(program: &Path, js: Option<OsString>, how: Ask) -> Result<Child> {
     let mut cmd = Command::new(program);
-    cmd.args(args(js, quick))
+    cmd.args(args(js, how))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     hide_window(&mut cmd);
     cmd.spawn().context("starting yt-dlp")
+}
+
+/// Waits until a new address works, here, so that playing, measuring and fading
+/// all get one that does, and calling the lookup off ends the wait.
+async fn opened(found: &Found) -> Duration {
+    let wait = found.opens.saturating_duration_since(Instant::now());
+    tokio::time::sleep(wait).await;
+    wait
+}
+
+/// A cleaned link's site.
+fn is_youtube(url: &str) -> bool {
+    url.starts_with("https://www.youtube.com/") || url.starts_with("https://music.youtube.com/")
+}
+
+fn bot_check(error: &str) -> bool {
+    error.contains("not a bot")
 }
 
 fn lacks_formats(error: &str) -> bool {
@@ -362,9 +510,12 @@ fn read(json: Vec<u8>) -> Result<Found> {
             left - MARGIN.min(left / 2)
         });
     Ok(Found {
+        opens: Instant::now() + opens_in(&v),
+        fast: false,
         info: stream::parse(&v),
         audio,
         json,
+        other: None,
         until: Instant::now() + life.min(Duration::from_secs(24 * 3600)),
     })
 }
@@ -500,7 +651,7 @@ mod tests {
 
     #[test]
     fn the_link_never_is_an_argument() {
-        let a = args(Some("deno:/x".into()), true);
+        let a = args(Some("deno:/x".into()), Ask::Fast);
         let n = a.len();
         assert_eq!(a[0], "--ignore-config");
         assert_eq!(a[n - 2..], ["--batch-file", "-"]);
@@ -509,17 +660,35 @@ mod tests {
     /// A yt-dlp stand-in that takes `secs` and notes every link it's asked.
     #[cfg(unix)]
     fn stand_in(dir: &Path, secs: f64) -> Arc<Addresses> {
+        script(
+            dir,
+            &format!(
+                "echo \"$link\" >> '{}'\nsleep {secs}\n\
+                 case \"$link\" in *v=bad*) echo 'ERROR: no' >&2; exit 1 ;; \
+                 *v=old*) echo 'ERROR: [youtube] x: Sign in to confirm your age' >&2; exit 1 ;; esac\n\
+                 echo '{{\"url\":\"https://a.example/x?expire={}\",\"title\":\"T\"}}'",
+                dir.join("asked").display(),
+                in_an_hour(),
+            ),
+        )
+    }
+
+    #[cfg(unix)]
+    fn script(dir: &Path, body: &str) -> Arc<Addresses> {
         use std::os::unix::fs::PermissionsExt;
         let script = dir.join("yt-dlp");
-        let text = format!(
-            "#!/bin/sh\nread link || exit 2\necho \"$link\" >> '{}'\nsleep {secs}\n\
-             case \"$link\" in *v=bad*) echo 'ERROR: no' >&2; exit 1 ;; esac\n\
-             echo '{{\"url\":\"https://a.example/x?expire={}\",\"title\":\"T\"}}'\n",
-            dir.join("asked").display(),
-            in_an_hour(),
-        );
+        let text = format!("#!/bin/sh\nread link || exit 2\n{body}\n");
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Linux won't run a file while a program another test is starting still
+        // holds it open for writing. Once it has run, none does.
+        while std::process::Command::new(&script)
+            .stdin(Stdio::null())
+            .status()
+            .is_err()
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let cfg = PlaybackConfig {
             yt_dlp: script.display().to_string(),
             ..Default::default()
@@ -549,7 +718,8 @@ mod tests {
         // A failure is told to everyone and asked again the next time.
         assert_eq!(&*a.get(BAD).await.unwrap_err(), "ERROR: no");
         assert!(a.get(BAD).await.is_err());
-        assert_eq!(asked(dir.path()).len(), 4);
+        // Both ways each time.
+        assert_eq!(asked(dir.path()).len(), 6);
         // Nothing but a supported site's link gets that far.
         for bad in [
             "https://example.com/song.mp3",
@@ -558,9 +728,57 @@ mod tests {
         ] {
             let _ = a.get(bad).await;
         }
-        assert!(asked(dir.path())[4..]
+        assert!(asked(dir.path())[6..]
             .iter()
             .all(|l| l.starts_with("https://soundcloud.com/a/b")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn youtube_is_asked_the_fast_way_until_that_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        // Notes how it was asked. The spare notes nothing until it has a link.
+        let a = script(
+            dir.path(),
+            &format!(
+                "case \"$*\" in *visionos*) how=fast ;; *) how=usual ;; esac\n\
+                 echo \"$how $link\" >> '{}'\n\
+                 case \"$how $link\" in fast*v=bad*) echo 'ERROR: no' >&2; exit 1 ;; esac\n\
+                 echo '{{\"url\":\"https://a.example/x?expire={}\"}}'",
+                dir.path().join("asked").display(),
+                in_an_hour(),
+            ),
+        );
+        // A lookup that fails the fast way is made the usual way.
+        a.get(BAD).await.unwrap();
+        assert_eq!(
+            asked(dir.path()),
+            [format!("fast {BAD}"), format!("usual {BAD}")]
+        );
+        assert!(!a.forget(BAD));
+        // So is one whose fast address didn't open.
+        a.get(GOOD).await.unwrap();
+        assert!(a.forget(GOOD));
+        a.get(GOOD).await.unwrap();
+        assert!(!a.forget(GOOD));
+        assert_eq!(
+            asked(dir.path())[2..],
+            [format!("fast {GOOD}"), format!("usual {GOOD}")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_address_is_handed_out_once_it_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = in_an_hour() - 3600 + 3;
+        let a = script(
+            dir.path(),
+            &format!("echo '{{\"url\":\"https://a.example/x\",\"available_at\":{at}}}'"),
+        );
+        let began = Instant::now();
+        a.get(GOOD).await.unwrap();
+        assert!(began.elapsed() > Duration::from_secs(1));
     }
 
     #[cfg(unix)]
@@ -578,5 +796,105 @@ mod tests {
         a.abandon(GOOD);
         assert_eq!(&*waiting.await.unwrap().unwrap_err(), ABANDONED);
         assert!(lock(&a.known).running.is_empty());
+    }
+
+    /// YouTube Music knows the song; SoundCloud has it under `title`.
+    #[cfg(unix)]
+    struct OtherSites(&'static str);
+
+    #[cfg(unix)]
+    impl other_copy::Sites for OtherSites {
+        fn player(&self, id: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+            Box::pin(async move {
+                Ok(json!({ "contents": [{ "playlistPanelVideoRenderer": {
+                    "videoId": id,
+                    "title": { "runs": [{ "text": "Song" }] },
+                    "longBylineText": { "runs": [{ "text": "Artist" }] },
+                    "lengthText": { "runs": [{ "text": "1:40" }] },
+                }}]}))
+            })
+        }
+
+        fn songs(&self, _: String) -> murmur_core::module::BoxFuture<'_, anyhow::Result<Value>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+
+        fn soundcloud(
+            &self,
+            _: PathBuf,
+            _: String,
+        ) -> murmur_core::module::BoxFuture<'_, anyhow::Result<Value>> {
+            let title = self.0;
+            Box::pin(async move {
+                Ok(
+                    json!({ "entries": [{ "title": title, "uploader": "Artist", "duration": 100.0,
+                    "webpage_url": "https://soundcloud.com/a/song" }] }),
+                )
+            })
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_age_restricted_video_plays_from_an_exact_copy() {
+        const OLD: &str = "https://www.youtube.com/watch?v=old00000001";
+        const COPY: &str = "https://soundcloud.com/a/song";
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(murmur_core::Database::open(&dir.path().join("db")).unwrap());
+        let a = stand_in(dir.path(), 0.0);
+        a.use_copies(OtherCopies::with_sites(
+            db.clone(),
+            Arc::new(OtherSites("Song")),
+        ));
+        let found = a.get(OLD).await.unwrap();
+        assert_eq!(found.other.as_deref(), Some(COPY));
+        assert_eq!(a.copy_of(OLD).as_deref(), Some(COPY));
+        // Known now: the next time goes straight to the copy.
+        a.forget(OLD);
+        a.get(OLD).await.unwrap();
+        assert_eq!(asked(dir.path()), [OLD, OLD, COPY, COPY]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_near_copy_is_not_used() {
+        const OLD: &str = "https://www.youtube.com/watch?v=old00000002";
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(murmur_core::Database::open(&dir.path().join("db")).unwrap());
+        let a = stand_in(dir.path(), 0.0);
+        a.use_copies(OtherCopies::with_sites(
+            db,
+            Arc::new(OtherSites("Song (Live)")),
+        ));
+        assert_eq!(&*a.get(OLD).await.unwrap_err(), other_copy::NO_COPY);
+        assert_eq!(asked(dir.path()), [OLD, OLD]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_song_saved_under_the_uploader_still_finds_its_copy() {
+        const OLD: &str = "https://www.youtube.com/watch?v=old00000003";
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(murmur_core::Database::open(&dir.path().join("db")).unwrap());
+        murmur_core::tracks::insert_or_get(
+            &db.conn(),
+            &murmur_core::tracks::NewTrack {
+                source: "youtube".into(),
+                source_id: Some("old00000003".into()),
+                source_url: Some(OLD.into()),
+                title: "Artist - Song".into(),
+                artist: Some("Some Channel".into()),
+                duration: Some(100.0),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let a = stand_in(dir.path(), 0.0);
+        a.use_copies(OtherCopies::with_sites(db, Arc::new(OtherSites("Song"))));
+        let found = a.get(OLD).await.unwrap();
+        assert_eq!(
+            found.other.as_deref(),
+            Some("https://soundcloud.com/a/song")
+        );
     }
 }

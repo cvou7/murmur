@@ -5,6 +5,7 @@ What Murmur does, and where to find it.
 ## Finding music
 
 - **Search** covers YouTube Music and SoundCloud: songs, artists, albums and playlists, plus songs by a line of their lyrics. The **Library** button searches only your own songs and works offline.
+- An **age-restricted** YouTube song plays and downloads from an exact copy of it when there is one, and says so when there isn't.
 - **Artist pages** bring your songs, YouTube Music and SoundCloud together. The icons under the name switch between them.
 - **Discover** has artists you might like, mixes and new releases. A mix can start from any song or artist: right-click a song and choose **Start a mix from this**.
 - **Listen later** holds songs, artists and albums you want to check out, and brings them back one at a time.
@@ -21,7 +22,7 @@ What Murmur does, and where to find it.
 - **Waveform:** click or drag to seek. The full-width one can be turned off with its button in the player bar.
 - **Lyrics** follow the song when timed ones exist. Under **Settings > Lyrics** you can add romaji (and the same for Russian, Korean and Chinese) and an English translation, both worked out on your computer.
 - **Your own lyrics:** choose **Edit lyrics…** in a song's menu to write them, then tap along to time them. For a downloaded song, Murmur can also try to time them for you.
-- **Full screen** shows the cover and large lyrics, with effects that move with the music. Songs with an official video can show that too. Press Esc to leave.
+- **Full screen** shows the cover and large lyrics, with effects that move with the music. Songs with an official video can show that too. If Murmur doesn't find it, **Pick a video…** takes a YouTube link. Press Esc to leave.
 - **Sound:** a 10-band equalizer, playback speed, volume normalizing and crossfade. Your files stay as they are.
 - **Sleep timer** and **Stop after this song** are in the player bar's ⋯ menu.
 

@@ -22,14 +22,15 @@
   import VideoView from "./VideoView.svelte";
   import VideoGlow from "./VideoGlow.svelte";
   import ImmersiveVideo, { type Step } from "./ImmersiveVideo.svelte";
-  import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
+  import RowMenu, { divider, type MenuEntry, type MenuItem } from "./RowMenu.svelte";
   import { queueSong, songMenu, type MenuSong } from "../lib/songmenu";
   import { useLibrary } from "../lib/library.svelte";
   import { useLater } from "../lib/later.svelte";
   import { useRatings } from "../lib/ratings.svelte";
   import { usePrivacy } from "../lib/privacy.svelte";
   import { get } from "../lib/api";
-  import { useVideos, type VideoClock } from "../lib/videos.svelte";
+  import { useVideos, type SongVideo, type VideoClock } from "../lib/videos.svelte";
+  import PickVideo from "./PickVideo.svelte";
   import EffectsPanel from "./EffectsPanel.svelte";
   import { useReact } from "../lib/react.svelte";
   import type { ArtistKey, QueueItem, Track } from "../lib/types";
@@ -84,22 +85,69 @@
   const LOOK_AFTER_MS = 800;
   const songKey = $derived(cur ? (cur.kind === "track" ? `t:${cur.track_id}` : `u:${cur.url}`) : null);
   const named = $derived(Boolean(cur?.title && cur?.artist));
-  let found = $state<{ key: string; id: string } | null>(null);
+  let found = $state<{ key: string; video: SongVideo | null } | null>(null);
   $effect(() => {
     const key = songKey;
     if (!videos || !key || !named) return;
     const item = untrack(() => cur)!;
     const wait = setTimeout(() => {
       videos.find(item).then(
-        (id) => {
-          if (id) found = { key, id };
+        (video) => {
+          if (video) found = { key, video };
         },
         () => {},
       );
     }, LOOK_AFTER_MS);
     return () => clearTimeout(wait);
   });
-  const videoId = $derived(found && found.key === songKey ? found.id : null);
+  const video = $derived(found && found.key === songKey ? found.video : null);
+  const videoId = $derived(video?.id ?? null);
+
+  /** The song "Pick a video…" was asked for. */
+  let picking = $state<{ key: string; item: QueueItem } | null>(null);
+  /** What "Look again" has to say, about the song it was for. */
+  let looking = $state<{ key: string; says: string } | null>(null);
+
+  /** Another video (or none) for a song: whatever was playing of the old one stops. */
+  function replace(key: string, next: SongVideo | null) {
+    if (key === songKey) {
+      step = "loading";
+      videoFailed = false;
+      backToSong();
+    }
+    found = { key, video: next };
+  }
+
+  async function pickVideo(link: string) {
+    const { key, item } = picking!;
+    replace(key, await videos!.pick(item, link));
+    looking = null;
+  }
+
+  function lookAgain() {
+    const key = songKey;
+    if (!videos || !key || !cur) return;
+    looking = { key, says: "Looking for a video…" };
+    videos.again(cur).then(
+      (next) => {
+        replace(key, next);
+        looking = next ? null : { key, says: "No music video found" };
+      },
+      () => (looking = { key, says: "Couldn't look for a video" }),
+    );
+  }
+  // "Not found" leaves after a moment.
+  $effect(() => {
+    if (!looking || looking.says.endsWith("…")) return;
+    const wait = setTimeout(() => (looking = null), 4000);
+    return () => clearTimeout(wait);
+  });
+
+  function pickEntry(): MenuEntry {
+    const item = cur!;
+    const key = songKey!;
+    return { label: "Pick a video…", run: () => (picking = { key, item }) };
+  }
 
   // Three ways to watch, picked from the Video button's menu. "Behind the
   // lyrics" (immersive) puts the muted video behind the song and its lyrics.
@@ -235,13 +283,19 @@
               onRelease(release, null);
             }
           : null,
-      end: [{ label: "Stop after this song", on: stopAfter, run: () => void player.setStopAfter(!stopAfter) }],
+      end: [
+        // With a video, these are in the Video button's menu.
+        ...(videos && named && !videoId ? [pickEntry() as MenuItem, { label: "Look again for a video", run: lookAgain }] : []),
+        { label: "Stop after this song", on: stopAfter, run: () => void player.setStopAfter(!stopAfter) },
+      ],
     });
     menu = { x, y, items };
   }
 
   function videoMenu(x: number, y: number) {
-    menu = { x, y, title: "Music video", items: WAYS.map(([id, label]) => ({ label, checked: way === id, run: () => choose(id) })) };
+    const ways: MenuEntry[] = WAYS.map(([id, label]) => ({ label, checked: way === id, run: () => choose(id) }));
+    const again = { label: video?.picked ? "Remove my pick" : "Look again", run: lookAgain };
+    menu = { x, y, title: video?.visualizer ? "Visualizer" : "Music video", items: [...ways, divider, pickEntry(), again] };
   }
 
   function contextMenu(e: MouseEvent) {
@@ -266,7 +320,7 @@
   let quiet = $state(false);
   let timer = 0;
   let pointer = "";
-  const idle = $derived(idleFade && quiet && !effectsOpen && !queueOpen && !menu && ((player.playing && !player.view?.error) || videoPlaying));
+  const idle = $derived(idleFade && quiet && !effectsOpen && !queueOpen && !menu && !picking && ((player.playing && !player.view?.error) || videoPlaying));
   $effect(() => onIdle?.(idle));
 
   function wake() {
@@ -303,6 +357,9 @@
   let noLyrics = $state(inHand ? nothingToShow(inHand, true) : true);
   let helps = $state<LyricsHelp[]>([]);
   const side = $derived(lyrics != null && !noLyrics);
+  // Over a video, the picture softens where the words are: their
+  // side of it, or all of it when the panel is too narrow to have sides.
+  const lyricsFade = $derived(!side ? null : mini && width > 0 && width < NARROW ? ("all" as const) : ("side" as const));
   const lyricClock = $derived.by(() => {
     // The cover is still up while the video loads: the song's place is shown.
     if (!watching || !videoUp) return player;
@@ -367,7 +424,7 @@
   onkeydown={(e) => {
     wake();
     // An open panel takes the Escape for itself (the effects close their own).
-    if (e.key !== "Escape" || e.defaultPrevented || effectsOpen || menu) return;
+    if (e.key !== "Escape" || e.defaultPrevented || effectsOpen || menu || picking) return;
     // Beside the rest of the app, Escape in a text box or a menu is theirs.
     if (mini && (e.target as Element).closest?.('input, textarea, [role="menu"], [role="dialog"]')) return;
     if (queueOpen) onCloseQueue?.();
@@ -398,10 +455,10 @@
       {/if}
       {#if showBehind && videos && videoId}
         {#key `${cur.uid}:${videoId}`}
-          <ImmersiveVideo {videos} {videoId} item={cur} {player} onStep={(s) => (step = s)} onShown={(up) => (behindUp = up)} onElement={(el) => (behindVideo = el)} />
+          <ImmersiveVideo {videos} {videoId} item={cur} {player} fade={lyricsFade} onStep={(s) => (step = s)} onShown={(up) => (behindUp = up)} onElement={(el) => (behindVideo = el)} />
         {/key}
       {/if}
-      <div class="shade" class:over-video={behind}></div>
+      <div class="shade" class:over-video={behind} class:beside={behind && lyricsFade === "side"} class:under={behind && lyricsFade === "all"}></div>
       <!-- The React module: the whole backdrop lifts with the bass. -->
       <div class="beat"></div>
     </div>
@@ -477,6 +534,8 @@
     <p class="step" role="status">The lyrics can't follow this video</p>
   {:else if (watching && !videoUp) || videoFailed}
     <p class="step" role="status">{videoFailed ? STEP_SAYS.failed : STEP_SAYS.loading}</p>
+  {:else if looking && looking.key === songKey}
+    <p class="step" role="status">{looking.says}</p>
   {:else if way === "immersive" && STEP_SAYS[step]}
     <p class="step" role="status">{STEP_SAYS[step]}</p>
   {/if}
@@ -539,6 +598,10 @@
 <!-- Outside the view, so it lands where asked in the mini view too. -->
 {#if menu}
   <RowMenu x={menu.x} y={menu.y} items={menu.items} title={menu.title} onClose={() => (menu = null)} />
+{/if}
+
+{#if picking}
+  <PickVideo title={picking.item.title ?? "this song"} suggest={() => videos!.suggest(picking!.item)} onPick={pickVideo} onClose={() => (picking = null)} />
 {/if}
 
 <style>
@@ -738,14 +801,37 @@
   .idle .step {
     opacity: 0;
   }
-  /* Behind lyrics the video keeps its own colours; only the edges darken. */
+  /* Behind lyrics the video stays sharp and in its own colours: only what's
+     under the names and the words is dimmed. */
   .shade.over-video {
-    opacity: 0.6;
+    background: var(--immersive-shade);
+  }
+  .shade.over-video.beside {
+    background: var(--immersive-shade-side), var(--immersive-shade);
+  }
+  .shade.over-video.under {
+    background: var(--immersive-shade-all);
   }
   /* The video is the picture: the cover steps aside and the names sit low. */
   .stage.immersed .song {
     align-self: end;
     padding-bottom: var(--space-8);
+  }
+  /* Over a video the words keep to the right, clear of the sharp picture,
+     and stand a little brighter against it. */
+  .stage.immersed.with-side {
+    grid-template-columns: minmax(0, 1fr) minmax(0, var(--immersive-lyrics-width));
+  }
+  .narrow .stage.immersed.with-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .immersed .lyrics {
+    --color-lyric-rest-big: var(--immersive-lyric-rest);
+    --lyric-glow: var(--immersive-lyric-glow);
+    text-shadow: var(--immersive-text-shadow);
+  }
+  .immersed .names {
+    text-shadow: var(--immersive-text-shadow);
   }
   .names {
     display: flex;

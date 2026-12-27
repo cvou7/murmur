@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use murmur_core::listens::ListenEvent;
 use murmur_core::module::BoxFuture;
+use murmur_core::other_copy;
 use murmur_core::related::RelatedSlot;
 use murmur_core::sound::{Sound, SoundBus};
 use murmur_core::tools::{Tool, Tools};
@@ -134,6 +135,9 @@ pub struct PlayerView {
     /// and what it showed). Murmur never reads it; "Locate playing song"
     /// goes back there.
     pub from: Option<Value>,
+    /// The current song is age-restricted on YouTube, and this is where the
+    /// copy that plays comes from ("YouTube Music" or "SoundCloud").
+    pub other_copy: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +179,8 @@ pub enum Change {
 #[derive(Debug, Clone, Serialize)]
 pub struct SkippedView {
     pub title: Option<String>,
+    /// Skipped because it's age-restricted and there's no other copy.
+    pub age_restricted: bool,
 }
 
 /// A play that was just logged, so lists can update their play counts.
@@ -602,7 +608,7 @@ impl Engine {
     pub async fn state(&self) -> FullState {
         let st = self.state.lock().await;
         FullState {
-            player: player_view(&st, self.shared.related.get().is_some()),
+            player: self.view(&st),
             queue: st.queue.items().to_vec(),
         }
     }
@@ -1432,7 +1438,10 @@ impl Engine {
         }
         let Some(audio) = found.and_then(|f| f.audio.as_ref()) else {
             // Straight to yt-dlp, instead of trying the page as a song first.
-            return Ok((format!("ytdl://{}", self.target(item)?), options));
+            // The copy, for a song that needed one: its own page won't open.
+            let page = self.target(item)?;
+            let page = self.shared.addresses.copy_of(&page).unwrap_or(page);
+            return Ok((format!("ytdl://{page}"), options));
         };
         for (name, value) in &audio.options {
             options.push((name, format!("%{}%{value}", value.len())));
@@ -1736,7 +1745,9 @@ impl Engine {
                         }
                         break;
                     }
-                    Err(e) if waveform::is_protected(&e) => return,
+                    Err(e) if waveform::is_protected(&e) || other_copy::is_age_restricted(&e) => {
+                        return
+                    }
                     Err(_) => {}
                 }
                 loop {
@@ -1859,6 +1870,7 @@ impl Engine {
         let failed = failure.is_some();
         let mut start_failed = false;
         let mut gave_up = false;
+        let mut too_young = false;
         let cur_uid = st.queue.current().map(|i| i.uid);
         if let Some(Failure { why, lookup }) = failure {
             let title = st
@@ -1877,18 +1889,21 @@ impl Engine {
             let protected = page.as_deref().is_some_and(|url| {
                 waveform::is_protected(&why) || self.shared.waveforms.stream_protected(url)
             });
+            // No copy to be had: asking again changes nothing.
+            too_young = lookup && other_copy::is_age_restricted(&why);
             let tries = match (st.retried, cur_uid) {
                 (Some((u, n)), Some(c)) if u == c => n,
                 _ => 0,
             };
             if let Some(url) = page.as_deref().filter(|_| !lookup) {
-                // The address may be what's wrong: the next try lets mpv find
-                // one itself, and the one after that starts afresh.
-                self.shared.addresses.forget(url);
+                // The address may be what's wrong. One found the fast way is
+                // looked up again the usual way. Otherwise the next try lets
+                // mpv find one itself, and the one after that starts afresh.
+                let fast = self.shared.addresses.forget(url);
                 let was_by_page = st.by_page.is_some() && st.by_page == cur_uid;
-                st.by_page = cur_uid.filter(|_| !was_by_page);
+                st.by_page = cur_uid.filter(|_| !was_by_page && !fast);
             }
-            if is_stream && st.loading && tries < STREAM_RETRIES && !protected {
+            if is_stream && st.loading && tries < STREAM_RETRIES && !protected && !too_young {
                 if let Some(c) = cur_uid {
                     st.retried = Some((c, tries + 1));
                 }
@@ -1944,6 +1959,7 @@ impl Engine {
             if let Some(i) = skip_to {
                 let skipped = SkippedView {
                     title: st.queue.current().and_then(|i| i.title.clone()),
+                    age_restricted: too_young,
                 };
                 let _ = self.shared.changes.send(Change::Skipped(skipped));
                 st.queue.set_current_index(i);
@@ -1988,6 +2004,7 @@ impl Engine {
                 if go_on {
                     let skipped = start_failed.then(|| SkippedView {
                         title: st.queue.current().and_then(|i| i.title.clone()),
+                        age_restricted: too_young,
                     });
                     self.wait_for_autoplay(st, skipped);
                 }
@@ -2432,10 +2449,19 @@ impl Engine {
         let _ = self
             .shared
             .changes
-            .send(Change::Player(Box::new(player_view(
-                st,
-                self.shared.related.get().is_some(),
-            ))));
+            .send(Change::Player(Box::new(self.view(st))));
+    }
+
+    fn view(&self, st: &State) -> PlayerView {
+        let mut v = player_view(st, self.shared.related.get().is_some());
+        v.other_copy = st
+            .queue
+            .current()
+            .filter(|i| self.plays_a_stream(i))
+            .and_then(|i| self.target(i).ok())
+            .and_then(|page| self.shared.addresses.copy_of(&page))
+            .map(|copy| other_copy::place(&copy));
+        v
     }
 
     fn publish_position(&self, st: &mut State) {
@@ -2501,6 +2527,7 @@ fn player_view(st: &State, related: bool) -> PlayerView {
         fade: st.fade.length(),
         sleep_ends_at: st.sleep.map(|s| s.1),
         from: st.from.clone(),
+        other_copy: None,
     }
 }
 

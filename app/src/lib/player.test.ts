@@ -116,9 +116,11 @@ describe("cover accent", () => {
 });
 
 describe("waveform bars", () => {
-  it("groups peaks to fit and scales to the loudest", () => {
+  it("groups peaks to fit, as levels scaled to the loudest", () => {
     const peaks = [0, 50, 100, 200, 100, 50];
-    expect(barHeights(peaks, 3)).toEqual([0.25, 1, 0.5]);
+    expect(barHeights(peaks, 3)).toEqual([Math.sqrt(1 / 6), 1, Math.sqrt(1 / 2)]);
+    // Half the power of the loudest bar stands at 71%, and one hit doesn't set a bar.
+    expect(barHeights([200, 200, 200, 0], 2)).toEqual([1, Math.sqrt(1 / 2)]);
     expect(barHeights([], 4)).toEqual([]);
   });
 

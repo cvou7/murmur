@@ -912,7 +912,7 @@
 {#snippet expandedPage()}
   {#if view.screen === "playlist"}
     {#key view.playlist?.id}
-      <Playlist {view} fallback={leavePlaylist} />
+      <Playlist {view} {searchOn} fallback={leavePlaylist} />
     {/key}
   {:else if view.screen === "folder"}
     {#key view.folder?.id}
@@ -996,7 +996,7 @@
         <WebPlaylist {view} canImport={linkImportOn} />
       {:else if view.screen === "playlist"}
         {#key view.playlist?.id}
-          <Playlist {view} fallback={leavePlaylist} />
+          <Playlist {view} {searchOn} fallback={leavePlaylist} />
         {/key}
       {:else if view.screen === "folder"}
         {#key view.folder?.id}
@@ -1236,6 +1236,13 @@
     background: radial-gradient(ellipse 80% 55% at 50% 100%, var(--accent, var(--color-accent-fallback)), transparent 70%);
     mix-blend-mode: screen;
     opacity: min(0.85, calc(var(--react-glow, 0) * 0.12));
+  }
+  /* Outside full view they also lie over the column heads that stay put while
+     a list scrolls (1 and 2), so those are lit like everything around them.
+     Menus, dialogs and tips stay above. */
+  .shell:not(.full) > .react-edge,
+  .shell:not(.full) > .react-bloom {
+    z-index: 4;
   }
   .shell {
     flex: 1;

@@ -409,7 +409,7 @@
     color: var(--color-text-secondary);
     white-space: nowrap;
     pointer-events: none;
-    z-index: 1;
+    z-index: 5;
   }
   .note {
     font-size: var(--font-size-xs);

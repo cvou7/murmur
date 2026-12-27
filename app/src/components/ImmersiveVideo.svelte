@@ -1,12 +1,14 @@
 <script lang="ts">
-  // The music video behind the full view, muted and softened, while the song
+  // The music video behind the full view, muted, while the song
   // itself plays and its lyrics run on top. The picture follows
   // the song wherever the video's sound has it; anywhere else it drifts on,
-  // softer, and says it isn't in step rather than pretend.
+  // softer, and says it isn't in step rather than pretend. A video that
+  // matches nowhere plays as it is, with the same note.
   import { onMount, untrack } from "svelte";
   import type { Player } from "../lib/player.svelte";
   import type { Segment, VideoStore, VideoStreams } from "../lib/videos.svelte";
   import type { QueueItem } from "../lib/types";
+  import VideoFade from "./VideoFade.svelte";
 
   export type Step = "loading" | "lining" | "in" | "out" | "never" | "failed";
 
@@ -15,6 +17,7 @@
     videoId,
     item,
     player,
+    fade,
     onStep,
     onShown,
     onElement,
@@ -23,6 +26,8 @@
     videoId: string;
     item: QueueItem;
     player: Player;
+    /** Where the lyrics lie over the picture: it blurs there. */
+    fade: "side" | "all" | null;
     onStep: (step: Step) => void;
     /** The picture is up and in place: until then the cover stays. */
     onShown: (shown: boolean) => void;
@@ -75,13 +80,29 @@
     else if (!playing && !video.paused) video.pause();
   }
 
-  onMount(() => {
-    let gone = false;
+  let gone = false;
+  // An address can stop working partway: it's opened once more, with new ones.
+  let retried = false;
+  function broke() {
+    videos.forget(videoId);
+    if (retried) {
+      step = "failed";
+      return;
+    }
+    retried = true;
+    shown = false;
+    streams = null;
+    open();
+  }
+
+  function open() {
     const song = untrack(() => item);
-    videos.open(videoId).then(
+    videos.open(videoId, song).then(
       (s) => {
         if (gone) return;
         streams = s;
+        // Lined up already, when this is the second time.
+        if (segments) return;
         videos.timing(s.token, song).then(
           (found) => {
             if (!gone) segments = found;
@@ -95,6 +116,10 @@
         if (!gone) step = "failed";
       },
     );
+  }
+
+  onMount(() => {
+    open();
     const timer = setInterval(follow, 250);
     return () => {
       gone = true;
@@ -107,7 +132,7 @@
 {#if streams && step !== "failed"}
   <video
     class="immersive"
-    class:in={step === "in"}
+    class:in={step === "in" || step === "never"}
     class:shown
     class:narrow={narrow != null}
     style:aspect-ratio={narrow}
@@ -120,11 +145,12 @@
     aria-hidden="true"
     onloadedmetadata={shape}
     onloadeddata={follow}
-    onerror={() => {
-      videos.forget(videoId);
-      step = "failed";
-    }}
+    onerror={broke}
   ></video>
+  <!-- A narrow video already ends in its own glow, clear of the words. -->
+  {#if fade && video && narrow == null}
+    <VideoFade source={video} all={fade === "all"} shown={shown && step === "in"} />
+  {/if}
 {/if}
 
 <style>
@@ -134,12 +160,13 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    /* Grown a little, so the blur has no pale edge. */
+    /* Grown a little while blurred, so there's no pale edge. */
     transform: scale(1.08);
     filter: blur(var(--immersive-blur-off)) brightness(var(--immersive-dim));
     opacity: 0;
     transition:
       filter var(--duration-slow) var(--ease),
+      transform var(--duration-slow) var(--ease),
       opacity var(--duration-slow) var(--ease);
   }
   video.shown {
@@ -156,6 +183,7 @@
     mask-image: var(--immersive-edge);
   }
   video.in {
-    filter: blur(var(--immersive-blur)) brightness(var(--immersive-dim));
+    transform: none;
+    filter: none;
   }
 </style>

@@ -182,7 +182,7 @@ describe("saving and undo", () => {
     const tracks = calls.find((c) => c.url === "/api/playlists/50/tracks");
     expect(tracks?.body).toEqual({ track_ids: [7, 9, 9] });
     expect(imp.record.added_track_ids).toEqual([9]);
-    expect(imp.record.left_out).toEqual([{ title: "Song 3", artist: "A" }]);
+    expect(imp.record.left_out).toMatchObject([{ index: 3, title: "Song 3", artist: "A", skipped: false }]);
   });
 
   it("undo removes the playlist and only the entries in no other playlist", async () => {
@@ -190,7 +190,7 @@ describe("saving and undo", () => {
       id: 4,
       imported_at: "x",
       undone_at: null,
-      record: { link: "l", site: "Spotify", name: "Rap", playlist_id: 50, added_track_ids: [8, 9], songs: 2, left_out: [] },
+      record: { link: "l", site: "Spotify", name: "Rap", playlist_id: 50, added_track_ids: [8, 9], songs: 2, left_out: [], placed: [] },
     });
     const dels = calls.filter((c) => c.method === "DELETE").map((c) => c.url);
     expect(dels).toEqual(["/api/playlists/50", "/api/tracks/9?undo_add=true"]);

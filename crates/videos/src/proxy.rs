@@ -5,7 +5,7 @@
 //! web view may go out another way, through a VPN). It asks for a piece at a
 //! time, as downloads do, since YouTube slows one long request down.
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use murmur_core::http::error;
@@ -14,8 +14,9 @@ use crate::resolve::Stream;
 
 const PIECE: u64 = 4 * 1024 * 1024;
 
+/// A piece the server has started to send.
 struct Piece {
-    bytes: Bytes,
+    res: reqwest::Response,
     total: u64,
     kind: Option<header::HeaderValue>,
 }
@@ -42,11 +43,20 @@ async fn piece(http: &reqwest::Client, s: &Stream, from: u64, to: u64) -> anyhow
         .and_then(|(_, t)| t.parse().ok())
         .ok_or_else(|| anyhow::anyhow!("the video server didn't say how long the file is"))?;
     let kind = res.headers().get(header::CONTENT_TYPE).cloned();
-    Ok(Piece {
-        bytes: res.bytes().await?,
-        total,
-        kind,
-    })
+    Ok(Piece { res, total, kind })
+}
+
+/// Whether YouTube refused the address, so that asking it again is no use.
+pub fn refused(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("answered 403")
+}
+
+/// What's called when an address is refused.
+pub type OnRefused = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// Whether the address answers. Not every new one does.
+pub async fn opens(http: &reqwest::Client, s: &Stream) -> bool {
+    piece(http, s, 0, 1).await.is_ok()
 }
 
 /// `bytes=a-` or `bytes=a-b`, which is what media elements ask for.
@@ -60,7 +70,12 @@ pub fn range(h: &str) -> Option<(u64, Option<u64>)> {
     Some((from, to))
 }
 
-pub async fn serve(http: reqwest::Client, s: Stream, headers: &HeaderMap) -> Response {
+pub async fn serve(
+    http: reqwest::Client,
+    s: Stream,
+    headers: &HeaderMap,
+    on_refused: OnRefused,
+) -> Response {
     let asked = match headers.get(header::RANGE) {
         None => None,
         Some(h) => match h.to_str().ok().and_then(range) {
@@ -74,6 +89,9 @@ pub async fn serve(http: reqwest::Client, s: Stream, headers: &HeaderMap) -> Res
         Ok(p) => p,
         Err(e) => {
             tracing::warn!("videos: {e:#}");
+            if refused(&e) {
+                on_refused();
+            }
             return error(StatusCode::BAD_GATEWAY, "couldn't get the video");
         }
     };
@@ -86,24 +104,41 @@ pub async fn serve(http: reqwest::Client, s: Stream, headers: &HeaderMap) -> Res
         .kind
         .clone()
         .unwrap_or_else(|| header::HeaderValue::from_static("video/mp4"));
-    let next = from + first.bytes.len() as u64;
+    // Passed on as it arrives: the player starts on the first of a piece, not
+    // after the last.
     let body = futures_util::stream::try_unfold(
-        (Some(first.bytes), next, http, s),
-        move |(ready, at, http, s)| async move {
-            if let Some(b) = ready {
-                return Ok(Some((b, (None, at, http, s))));
+        (Some(first.res), from, from, http, s),
+        move |(mut open, mut began, mut at, http, s)| {
+            let on_refused = on_refused.clone();
+            async move {
+                loop {
+                    if let Some(mut res) = open.take() {
+                        if let Some(b) = res.chunk().await.map_err(std::io::Error::other)? {
+                            at += b.len() as u64;
+                            return Ok::<_, std::io::Error>(Some((
+                                b,
+                                (Some(res), began, at, http, s),
+                            )));
+                        }
+                        if at == began {
+                            return Err(std::io::Error::other("the video server sent nothing"));
+                        }
+                    }
+                    if at > end {
+                        return Ok(None);
+                    }
+                    began = at;
+                    let next = piece(&http, &s, at, end.min(at + PIECE - 1))
+                        .await
+                        .map_err(|e| {
+                            if refused(&e) {
+                                on_refused();
+                            }
+                            std::io::Error::other(e)
+                        })?;
+                    open = Some(next.res);
+                }
             }
-            if at > end {
-                return Ok::<_, std::io::Error>(None);
-            }
-            let p = piece(&http, &s, at, end.min(at + PIECE - 1))
-                .await
-                .map_err(std::io::Error::other)?;
-            if p.bytes.is_empty() {
-                return Err(std::io::Error::other("the video server sent nothing"));
-            }
-            let next = at + p.bytes.len() as u64;
-            Ok(Some((p.bytes, (None, next, http, s))))
         },
     );
     let mut res = Response::new(Body::from_stream(body));
@@ -141,11 +176,12 @@ pub async fn save(
     while at < total {
         let p = piece(http, s, at, at + PIECE - 1).await?;
         total = p.total;
-        if total > most || p.bytes.is_empty() {
+        let bytes = p.res.bytes().await?;
+        if total > most || bytes.is_empty() {
             anyhow::bail!("the file is too big, or came out empty");
         }
-        at += p.bytes.len() as u64;
-        file.write_all(&p.bytes).await?;
+        at += bytes.len() as u64;
+        file.write_all(&bytes).await?;
     }
     file.flush().await?;
     Ok(())

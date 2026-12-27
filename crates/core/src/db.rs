@@ -58,6 +58,7 @@ impl Database {
         db.migrate("core.trash", crate::trash::MIGRATIONS)?;
         db.migrate("core.merge", crate::merge::MIGRATIONS)?;
         db.migrate("core.archive", crate::archive::MIGRATIONS)?;
+        db.migrate("core.other_copy", crate::other_copy::MIGRATIONS)?;
         Ok(db)
     }
 

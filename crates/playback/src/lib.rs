@@ -113,6 +113,7 @@ impl Playback {
         related: murmur_core::related::RelatedSlot,
     ) -> anyhow::Result<Playback> {
         let addresses = addresses::Addresses::new(cfg.clone(), tools.clone());
+        addresses.use_copies(murmur_core::other_copy::OtherCopies::new(db.clone()));
         let waveforms = waveform::Waveforms::with_streams(
             db.clone(),
             engine::analyzer(&cfg, &tools),

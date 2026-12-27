@@ -27,6 +27,8 @@ export interface Job {
   finished_at: string | null;
   /** What cleaning did to the song's names. */
   names?: NameChanges | null;
+  /** Age-restricted on YouTube: the site the downloaded copy came from. */
+  copy_from?: string | null;
 }
 
 export interface SongNames {
@@ -143,6 +145,8 @@ export interface PlayerView {
   sleep_ends_at?: number | null;
   /** Where the queue was played from: a place in the app, as the UI sent it. */
   from?: unknown;
+  /** The song is age-restricted on YouTube: where the copy that plays is from. */
+  other_copy?: string | null;
 }
 
 /** An output device, as mpv names and describes it. */

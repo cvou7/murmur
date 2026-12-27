@@ -104,7 +104,7 @@ export function sourceMark(source: string | null | undefined): Site | "local" | 
  */
 export function plainSearchError(message: string, where = "the site"): string {
   const m = message.toLowerCase();
-  if (m.includes("not a bot") || m.includes("sign in to confirm"))
+  if (m.includes("not a bot") || (m.includes("sign in to confirm") && !m.includes("your age")))
     return `YouTube asked to confirm you're not a bot (this often happens on a VPN). Try again later or from another connection.`;
   if (
     m.includes("error sending request") ||

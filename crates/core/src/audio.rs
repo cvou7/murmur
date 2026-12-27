@@ -57,10 +57,64 @@ pub async fn decode(ffmpeg: &Path, path: &Path, rate: u32, seconds: u32) -> Resu
 pub const WAVE_RATE: u32 = 22_050;
 pub const PEAKS: usize = 2000;
 
+/// How far off centre (of full scale) a stretch has to sit to be moved back.
+/// Music itself stays well inside this, deep bass included.
+const OFF_CENTRE: f64 = 0.08;
+
+/// Takes a constant offset out of the sound. Some files sit far off centre for
+/// whole sections: it can't be heard, but it would be measured as loudness.
+/// Each fifth of a second that is off centre is moved back; every other one
+/// passes through exactly as it was. A filter would shift deep bass instead,
+/// and change the shape of songs that have nothing wrong with them.
+#[derive(Default)]
+pub struct Centre {
+    held: Vec<(f64, f64)>,
+    per: usize,
+}
+
+impl Centre {
+    pub fn new(rate: u32) -> Centre {
+        let per = (rate as usize / 5).max(1);
+        Centre {
+            held: Vec::with_capacity(per),
+            per,
+        }
+    }
+
+    /// Takes one stereo frame; `out` gets frames a stretch at a time.
+    pub fn push(&mut self, l: f64, r: f64, out: impl FnMut(f64, f64)) {
+        self.held.push((l, r));
+        if self.held.len() == self.per {
+            self.flush(out);
+        }
+    }
+
+    /// Hands on what's still held, at the end of the sound.
+    pub fn flush(&mut self, mut out: impl FnMut(f64, f64)) {
+        let n = self.held.len() as f64;
+        let (l, r) = self
+            .held
+            .iter()
+            .fold((0.0, 0.0), |sum, f| (sum.0 + f.0, sum.1 + f.1));
+        let off = |sum: f64| {
+            if (sum / n).abs() > OFF_CENTRE {
+                sum / n
+            } else {
+                0.0
+            }
+        };
+        let (l, r) = (off(l), off(r));
+        for f in self.held.drain(..) {
+            out(f.0 - l, f.1 - r);
+        }
+    }
+}
+
 /// Builds a waveform from stereo frames at [`WAVE_RATE`].
 pub struct Shape {
     /// Mean square per 10 ms slice.
     slices: Vec<f32>,
+    centre: Centre,
     sum: f64,
     len: u64,
     per: u64,
@@ -70,6 +124,7 @@ impl Shape {
     pub fn new(rate: u32) -> Shape {
         Shape {
             slices: Vec::new(),
+            centre: Centre::new(rate),
             sum: 0.0,
             len: 0,
             per: (rate as u64 / 100).max(1),
@@ -77,6 +132,12 @@ impl Shape {
     }
 
     pub fn push(&mut self, l: f64, r: f64) {
+        let mut centre = std::mem::take(&mut self.centre);
+        centre.push(l, r, |l, r| self.add(l, r));
+        self.centre = centre;
+    }
+
+    fn add(&mut self, l: f64, r: f64) {
         // Peaks were tried first, but modern masters hit full scale in almost
         // every slice, which drew a solid block. RMS keeps the shape.
         self.sum += (l * l + r * r) / 2.0;
@@ -89,6 +150,8 @@ impl Shape {
 
     /// [`PEAKS`] values, 0–255.
     pub fn finish(mut self) -> Vec<u8> {
+        let mut centre = std::mem::take(&mut self.centre);
+        centre.flush(|l, r| self.add(l, r));
         if self.len != 0 {
             self.slices.push((self.sum / self.len as f64) as f32);
         }
@@ -165,4 +228,64 @@ pub async fn waveform(ffmpeg: &Path, path: &Path) -> Result<Vec<u8>> {
         bail!("ffmpeg couldn't read the file's sound");
     }
     Ok(shape.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A second of a tone in one channel pair, `level` loud, sitting `offset`
+    /// off centre.
+    fn feed(shape: &mut Shape, level: f64, offset: f64, side: f64) {
+        for i in 0..WAVE_RATE {
+            let t = f64::from(i) / f64::from(WAVE_RATE);
+            let v = level * (std::f64::consts::TAU * 440.0 * t).sin();
+            shape.push(v + offset, v * side + offset);
+        }
+    }
+
+    fn middle_of(peaks: &[u8], part: usize, parts: usize) -> u8 {
+        peaks[(2 * part + 1) * peaks.len() / (2 * parts)]
+    }
+
+    #[test]
+    fn an_offset_is_not_drawn_as_loudness() {
+        let mut shape = Shape::new(WAVE_RATE);
+        feed(&mut shape, 0.5, 0.0, 1.0);
+        feed(&mut shape, 0.25, -0.4, 1.0);
+        let peaks = shape.finish();
+        // Half the level is a quarter of the height, offset or not.
+        let quiet = f64::from(middle_of(&peaks, 1, 2)) / f64::from(middle_of(&peaks, 0, 2));
+        assert!((quiet - 0.25).abs() < 0.02, "{quiet}");
+    }
+
+    #[test]
+    fn sound_at_the_sides_counts() {
+        let mut shape = Shape::new(WAVE_RATE);
+        feed(&mut shape, 0.5, 0.0, 1.0);
+        feed(&mut shape, 0.5, 0.0, -1.0);
+        let peaks = shape.finish();
+        assert!(middle_of(&peaks, 0, 2).abs_diff(middle_of(&peaks, 1, 2)) <= 2);
+    }
+
+    #[test]
+    fn sound_without_an_offset_passes_through_untouched() {
+        // Deep bass at full scale is what comes closest to looking off centre.
+        for freq in [23.0, 31.0, 47.0, 1000.0] {
+            let sent: Vec<(f64, f64)> = (0..WAVE_RATE * 2)
+                .map(|i| {
+                    let t = f64::from(i) / f64::from(WAVE_RATE);
+                    let v = (std::f64::consts::TAU * freq * t).sin();
+                    (v, -v)
+                })
+                .collect();
+            let mut got = Vec::new();
+            let mut centre = Centre::new(WAVE_RATE);
+            for f in &sent {
+                centre.push(f.0, f.1, |l, r| got.push((l, r)));
+            }
+            centre.flush(|l, r| got.push((l, r)));
+            assert!(got == sent, "{freq} Hz");
+        }
+    }
 }

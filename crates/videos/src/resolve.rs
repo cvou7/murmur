@@ -4,16 +4,20 @@
 //! nothing from a request. The addresses it answers with are only ever
 //! fetched when they're YouTube's own video servers.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use murmur_core::module::BoxFuture;
 use murmur_core::process::hide_window;
+use murmur_core::ready::opens_in;
 use murmur_core::tools::{Tool, Tools};
 use serde_json::Value;
+
+use crate::proxy;
 
 /// Up to 1080p as separate picture and sound, in formats a web view plays
 /// (H.264 and AAC); else one file with both.
@@ -35,9 +39,13 @@ pub struct Streams {
 
 pub trait Resolver: Send + Sync {
     fn streams(&self, video_id: String) -> BoxFuture<'_, Result<Streams>>;
+    /// YouTube refused an address of this video: read them another way next.
+    fn refused(&self, _video_id: &str) {}
 }
 
-pub fn args(js_runtime: Option<OsString>, video_id: &str) -> Vec<OsString> {
+/// `fast` asks as YouTube's Vision Pro app: no script to solve and no wait
+/// before the addresses work. It can't get every video.
+pub fn args(js_runtime: Option<OsString>, video_id: &str, fast: bool) -> Vec<OsString> {
     let mut a: Vec<OsString> = [
         "--ignore-config",
         "--no-playlist",
@@ -53,6 +61,10 @@ pub fn args(js_runtime: Option<OsString>, video_id: &str) -> Vec<OsString> {
     .into_iter()
     .map(OsString::from)
     .collect();
+    if fast {
+        a.push("--extractor-args".into());
+        a.push("youtube:player_client=visionos".into());
+    }
     if let Some(js) = js_runtime {
         a.push("--js-runtimes".into());
         a.push(js);
@@ -103,6 +115,10 @@ pub fn parse(v: &Value) -> Result<Streams> {
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// The config's paths, when set.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(default)]
@@ -114,6 +130,9 @@ pub struct VideosConfig {
 pub struct YtDlp {
     pub tools: Arc<Tools>,
     pub config: VideosConfig,
+    pub http: reqwest::Client,
+    /// Videos whose fast addresses were refused.
+    pub slow: Mutex<HashSet<String>>,
 }
 
 impl YtDlp {
@@ -124,14 +143,38 @@ impl YtDlp {
             .map_err(anyhow::Error::msg)
     }
 
-    async fn run(&self, program: &Path, video_id: &str) -> Result<Streams> {
+    /// The fast way first. The usual way when that fails, gives only the
+    /// poorer single file, or an address that doesn't open.
+    async fn find(&self, program: &Path, video_id: &str) -> Result<Streams> {
+        if lock(&self.slow).contains(video_id) {
+            return self.run(program, video_id, false).await;
+        }
+        match self.run(program, video_id, true).await {
+            Ok(s) if self.both_open(&s).await => Ok(s),
+            // A bot check is about the connection: asking again only adds to it.
+            Err(e) if format!("{e:#}").contains("not a bot") => Err(e),
+            _ => self.run(program, video_id, false).await,
+        }
+    }
+
+    /// Whether the picture and the sound apart from it both open.
+    async fn both_open(&self, s: &Streams) -> bool {
+        match &s.audio {
+            Some(a) => {
+                proxy::opens(&self.http, &s.video).await && proxy::opens(&self.http, a).await
+            }
+            None => false,
+        }
+    }
+
+    async fn run(&self, program: &Path, video_id: &str, fast: bool) -> Result<Streams> {
         let js = self
             .tools
             .js_runtime(self.config.node.as_deref())
             .ok()
             .map(|l| l.js_runtime_arg());
         let mut cmd = tokio::process::Command::new(program);
-        cmd.args(args(js, video_id))
+        cmd.args(args(js, video_id, fast))
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         hide_window(&mut cmd);
@@ -150,7 +193,10 @@ impl YtDlp {
                     .trim()
             );
         }
-        parse(&serde_json::from_slice(&out.stdout)?)
+        let answer: Value = serde_json::from_slice(&out.stdout)?;
+        let streams = parse(&answer)?;
+        tokio::time::sleep(opens_in(&answer)).await;
+        Ok(streams)
     }
 }
 
@@ -158,12 +204,16 @@ impl Resolver for YtDlp {
     fn streams(&self, video_id: String) -> BoxFuture<'_, Result<Streams>> {
         Box::pin(async move {
             let program = self.program()?;
-            let r = self.run(&program, &video_id).await;
+            let r = self.find(&program, &video_id).await;
             if let Err(e) = &r {
                 self.tools.yt_dlp_failed(&program, &format!("{e:#}"));
             }
             r
         })
+    }
+
+    fn refused(&self, video_id: &str) {
+        lock(&self.slow).insert(video_id.to_string());
     }
 }
 
@@ -174,7 +224,7 @@ mod tests {
 
     #[test]
     fn the_link_is_built_here_and_comes_last() {
-        let a = args(None, "dQw4w9WgXcQ");
+        let a = args(None, "dQw4w9WgXcQ", true);
         let n = a.len();
         assert_eq!(a[n - 2], "--");
         assert_eq!(a[n - 1], "https://www.youtube.com/watch?v=dQw4w9WgXcQ");

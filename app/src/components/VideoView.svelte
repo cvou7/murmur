@@ -167,14 +167,7 @@
   onMount(() => {
     onClock(clock);
     const waiting = setInterval(() => (shown ? clearInterval(waiting) : handOver()), 50);
-    videos.open(videoId).then(
-      (s) => {
-        if (!gone) streams = s;
-      },
-      () => {
-        if (!gone) failed = true;
-      },
-    );
+    open();
     return () => {
       gone = true;
       clearInterval(waiting);
@@ -192,9 +185,42 @@
     el.muted = player.view?.muted ?? false;
   });
 
+  // An address can stop working partway: it's opened once more, with new
+  // ones, and goes on from where it was.
+  let retried = false;
+  let resume: { at: number; playing: boolean } | null = null;
   function broke() {
     videos.forget(videoId);
-    failed = true;
+    // The picture and the sound can both say so.
+    if (!streams) return;
+    if (retried) {
+      failed = true;
+      return;
+    }
+    retried = true;
+    if (started) resume = { at: video?.currentTime ?? time, playing: !(video?.paused ?? false) };
+    else aimed = null;
+    streams = null;
+    open();
+  }
+
+  function open() {
+    videos.open(videoId, untrack(() => item)).then(
+      (s) => {
+        if (!gone) streams = s;
+      },
+      () => {
+        if (!gone) failed = true;
+      },
+    );
+  }
+
+  function loadedData() {
+    if (!resume || !video) return;
+    video.currentTime = resume.at;
+    together();
+    if (resume.playing) void Promise.resolve(video.play()).catch(() => {});
+    resume = null;
   }
 
   function together() {
@@ -275,6 +301,7 @@
       muted={streams.audio != null}
       onclick={toggle}
       onloadedmetadata={() => (ratio = video && video.videoHeight ? video.videoWidth / video.videoHeight : null)}
+      onloadeddata={loadedData}
       onplaying={playing}
       onpause={stopped}
       onwaiting={() => audio?.pause()}

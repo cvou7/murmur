@@ -64,9 +64,10 @@
   import EditDetails from "../components/EditDetails.svelte";
   import HeadCover from "../components/HeadCover.svelte";
   import PageHead from "../components/PageHead.svelte";
+  import MissingSongs from "../components/MissingSongs.svelte";
   import Recommended from "../components/Recommended.svelte";
 
-  let { view, fallback }: { view: View; fallback: () => void } = $props();
+  let { view, fallback, searchOn = true }: { view: View; fallback: () => void; searchOn?: boolean } = $props();
   const player = usePlayer();
   const library = useLibrary();
   // Each song's year, for the Year column.
@@ -592,6 +593,7 @@
     {:else if slot.state === "error"}
       <p class="error" role="alert"><Said text={slot.message} /></p>
     {:else if p}
+      <MissingSongs playlist={p} {searchOn} />
       <div class="pinned">
       <div class="actions">
         {#if player && entries.length}
@@ -867,7 +869,7 @@
     font-size: var(--font-size-sm);
     color: var(--color-text);
     pointer-events: none;
-    z-index: 3;
+    z-index: 5;
   }
   /* The list runs to the foot of the screen, however few songs it has. */
   .body {

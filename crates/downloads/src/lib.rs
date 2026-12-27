@@ -18,7 +18,8 @@ mod worker;
 pub mod ytdlp;
 
 /// Link rules live in the core so streams follow the same ones.
-pub use murmur_core::source_url as url;
+pub use murmur_core::other_copy::OtherCopies;
+use murmur_core::source_url as url;
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -26,7 +27,7 @@ use std::sync::{Arc, RwLock};
 use murmur_core::module::{BoxFuture, ModuleHealth};
 use murmur_core::tracks::{self, Track};
 use murmur_core::{CoreContext, Database, Module, Tools};
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, Notify, OnceCell};
 
 pub use config::DownloadsConfig;
 pub use jobs::{Job, Status};
@@ -67,7 +68,10 @@ struct Inner {
     events: broadcast::Sender<Job>,
     wake: Notify,
     tools: Arc<Tools>,
+    /// Empty until the first check is done.
     report: RwLock<tools::ToolReport>,
+    checked: OnceCell<()>,
+    copies: std::sync::OnceLock<OtherCopies>,
 }
 
 #[derive(Debug)]
@@ -92,7 +96,7 @@ pub enum SubmitError {
 
 impl Downloads {
     /// Runs the module's migrations, recovers jobs cut off by a restart,
-    /// checks the tools and starts the download workers.
+    /// starts checking the tools and starts the download workers.
     pub async fn start(ctx: &CoreContext) -> anyhow::Result<Downloads> {
         let cfg: DownloadsConfig = ctx.config.module_section(NAME)?;
         Self::start_with_tools(
@@ -131,9 +135,6 @@ impl Downloads {
         std::fs::create_dir_all(&work_dir)?;
         adopt_dev_downloads(&db);
 
-        let report = tools::check(&cfg, &tools).await;
-        log_tools(&report);
-
         let (events, _) = broadcast::channel(256);
         let workers = cfg.max_concurrent.max(1);
         let d = Downloads {
@@ -144,13 +145,30 @@ impl Downloads {
                 events,
                 wake: Notify::new(),
                 tools,
-                report: RwLock::new(report),
+                report: RwLock::new(tools::ToolReport::unchecked()),
+                checked: OnceCell::new(),
+                copies: Default::default(),
             }),
         };
+        // Running each tool for its version takes seconds; don't hold up start-up.
+        let first = d.clone();
+        tokio::spawn(async move { first.tools_checked().await });
         for n in 0..workers {
             tokio::spawn(worker::run(d.clone(), n));
         }
         Ok(d)
+    }
+
+    /// Where copies of age-restricted songs are looked for. Set before the
+    /// first such download; tests answer from their own.
+    pub fn use_copies(&self, copies: OtherCopies) {
+        let _ = self.inner.copies.set(copies);
+    }
+
+    fn copies(&self) -> &OtherCopies {
+        self.inner
+            .copies
+            .get_or_init(|| OtherCopies::new(self.inner.db.clone()))
     }
 
     /// Accepts a link and queues it, unless the song is already known.
@@ -219,6 +237,19 @@ impl Downloads {
         jobs::list(&self.inner.db.conn(), limit)
     }
 
+    /// Waits for the first check of the tools, running it if nothing has yet.
+    pub async fn tools_checked(&self) {
+        self.inner
+            .checked
+            .get_or_init(|| async {
+                let report = tools::check(&self.inner.cfg, &self.inner.tools).await;
+                log_tools(&report);
+                *self.inner.report.write().unwrap_or_else(|e| e.into_inner()) = report;
+            })
+            .await;
+    }
+
+    /// The last check's result; see [`Self::tools_checked`].
     pub fn tool_report(&self) -> tools::ToolReport {
         self.inner
             .report
@@ -231,6 +262,7 @@ impl Downloads {
     /// so installing a tool works without restarting the server. Found
     /// afresh each time, so a just-updated yt-dlp is used right away.
     pub(crate) async fn tool_paths(&self) -> Option<ytdlp::ToolPaths> {
+        self.tools_checked().await;
         let current = self.tool_report();
         if current.ok {
             return tools::locate(&self.inner.cfg, &self.inner.tools).or(current.paths);

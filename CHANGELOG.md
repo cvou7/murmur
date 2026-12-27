@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.2
+
+- Murmur shows how far an update's download is.
+- It looks for updates again every few hours, and soon after a check that failed.
+- When you import a playlist, the counts above the list (to pick, not found) show just those songs. Importing with some missing asks first.
+- An imported playlist keeps a note of the songs that weren't found, so you can find them later. A song found then goes into its old place.
+- With a music video behind the lyrics, the video now stays sharp and in its own colors, and blurs only toward the lyrics.
+- Murmur opens sooner.
+- An age-restricted YouTube song plays and downloads from an exact copy of it when there is one, and says so when there isn't.
+- YouTube songs start sooner, and music videos get on screen sooner.
+- The column bar in song lists lights up with the rest of the page when React to music is on.
+- Waveforms show each stretch's average level, and a song recorded off-center no longer looks louder than it is.
+- More songs find their music video: the artist's official YouTube channel is checked too, shorter radio-edit videos count, and Japanese and Russian titles are matched better. Uploads from festivals and tours are no longer offered as the video.
+- Where there's no video but the artist made a visualizer, that's offered and named as one.
+- **Pick a video…** also lists uploads of the song's video from unofficial channels, to choose yourself.
+- **Pick a video…** takes a YouTube link for a song, and **Look again** asks once more. Both are in the Video button's menu, or in the song menu in full view when no video was found.
+- A music video carries on when YouTube refuses its address partway.
+
 ## 1.0.1
 
 - **Send feedback** in Settings > About and in the command palette opens GitHub's page for bug reports and feature requests, and copies your Murmur and Windows versions to paste in. **Copy details** only copies them.

@@ -47,7 +47,7 @@ export function detailsOf(p: WebPlaylist): SiteDetails {
 export async function readAll(
   ref: SitePlaylistRef,
   have: { playlist: WebPlaylist; tracks: SearchResult[]; more: boolean } | null = null,
-): Promise<{ playlist: WebPlaylist; tracks: SearchResult[] }> {
+): Promise<{ playlist: WebPlaylist; tracks: SearchResult[]; gone: { index: number; song: SearchResult }[] }> {
   const q = `site=${ref.site}&id=${encodeURIComponent(ref.id)}`;
   let playlist = have?.playlist ?? null;
   const tracks = [...(have?.tracks ?? [])];
@@ -60,7 +60,11 @@ export async function readAll(
   }
   if (!playlist) throw new Error("The playlist couldn't be read.");
   // Songs the site shows grayed out can't be played or added.
-  return { playlist, tracks: tracks.filter((t) => !t.unavailable) };
+  return {
+    playlist,
+    tracks: tracks.filter((t) => !t.unavailable),
+    gone: tracks.flatMap((song, index) => (song.unavailable ? [{ index, song }] : [])),
+  };
 }
 
 /**
@@ -109,7 +113,7 @@ export async function copySitePlaylist(
     recordImport?: boolean;
   } = {},
 ): Promise<PlaylistSummary | null> {
-  let read: { playlist: WebPlaylist; tracks: SearchResult[] };
+  let read: Awaited<ReturnType<typeof readAll>>;
   if (opts.have?.more !== false) playlists.tell(`Reading ${ref.title || "the playlist"} to copy it…`);
   try {
     read = await readAll(ref, opts.have ?? null);
@@ -131,7 +135,22 @@ export async function copySitePlaylist(
         playlist_id: made.playlist.id,
         added_track_ids: made.added,
         songs: made.playlist.track_count,
-        left_out: [],
+        // Songs the site shows grayed out, kept by name.
+        left_out: read.gone.map(({ index, song }) => ({
+          index,
+          title: song.title,
+          artist: song.artist,
+          artists: song.artist ? [song.artist] : [],
+          album: song.album,
+          duration: song.duration,
+          cover: song.cover_url,
+          stream: { url: song.url, source: ref.site, source_id: song.source_id },
+          protected: false,
+          unavailable: false,
+          skipped: false,
+          options: [],
+        })),
+        placed: [],
       });
     } catch {
       /* only the Import screen's list misses it */

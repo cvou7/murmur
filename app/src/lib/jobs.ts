@@ -114,6 +114,7 @@ const FAILURES: readonly [RegExp, string][] = [
   [/no space left|disk full|not enough (disk )?space/i, "The disk is full."],
   [/permission denied|access is denied/i, "Murmur isn't allowed to write to the download folder."],
   [/DRM/, "This song is protected and can't be downloaded."],
+  [/confirm your age/i, "This song is age-restricted on YouTube, so it can't be had without signing in."],
   [/\b403\b|forbidden|sign in|not a bot|confirm you/i, "The site turned the request away (it may think it's a bot). A VPN can cause this."],
   [/\b404\b|not found|unavailable|private|removed|deleted/i, "The song seems to be gone or unavailable on the site."],
   [/urlopen error|name resolution|getaddrinfo|network|timed? ?out|connection|unreachable/i, "Couldn't reach the site. Check your internet connection or VPN."],

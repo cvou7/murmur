@@ -19,13 +19,45 @@ pub const MIGRATIONS: &[Migration] = &[Migration {
     ",
 }];
 
-/// A song that was left out, kept by name so it isn't forgotten.
+/// A song that was left out, kept with what's needed to find it later.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LeftOut {
     pub title: String,
     #[serde(default)]
     pub artist: Option<String>,
+    /// Where it was in the source playlist (0-based).
+    #[serde(default)]
+    pub index: usize,
+    #[serde(default)]
+    pub artists: Vec<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub cover: Option<String>,
+    /// Its own stream, as the UI read it.
+    #[serde(default)]
+    pub stream: Option<serde_json::Value>,
+    #[serde(default)]
+    pub protected: bool,
+    #[serde(default)]
+    pub unavailable: bool,
+    /// The user chose "Leave out": not counted as missing.
+    #[serde(default)]
+    pub skipped: bool,
+    /// What was there to pick from, as the UI showed it.
+    #[serde(default)]
+    pub options: Vec<serde_json::Value>,
+}
+
+/// Which library entry a song of the source playlist became.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Placed {
+    pub index: usize,
+    pub track_id: i64,
 }
 
 /// What one import saved.
@@ -44,6 +76,9 @@ pub struct Record {
     pub songs: usize,
     #[serde(default)]
     pub left_out: Vec<LeftOut>,
+    /// The songs that went in, so one found later lands in its old place.
+    #[serde(default)]
+    pub placed: Vec<Placed>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -88,6 +123,59 @@ pub fn recent(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<Import>> {
     )?;
     let rows = stmt.query_map([limit], row)?;
     rows.collect()
+}
+
+/// The newest import that made this playlist and isn't undone.
+pub fn for_playlist(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Option<Import>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, imported_at, undone_at, record FROM playlist_imports
+         WHERE undone_at IS NULL ORDER BY id DESC",
+    )?;
+    for import in stmt.query_map([], row)? {
+        let import = import?;
+        if import.record.playlist_id == playlist_id {
+            return Ok(Some(import));
+        }
+    }
+    Ok(None)
+}
+
+/// Takes a left-out song off the list: it was added to the playlist
+/// (`track_id`), or the user doesn't want it (none). `added` says the
+/// library entry is new, so undoing the import removes it too.
+pub fn settle(
+    conn: &Connection,
+    id: i64,
+    index: usize,
+    title: &str,
+    track_id: Option<i64>,
+    added: bool,
+) -> rusqlite::Result<Option<Import>> {
+    let Some(mut import) = get(conn, id)? else {
+        return Ok(None);
+    };
+    let rec = &mut import.record;
+    let Some(at) = rec
+        .left_out
+        .iter()
+        .position(|s| s.index == index && s.title == title)
+    else {
+        return Ok(Some(import));
+    };
+    rec.left_out.remove(at);
+    if let Some(track_id) = track_id {
+        rec.placed.push(Placed { index, track_id });
+        rec.songs += 1;
+        if added {
+            rec.added_track_ids.push(track_id);
+        }
+    }
+    let json = serde_json::to_string(rec).expect("record serializes");
+    conn.execute(
+        "UPDATE playlist_imports SET record = ?2 WHERE id = ?1",
+        params![id, json],
+    )?;
+    Ok(Some(import))
 }
 
 /// Marks it undone. The UI removes the playlist and entries through their

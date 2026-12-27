@@ -78,7 +78,7 @@
     white-space: nowrap;
     pointer-events: none;
     visibility: hidden;
-    z-index: 1;
+    z-index: 5;
   }
   .volume-wrap:hover .tip,
   .volume-wrap.dragging .tip,

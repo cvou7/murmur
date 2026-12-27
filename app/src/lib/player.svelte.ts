@@ -217,8 +217,9 @@ export class Player {
         },
         // A stream wouldn't start and the backend moved on.
         skipped: (d) => {
-          const { title } = d as { title: string | null };
-          this.say(title ? `Skipped “${title}”, couldn't play` : "Skipped a song, couldn't play");
+          const { title, age_restricted } = d as { title: string | null; age_restricted?: boolean };
+          const why = age_restricted ? "age-restricted on YouTube" : "couldn't play";
+          this.say(title ? `Skipped “${title}”, ${why}` : `Skipped a song, ${why}`);
         },
         // A song counted as a play: counts are fetched again, since a stream
         // can count for a library song through its link.

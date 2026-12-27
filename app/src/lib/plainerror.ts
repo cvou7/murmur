@@ -21,6 +21,7 @@ const CAUSES: readonly [RegExp, string][] = [
   [/no such file|cannot find the (file|path)|os error [23]\b/i, "A file couldn't be found. It may have been moved or deleted."],
   [/database|constraint failed|disk i\/o/i, "Murmur couldn't read or save its library. Try again, and restart Murmur if it keeps happening."],
   [/DRM/, "This song is protected and can't be played in Murmur."],
+  [/confirm your age|age.?restricted/i, "This song is age-restricted on YouTube, so it can't be had without signing in."],
   [/\b403\b|forbidden|sign in|not a bot|confirm you/i, "The site turned the request away (it may think it's a bot). Try again later, or without your VPN or on another server."],
   [/urlopen error|name resolution|getaddrinfo|error sending request|dns error|network|timed? ?out|took too long|connection (refused|reset|closed|aborted|failed)|unreachable/i, "Couldn't reach the site. Check your internet connection or VPN, then try again."],
   [/\b404\b|unavailable|private|removed|deleted|video not found/i, "The song seems to be gone or unavailable on the site. Try another copy."],

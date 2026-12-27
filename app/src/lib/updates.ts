@@ -1,7 +1,7 @@
 // The app's version and in-app updates, from the desktop shell. A build that
 // wasn't given an update key says updates are off, and nothing shows.
 
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 
 export interface AppInfo {
   version: string;
@@ -16,5 +16,18 @@ export async function appInfo(): Promise<AppInfo | null> {
 /** The newer version's number, or null when this is the latest. */
 export const checkForUpdate = () => invoke<string | null>("update_check");
 
-/** Installs it and opens Murmur again. Playback stops. */
-export const installUpdate = () => invoke<void>("update_install");
+/** How much of the installer has arrived. */
+export interface UpdateProgress {
+  downloaded: number;
+  /** Null when the server doesn't say. */
+  total: number | null;
+  /** All of it is here; the installer is next. */
+  done: boolean;
+}
+
+/** Downloads it, installs it and opens Murmur again. Playback stops. */
+export function installUpdate(onProgress: (p: UpdateProgress) => void) {
+  const channel = new Channel<UpdateProgress>();
+  channel.onmessage = onProgress;
+  return invoke<void>("update_install", { onProgress: channel });
+}

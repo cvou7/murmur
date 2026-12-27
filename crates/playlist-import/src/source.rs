@@ -98,6 +98,11 @@ fn site_error(link: &Link, e: impl std::fmt::Display) -> ReadError {
             link.site.label()
         ));
     }
+    if murmur_core::other_copy::is_age_restricted(&lower) {
+        return ReadError::Site(format!(
+            "YouTube only shows this to signed-in adults, so Murmur can't read it. ({e})"
+        ));
+    }
     if lower.contains("sign in to confirm") || lower.contains("bot") {
         return ReadError::Site(format!(
             "YouTube asked to confirm you're not a bot (this often happens on a VPN). Try again later or from another connection. ({e})"

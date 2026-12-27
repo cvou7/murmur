@@ -12,6 +12,7 @@ use murmur_core::{source_url, tracks};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::store::Video;
 use crate::{proxy, store, Videos, Wanted};
 
 const MAX_TEXT: usize = 500;
@@ -19,6 +20,9 @@ const MAX_TEXT: usize = 500;
 pub fn router(v: Videos) -> Router {
     Router::new()
         .route("/find", post(find))
+        .route("/again", post(again))
+        .route("/pick", post(pick))
+        .route("/suggest", post(suggest))
         .route("/open", post(open))
         .route("/timing", post(timing))
         .route("/waveform/{token}", get(waveform))
@@ -71,8 +75,42 @@ fn wanted(v: &Videos, b: FindBody) -> Result<Wanted, Box<Response>> {
     })
 }
 
+fn answer(found: anyhow::Result<Option<Video>>) -> Response {
+    match found {
+        Ok(v) => Json(json!({
+            "video_id": v.as_ref().map(|v| &v.id),
+            "visualizer": v.as_ref().is_some_and(|v| v.visualizer),
+            "picked": v.as_ref().is_some_and(|v| v.picked),
+        }))
+        .into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 /// `POST /find`: the song's official music video, if it has one.
 async fn find(State(v): State<Videos>, body: Result<Json<FindBody>, JsonRejection>) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "that request isn't right");
+    };
+    match wanted(&v, body) {
+        Ok(w) => answer(v.find(w).await),
+        Err(r) => *r,
+    }
+}
+
+/// `POST /again`: the same, forgetting what was found or picked before.
+async fn again(State(v): State<Videos>, body: Result<Json<FindBody>, JsonRejection>) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "that request isn't right");
+    };
+    match wanted(&v, body) {
+        Ok(w) => answer(v.look_again(w).await),
+        Err(r) => *r,
+    }
+}
+
+/// `POST /suggest`: uploads the user may want to pick from.
+async fn suggest(State(v): State<Videos>, body: Result<Json<FindBody>, JsonRejection>) -> Response {
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "that request isn't right");
     };
@@ -80,9 +118,59 @@ async fn find(State(v): State<Videos>, body: Result<Json<FindBody>, JsonRejectio
         Ok(w) => w,
         Err(r) => return *r,
     };
-    match v.find(wanted).await {
-        Ok(id) => Json(json!({ "video_id": id })).into_response(),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    match v.suggestions(wanted).await {
+        Ok(found) => {
+            let videos: Vec<_> = found
+                .iter()
+                .map(|f| {
+                    json!({
+                        "video_id": f.video_id,
+                        "title": f.title,
+                        "channel": f.channel,
+                        "duration": f.duration,
+                    })
+                })
+                .collect();
+            Json(json!({ "videos": videos })).into_response()
+        }
+        Err(e) => {
+            tracing::warn!("videos: {e:#}");
+            error(StatusCode::BAD_GATEWAY, "couldn't reach YouTube")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickBody {
+    song: FindBody,
+    link: String,
+}
+
+/// `POST /pick`: the user's own choice of video, by its YouTube link.
+async fn pick(State(v): State<Videos>, body: Result<Json<PickBody>, JsonRejection>) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "that request isn't right");
+    };
+    let id = source_url::clean(body.link.trim())
+        .ok()
+        .filter(|c| c.site.source() == "youtube")
+        .and_then(|c| c.source_id)
+        .filter(|i| id_ok(i));
+    let Some(id) = id else {
+        return error(StatusCode::BAD_REQUEST, "paste a link to a YouTube video");
+    };
+    let wanted = match wanted(&v, body.song) {
+        Ok(w) => w,
+        Err(r) => return *r,
+    };
+    match v.pick(wanted, &id).await {
+        Ok(Some(video)) => answer(Ok(Some(video))),
+        Ok(None) => error(StatusCode::BAD_REQUEST, "YouTube won't show that video"),
+        Err(e) => {
+            tracing::warn!("videos: {e:#}");
+            error(StatusCode::BAD_GATEWAY, "couldn't reach YouTube")
+        }
     }
 }
 
@@ -90,11 +178,13 @@ async fn find(State(v): State<Videos>, body: Result<Json<FindBody>, JsonRejectio
 #[serde(deny_unknown_fields)]
 struct OpenBody {
     video_id: String,
+    /// The song it's opened for, to read its address at the same time.
+    song: Option<FindBody>,
 }
 
 /// `POST /open`: where the found video's picture and sound can be read.
 async fn open(State(v): State<Videos>, body: Result<Json<OpenBody>, JsonRejection>) -> Response {
-    let Ok(Json(OpenBody { video_id })) = body else {
+    let Ok(Json(OpenBody { video_id, song })) = body else {
         return error(StatusCode::BAD_REQUEST, "that request isn't right");
     };
     if !id_ok(&video_id) || !matches!(store::known(&v.db.conn(), &video_id), Ok(true)) {
@@ -102,6 +192,9 @@ async fn open(State(v): State<Videos>, body: Result<Json<OpenBody>, JsonRejectio
             StatusCode::NOT_FOUND,
             "that video wasn't found for any song",
         );
+    }
+    if let Some(Ok(w)) = song.map(|s| wanted(&v, s)) {
+        v.read_ahead(&video_id, &w);
     }
     match v.open(&video_id).await {
         Ok((token, apart)) => {
@@ -164,7 +257,7 @@ async fn stream(
     headers: HeaderMap,
 ) -> Response {
     match v.stream(&token, &part) {
-        Some(s) => proxy::serve(v.http.clone(), s, &headers).await,
+        Some(s) => proxy::serve(v.http.clone(), s, &headers, v.on_refused(&token)).await,
         None => error(StatusCode::NOT_FOUND, "that video is closed"),
     }
 }

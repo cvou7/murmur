@@ -1,7 +1,7 @@
 //! HTTP routes, mounted under `/api/playlist_import`.
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,7 +19,15 @@ pub fn router(m: PlaylistImport) -> Router {
         .route("/jobs/{id}", get(job).delete(cancel))
         .route("/judge", post(judge_results))
         .route("/song", post(song))
-        .route("/imports", get(recent).post(save))
+        .route(
+            "/imports",
+            // A long playlist's record is bigger than the default limit.
+            get(recent)
+                .post(save)
+                .layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route("/imports/for/{playlist}", get(for_playlist))
+        .route("/imports/{id}/settle", post(settle))
         .route("/imports/{id}/undo", post(undo))
         .with_state(m)
 }
@@ -101,6 +109,42 @@ async fn save(State(m): State<PlaylistImport>, b: Result<Json<Record>, JsonRejec
     };
     match store::save(&m.db.conn(), &rec) {
         Ok(i) => (StatusCode::CREATED, Json(i)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn for_playlist(State(m): State<PlaylistImport>, Path(playlist): Path<i64>) -> Response {
+    match store::for_playlist(&m.db.conn(), playlist) {
+        Ok(i) => Json(i).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettleBody {
+    index: usize,
+    title: String,
+    #[serde(default)]
+    track_id: Option<i64>,
+    #[serde(default)]
+    added: bool,
+}
+
+/// `POST /api/playlist_import/imports/{id}/settle`: a left-out song was
+/// found later, or is to be forgotten.
+async fn settle(
+    State(m): State<PlaylistImport>,
+    Path(id): Path<i64>,
+    b: Result<Json<SettleBody>, JsonRejection>,
+) -> Response {
+    let b = match b {
+        Ok(Json(b)) => b,
+        Err(e) => return bad(e),
+    };
+    match store::settle(&m.db.conn(), id, b.index, &b.title, b.track_id, b.added) {
+        Ok(Some(i)) => Json(i).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, format!("no import {id}")),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }

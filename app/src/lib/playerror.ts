@@ -19,6 +19,7 @@ export interface FriendlyError {
 
 const REASONS: readonly [RegExp, string][] = [
   [/unrecognized file format|unsupported|demuxer|failed to recognize/i, "The site didn't give Murmur a playable stream this time. It's usually brief; trying again often works."],
+  [/age.?restricted|confirm your age/i, "It's age-restricted on YouTube, and Murmur found no exact copy elsewhere."],
   [/403|forbidden|sign in|bot|confirm you/i, "The site turned the request away (it may think it's a bot). A VPN can cause this."],
   [/404|not found|unavailable|private|removed|deleted/i, "The song seems to be gone or unavailable on the site. Skip it, or search for another copy."],
   [/network|timed? ?out|connection|resolve|name resolution|getaddrinfo|unreachable/i, "Couldn't reach the site. Check the connection."],

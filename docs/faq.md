@@ -30,7 +30,7 @@ The installer isn't code-signed, which costs money every year, so Windows doesn'
 
 ### How do I update?
 
-Go to **Settings**, and under **About** press **Check for updates**. Your library stays as it is.
+Murmur tells you when there's a new version, and nothing installs until you press **Install**. You can also go to **Settings** and, under **About**, press **Check for updates**. Your library stays as it is.
 
 ## Playing and downloading
 

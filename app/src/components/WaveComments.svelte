@@ -112,7 +112,7 @@
   .bubble {
     position: absolute;
     bottom: calc(var(--waveform-wide-height) + var(--space-1));
-    z-index: 2;
+    z-index: 5;
     width: max-content;
     max-width: min(var(--description-width), 100%);
     margin: 0;

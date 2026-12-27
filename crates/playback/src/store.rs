@@ -151,11 +151,23 @@ const MID_MIGRATIONS: &[Migration] = &[Migration {
 ",
 }];
 
+/// And this one. Nothing is deleted: a waveform from before is shown until its
+/// song plays and is measured again.
+const SHAPE_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "which way each waveform was measured",
+    sql: "
+    ALTER TABLE playback_waveforms ADD COLUMN shape INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE playback_stream_waveforms ADD COLUMN shape INTEGER NOT NULL DEFAULT 0;
+",
+}];
+
 /// Brings playback's tables up to date.
 pub fn migrate(db: &murmur_core::Database) -> anyhow::Result<()> {
     db.migrate(crate::NAME, MIGRATIONS)?;
     db.migrate("playback.autoplay", AUTOPLAY_MIGRATIONS)?;
-    db.migrate("playback.mids", MID_MIGRATIONS)
+    db.migrate("playback.mids", MID_MIGRATIONS)?;
+    db.migrate("playback.shape", SHAPE_MIGRATIONS)
 }
 
 /// Player settings saved next to the queue.

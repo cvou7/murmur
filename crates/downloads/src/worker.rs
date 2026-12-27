@@ -5,6 +5,8 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use murmur_core::files;
+use murmur_core::names::{SourceNames, ARTIST_JOIN};
+use murmur_core::other_copy;
 use murmur_core::process::hide_window;
 use murmur_core::tracks::{self, NewTrack};
 use serde_json::Value;
@@ -88,8 +90,21 @@ async fn process(d: &Downloads, job: Job) -> Result<Job, String> {
     })?;
 
     // Step 1: metadata only, to learn the song's ID before downloading.
-    let info_value = fetch_info(&tools, &job.url).await?;
-    let info = ytdlp::parse_info(&info_value)?;
+    let (info_value, info, copy_from) = match fetch_info(&tools, &job.url).await {
+        Ok(v) => {
+            let info = ytdlp::parse_info(&v)?;
+            (v, info, None)
+        }
+        Err(e) if other_copy::is_age_restricted(&e) => {
+            let (v, info, place) = from_copy(d, &tools, &job.url).await?;
+            (v, info, Some(place))
+        }
+        Err(e) => return Err(e),
+    };
+    if let Some(place) = copy_from {
+        let job = jobs::set_copy_from(&d.inner.db.conn(), job.id, place).map_err(db_err)?;
+        d.publish(job);
+    }
     let job = jobs::set_info(
         &d.inner.db.conn(),
         job.id,
@@ -265,6 +280,55 @@ async fn process(d: &Downloads, job: Job) -> Result<Job, String> {
     }
     tracing::info!(job = job.id, track = track.id, file = %file.display(), "downloaded");
     jobs::finish(&conn, job.id, track.id, false).map_err(db_err)
+}
+
+/// An age-restricted song's audio, from another exact copy of it. It's still
+/// saved as the song asked for: its link, its id and its names.
+async fn from_copy(
+    d: &Downloads,
+    tools: &ToolPaths,
+    url: &str,
+) -> Result<(Value, ytdlp::Info, &'static str), String> {
+    let copies = d.copies();
+    let none = || other_copy::NO_COPY.to_string();
+    let id = crate::url::clean(url)
+        .ok()
+        .and_then(|c| c.source_id)
+        .ok_or_else(none)?;
+    let candidates = copies.candidates(url, &tools.yt_dlp).await.map_err(|e| {
+        tracing::warn!("couldn't look for another copy: {e:#}");
+        "This song is age-restricted on YouTube, and another copy couldn't be looked for just now."
+            .to_string()
+    })?;
+    for c in candidates.into_iter().take(3) {
+        let found = match fetch_info(tools, &c.url).await {
+            Ok(v) => ytdlp::parse_info(&v).map(|i| (v, i)),
+            Err(e) => Err(e),
+        };
+        let (value, mut info) = match found {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!(copy = %c.url, "that copy didn't open: {e}");
+                continue;
+            }
+        };
+        info.source = "youtube".into();
+        info.source_id = id.clone();
+        info.webpage_url = Some(url.to_string());
+        let wanted = c.wanted;
+        info.title = wanted.title.clone();
+        info.artist = Some(wanted.artists.join(ARTIST_JOIN));
+        info.names = SourceNames {
+            title: wanted.title.clone(),
+            track: None,
+            artists: wanted.artists.clone(),
+            uploader: None,
+        };
+        copies.remember(url, &c.url);
+        return Ok((value, info, other_copy::place(&c.url)));
+    }
+    copies.nothing_for(url);
+    Err(none())
 }
 
 fn command(tools: &ToolPaths, args: Vec<std::ffi::OsString>) -> Command {

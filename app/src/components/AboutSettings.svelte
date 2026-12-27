@@ -1,16 +1,18 @@
 <script lang="ts">
   // Which version this is, checking for a newer one in builds that can update,
   // and sending feedback. Only the desktop app knows these, so nothing shows in a plain browser.
+  import DownloadProgress from "./DownloadProgress.svelte";
   import Said from "./Said.svelte";
   import { onMount } from "svelte";
   import { copyDetails, details, openFeedback, systemName } from "../lib/feedback";
-  import { appInfo, checkForUpdate, installUpdate, type AppInfo } from "../lib/updates";
+  import { appInfo, checkForUpdate, installUpdate, type AppInfo, type UpdateProgress } from "../lib/updates";
 
   let info = $state<AppInfo | null>(null);
   let newer = $state<string | null>(null);
   let message = $state<string | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  let progress = $state<UpdateProgress | null>(null);
   let system = $state<string | null>(null);
   let copied = $state<string | null>(null);
   let failed = $state<string | null>(null);
@@ -45,6 +47,15 @@
       if (!newer) message = "You have the latest version.";
     });
 
+  const install = () =>
+    run(async () => {
+      try {
+        await installUpdate((p) => (progress = p));
+      } finally {
+        progress = null;
+      }
+    });
+
   async function send(text: string) {
     failed = null;
     copied = null;
@@ -69,13 +80,14 @@
       {#if info.updates}
         <div class="actions">
           {#if newer}
-            <button class="primary" disabled={busy} onclick={() => void run(installUpdate)}>Install {newer}</button>
+            <button class="primary" disabled={busy} onclick={() => void install()}>Install {newer}</button>
             <span class="detail">Murmur closes, installs and opens again.</span>
           {:else}
             <button class="ghost" disabled={busy} onclick={check}>{busy ? "Checking…" : "Check for updates"}</button>
             {#if message}<span class="detail" role="status">{message}</span>{/if}
           {/if}
         </div>
+        {#if progress}<DownloadProgress {progress} />{/if}
         {#if error}<p class="error" role="alert"><Said text={error} /></p>{/if}
       {/if}
       {#if line}

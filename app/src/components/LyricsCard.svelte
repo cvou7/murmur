@@ -402,8 +402,18 @@
     found;
     requestAnimationFrame(edges);
   });
+  // A column that changes width (a video coming up behind it) wraps its lines
+  // anew, so the sung one is put back in its place.
+  let boxWidth = $state(0);
+  $effect(() => {
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(([entry]) => (boxWidth = entry?.contentRect.width ?? 0));
+    watch.observe(box);
+    return () => watch.disconnect();
+  });
   $effect(() => {
     const i = at;
+    boxWidth;
     if (!box || !isThisSong || detached) return;
     const el =
       box.querySelector<HTMLElement>(`[data-line="${i}"]`) ?? box.querySelector<HTMLElement>(`[data-line="0"]`);

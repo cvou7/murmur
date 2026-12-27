@@ -15,6 +15,7 @@ use crate::names::{self, tidy};
 
 const BASE: &str = "https://music.youtube.com/youtubei/v1";
 const CLIENT_VERSION: &str = "1.20260707.12.00";
+const WEB_VERSION: &str = "2.20260707.00.00";
 const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -34,6 +35,11 @@ pub trait Site: Send + Sync {
         query: String,
         filter: Option<&'static str>,
     ) -> BoxFuture<'_, anyhow::Result<Value>>;
+    /// YouTube's own search, which says whose channel each upload is on.
+    /// Empty unless the site asked has one.
+    fn web_search(&self, _query: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async { Ok(Value::Null) })
+    }
 }
 
 pub struct Live(reqwest::Client);
@@ -92,6 +98,26 @@ impl Site for Live {
                 body["params"] = json!(f);
             }
             self.post("search", body).await
+        })
+    }
+
+    fn web_search(&self, query: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async move {
+            let res = self
+                .0
+                .post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .header("Origin", "https://www.youtube.com")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", WEB_VERSION)
+                .json(&json!({ "query": query, "context": { "client": {
+                    "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "en", "gl": "US",
+                }}}))
+                .send()
+                .await?;
+            if !res.status().is_success() {
+                anyhow::bail!("YouTube answered {}", res.status());
+            }
+            Ok(res.json().await?)
         })
     }
 }

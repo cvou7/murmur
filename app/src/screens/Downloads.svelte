@@ -264,6 +264,9 @@
               {#if src}<span class="pill">{sourceName(src)}</span>{/if}
               {#if artist(j)}<span>{artist(j)}</span>{/if}
             </div>
+            {#if j.status === "done" && j.copy_from && !j.duplicate}
+              <p class="names">Age-restricted on YouTube, so it was downloaded from {j.copy_from}</p>
+            {/if}
             {#if j.status === "done" && j.names}
               {@const n = j.names}
               {#if n.current === "suggestion" || (n.current === "cleaned" && cleaned(n))}

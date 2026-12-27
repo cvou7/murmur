@@ -345,6 +345,9 @@
           </div>
           <div class="artist" title={cur.artist ?? ""}>
             <ArtistLine artist={cur.artist} page={cur.pages?.artist} credits={libraryCredits.length ? libraryCredits : (cur.pages?.artists ?? [])} {onArtist} />
+            {#if v?.other_copy}
+              <span class="copy" title={`Age-restricted on YouTube, so this plays the same song from ${v.other_copy}`}>· from {v.other_copy}</span>
+            {/if}
           </div>
         </div>
       {/key}
@@ -564,6 +567,9 @@
   }
   .artist {
     font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+  }
+  .copy {
     color: var(--color-text-secondary);
   }
   .title-link {

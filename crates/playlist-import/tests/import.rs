@@ -341,3 +341,36 @@ async fn a_pasted_song_link_comes_back_as_a_result() {
         "https://www.youtube.com/watch?v=fffffffffff"
     );
 }
+
+#[tokio::test]
+async fn a_song_found_later_leaves_the_left_out_list() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let m = PlaylistImport::start_with(db, Arc::new(Fake::default())).unwrap();
+    let app = m.router();
+    let rec = json!({"link": "l", "site": "Spotify", "name": "Rap", "playlist_id": 4, "songs": 1,
+    "placed": [{"index": 0, "track_id": 1}],
+    "left_out": [
+        {"title": "Two", "artist": "A", "index": 1, "artists": ["A"], "duration": 100.0},
+        {"title": "Three", "artist": "A", "index": 2}
+    ]});
+    let (_, v) = call(&app, "POST", "/imports", Some(rec)).await;
+    let id = v["id"].as_i64().unwrap();
+
+    let (_, v) = call(&app, "GET", "/imports/for/4", None).await;
+    assert_eq!(v["record"]["left_out"][0]["duration"], 100.0);
+    let (_, none) = call(&app, "GET", "/imports/for/5", None).await;
+    assert!(none.is_null());
+
+    let body = json!({"index": 1, "title": "Two", "track_id": 9, "added": true});
+    let (st, v) = call(&app, "POST", &format!("/imports/{id}/settle"), Some(body)).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["record"]["songs"], 2);
+    assert_eq!(v["record"]["added_track_ids"], json!([9]));
+    assert_eq!(v["record"]["placed"][1], json!({"index": 1, "track_id": 9}));
+
+    // Forgotten: nothing else changes.
+    let body = json!({"index": 2, "title": "Three"});
+    let (_, v) = call(&app, "POST", &format!("/imports/{id}/settle"), Some(body)).await;
+    assert_eq!(v["record"]["songs"], 2);
+    assert!(v["record"]["left_out"].as_array().unwrap().is_empty());
+}

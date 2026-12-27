@@ -73,6 +73,23 @@ export interface Job {
   review: Review | null;
 }
 
+/** A song that didn't go in, with what's needed to find it later. */
+export interface LeftOut {
+  index: number;
+  title: string;
+  artist: string | null;
+  artists: string[];
+  album: string | null;
+  duration: number | null;
+  cover: string | null;
+  stream: Stream | null;
+  protected: boolean;
+  unavailable: boolean;
+  /** The user chose "Leave out": not counted as missing. */
+  skipped: boolean;
+  options: Option[];
+}
+
 export interface Record {
   link: string;
   site: string;
@@ -80,7 +97,9 @@ export interface Record {
   playlist_id: number;
   added_track_ids: number[];
   songs: number;
-  left_out: { title: string; artist: string | null }[];
+  left_out: LeftOut[];
+  /** Which library entry each song of the source became. */
+  placed: { index: number; track_id: number }[];
 }
 
 export interface Import {
@@ -284,6 +303,38 @@ export interface Saver {
   playlistNames: () => string[];
 }
 
+function leftOutOf(r: Row): LeftOut {
+  const { library: _, ...item } = r.item;
+  return { ...item, skipped: r.choice?.kind === "skip", options: r.options.slice(0, 5) };
+}
+
+/** The songs an import didn't find (not the ones the user left out). */
+export const notFound = (r: Record) => r.left_out.filter((s) => !s.skipped);
+
+/** A kept song as a row to search for and pick from again. */
+export function rowOf(s: LeftOut): Row {
+  const { skipped: _, options, ...item } = s;
+  const artists = item.artists?.length ? item.artists : item.artist ? [item.artist] : [];
+  return { item: { ...item, artists, library: { kind: "none" } }, choice: null, options: options ?? [], finding: false, picked: false };
+}
+
+/** Where a song found later goes: after the nearest song before it in the
+ * source that the playlist still holds. `tracks` is the playlist's order. */
+export function placeFor(r: Record, index: number, tracks: number[]): number {
+  if (!r.placed?.length) return tracks.length;
+  for (const p of [...r.placed].filter((p) => p.index < index).sort((a, b) => b.index - a.index)) {
+    const at = tracks.indexOf(p.track_id);
+    if (at >= 0) return at + 1;
+  }
+  return 0;
+}
+
+export const importFor = (playlist: number) => get<Import | null>(`/api/playlist_import/imports/for/${playlist}`);
+
+/** A kept song was added to the playlist, or (no track) is to be forgotten. */
+export const settle = (id: number, s: LeftOut, track_id: number | null = null, added = false) =>
+  post<Import>(`/api/playlist_import/imports/${id}/settle`, { index: s.index, title: s.title, track_id, added });
+
 /** Makes the playlist from the decided rows, in order. */
 export async function save(review: Review, rows: Row[], name: string, saver: Saver): Promise<Import> {
   const made = await post<{ id: number; name: string }>("/api/playlists", {
@@ -306,12 +357,16 @@ export async function save(review: Review, rows: Row[], name: string, saver: Sav
       if (!s.library) added.push(t.id);
     });
     const ids: number[] = [];
-    const leftOut: Record["left_out"] = [];
+    const leftOut: LeftOut[] = [];
+    const placed: Record["placed"] = [];
     for (const r of rows) {
       const c = r.choice;
-      if (c?.kind === "library") ids.push(c.song.track_id);
-      else if (c?.kind === "stream" && byUrl.has(c.song.url)) ids.push(byUrl.get(c.song.url)!);
-      else leftOut.push({ title: r.item.title, artist: r.item.artist });
+      const id = c?.kind === "library" ? c.song.track_id : c?.kind === "stream" ? byUrl.get(c.song.url) : undefined;
+      if (id === undefined) leftOut.push(leftOutOf(r));
+      else {
+        ids.push(id);
+        placed.push({ index: r.item.index, track_id: id });
+      }
     }
     if (ids.length) await post(`/api/playlists/${made.id}/tracks`, { track_ids: ids });
     return await post<Import>("/api/playlist_import/imports", {
@@ -322,6 +377,7 @@ export async function save(review: Review, rows: Row[], name: string, saver: Sav
       added_track_ids: added,
       songs: ids.length,
       left_out: leftOut,
+      placed,
     } satisfies Record);
   } catch (e) {
     // Nothing half made: the playlist goes again.

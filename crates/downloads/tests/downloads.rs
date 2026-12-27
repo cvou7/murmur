@@ -7,8 +7,11 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use murmur_core::http::{guard, Guard};
+use murmur_core::module::BoxFuture;
+use murmur_core::other_copy::{self, OtherCopies, Sites};
 use murmur_core::{tracks, Database, Module};
 use murmur_downloads::{jobs, Downloads, DownloadsConfig, Job, OnAdd, Settings, Status, Submitted};
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 struct Env {
@@ -77,6 +80,7 @@ fn queued(s: Submitted) -> Job {
 async fn downloads_once_per_song_whatever_the_url() {
     let e = env();
     let (d, db) = start(&e).await;
+    d.tools_checked().await;
     assert!(d.tool_report().ok, "{:?}", d.tool_report().problems);
 
     // YouTube: tracking parameters are gone before the job is created.
@@ -517,4 +521,87 @@ async fn a_download_never_lands_on_a_file_already_in_the_library() {
         .map(|r| r.flatten().collect())
         .unwrap_or_default();
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// Answers like YouTube Music and SoundCloud for one age-restricted song.
+struct OtherSites {
+    on_soundcloud: bool,
+}
+
+impl Sites for OtherSites {
+    fn player(&self, id: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async move {
+            Ok(json!({ "contents": [{ "playlistPanelVideoRenderer": {
+                "videoId": id,
+                "title": { "runs": [{ "text": "Late Night" }] },
+                "longBylineText": { "runs": [{ "text": "The Artist" }] },
+                "lengthText": { "runs": [{ "text": "3:20" }] },
+            }}]}))
+        })
+    }
+
+    fn songs(&self, _: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async { Ok(json!({})) })
+    }
+
+    fn soundcloud(&self, _: PathBuf, _: String) -> BoxFuture<'_, anyhow::Result<Value>> {
+        let title = if self.on_soundcloud {
+            "Late Night"
+        } else {
+            "Late Night (Sped Up)"
+        };
+        Box::pin(async move {
+            Ok(json!({ "entries": [{
+                "title": title, "uploader": "The Artist", "duration": 200.4,
+                "webpage_url": "https://soundcloud.com/artist/song",
+            }]}))
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_age_restricted_song_downloads_from_an_exact_copy() {
+    let e = env();
+    let (d, db) = start(&e).await;
+    d.use_copies(OtherCopies::with_sites(
+        db.clone(),
+        Arc::new(OtherSites {
+            on_soundcloud: true,
+        }),
+    ));
+    let link = "https://www.youtube.com/watch?v=agegated001";
+    let job = queued(d.submit(link).await.unwrap());
+    let job = wait_finished(&d, job.id).await;
+    assert_eq!(job.status, Status::Done, "{:?}", job.error);
+    assert_eq!(job.copy_from.as_deref(), Some("SoundCloud"));
+    // Saved as the song that was asked for, not as the copy.
+    let t = tracks::get(&db.conn(), job.track_id.unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(t.source, "youtube");
+    assert_eq!(t.source_id.as_deref(), Some("agegated001"));
+    assert_eq!(t.source_url.as_deref(), Some(link));
+    assert_eq!(t.title, "Late Night");
+    assert_eq!(t.artist.as_deref(), Some("The Artist"));
+}
+
+#[tokio::test]
+async fn an_age_restricted_song_with_no_exact_copy_says_so() {
+    let e = env();
+    let (d, db) = start(&e).await;
+    d.use_copies(OtherCopies::with_sites(
+        db.clone(),
+        Arc::new(OtherSites {
+            on_soundcloud: false,
+        }),
+    ));
+    let job = queued(
+        d.submit("https://www.youtube.com/watch?v=agegated001")
+            .await
+            .unwrap(),
+    );
+    let job = wait_finished(&d, job.id).await;
+    assert_eq!(job.status, Status::Failed);
+    assert_eq!(job.error.as_deref(), Some(other_copy::NO_COPY));
+    assert_eq!(tracks::count(&db.conn()).unwrap(), 0);
 }

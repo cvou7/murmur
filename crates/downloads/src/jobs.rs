@@ -83,6 +83,11 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX download_jobs_url ON download_jobs (url);
     ",
     },
+    Migration {
+        version: 4,
+        name: "where an age-restricted song's copy came from",
+        sql: "ALTER TABLE download_jobs ADD COLUMN copy_from TEXT;",
+    },
 ];
 
 /// A restart while a job runs puts it back in the queue (yt-dlp picks up its
@@ -146,11 +151,13 @@ pub struct Job {
     /// What cleaning did to the song's names, when it changed anything or
     /// has a suggestion.
     pub names: Option<crate::cleanup::NameChanges>,
+    /// The song is age-restricted on YouTube: the site its copy came from.
+    pub copy_from: Option<String>,
 }
 
 const COLUMNS: &str = "id, url, status, stage, progress, downloaded_bytes, total_bytes, speed, eta,
     title, source, source_id, track_id, duplicate, error, attempts, created_at, updated_at, finished_at,
-    names";
+    names, copy_from";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Job> {
     Ok(Job {
@@ -176,6 +183,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Job> {
         names: r
             .get::<_, Option<String>>(19)?
             .and_then(|s| serde_json::from_str(&s).ok()),
+        copy_from: r.get(20)?,
     })
 }
 
@@ -246,7 +254,7 @@ pub fn claim_next(conn: &Connection) -> rusqlite::Result<Option<Job>> {
         .query_row(
             &format!(
                 "UPDATE download_jobs
-                 SET status = 'downloading', stage = '{}', attempts = attempts + 1, error = NULL,
+                 SET status = 'downloading', stage = '{}', attempts = attempts + 1, error = NULL, copy_from = NULL,
                      updated_at = {NOW}
                  WHERE id = (SELECT id FROM download_jobs WHERE status = 'queued' ORDER BY id LIMIT 1)
                  RETURNING id",
@@ -334,6 +342,15 @@ pub fn finish(conn: &Connection, id: i64, track_id: i64, duplicate: bool) -> rus
              WHERE id = ?1"
         ),
         params![id, track_id, duplicate],
+    )?;
+    must_get(conn, id)
+}
+
+/// Notes that the audio comes from a copy on another site.
+pub fn set_copy_from(conn: &Connection, id: i64, place: &str) -> rusqlite::Result<Job> {
+    conn.execute(
+        &format!("UPDATE download_jobs SET copy_from = ?2, updated_at = {NOW} WHERE id = ?1"),
+        params![id, place],
     )?;
     must_get(conn, id)
 }

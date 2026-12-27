@@ -248,7 +248,7 @@ fn is_modules(answer: &str) -> bool {
 /// The whole answer to `GET /api/modules`, or as much as came.
 fn ask(port: u16, key: Option<&str>) -> String {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(100)) else {
         return String::new();
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
@@ -381,7 +381,8 @@ fn wait_until_up(port: u16, r: &mut Running) -> Result<String, String> {
                 tail(r)
             ));
         }
-        std::thread::sleep(Duration::from_millis(200));
+        // Short, so the app opens as soon as the backend answers.
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

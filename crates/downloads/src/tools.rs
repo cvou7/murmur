@@ -18,6 +18,18 @@ pub struct ToolReport {
     pub paths: Option<ToolPaths>,
 }
 
+impl ToolReport {
+    /// Before the first check.
+    pub(crate) fn unchecked() -> ToolReport {
+        ToolReport {
+            ok: false,
+            tools: Vec::new(),
+            problems: Vec::new(),
+            paths: None,
+        }
+    }
+}
+
 /// Where each tool is right now. Cheap (no programs run), so a download
 /// can ask again and pick up a yt-dlp that was just updated.
 pub fn locate(cfg: &DownloadsConfig, tools: &Tools) -> Option<ToolPaths> {

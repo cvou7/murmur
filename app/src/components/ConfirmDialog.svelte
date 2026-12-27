@@ -7,6 +7,7 @@
     title,
     note,
     confirm,
+    cancel = "Cancel",
     onAnswer,
     tone = "danger",
     other,
@@ -14,6 +15,7 @@
     title: string;
     note: string;
     confirm: string;
+    cancel?: string;
     onAnswer: (yes: boolean) => void;
     tone?: "danger" | "primary";
     /** A second, less common choice, set apart from the others. */
@@ -39,7 +41,7 @@
     <p class="note">{note}</p>
     <div class="buttons">
       {#if other}<button class="ghost other" onclick={other.run}>{other.label}</button>{/if}
-      <button class="ghost cancel" onclick={() => onAnswer(false)}>Cancel</button>
+      <button class="ghost cancel" onclick={() => onAnswer(false)}>{cancel}</button>
       <button class={tone} onclick={() => onAnswer(true)}>{confirm}</button>
     </div>
   </div>

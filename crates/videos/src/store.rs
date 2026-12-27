@@ -4,7 +4,7 @@ use murmur_core::Migration;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// A song found to have no video is asked about again after this long.
-const NONE_FOR: &str = "-30 days";
+const NONE_FOR: &str = "-7 days";
 /// A found video is looked for again after this long.
 const FOUND_FOR: &str = "-180 days";
 
@@ -36,25 +36,69 @@ pub const MIGRATIONS: &[Migration] = &[
         );
     ",
     },
+    Migration {
+        version: 3,
+        name: "picked videos and visualizers",
+        // What was found before is asked about again: the rules changed.
+        sql: "
+        ALTER TABLE videos ADD COLUMN visualizer INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE videos ADD COLUMN picked INTEGER NOT NULL DEFAULT 0;
+        DELETE FROM videos;
+    ",
+    },
+    Migration {
+        version: 4,
+        name: "ask again where none was found",
+        sql: "DELETE FROM videos WHERE video_id IS NULL;",
+    },
 ];
 
+/// A song's video.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Video {
+    pub id: String,
+    /// The artist's visualizer, there being no video.
+    pub visualizer: bool,
+    /// Chosen by the user: it stays until they say otherwise.
+    pub picked: bool,
+}
+
 /// `Some(None)`: known to have no video. `None`: not known.
-pub fn get(c: &Connection, song: &str) -> rusqlite::Result<Option<Option<String>>> {
+pub fn get(c: &Connection, song: &str) -> rusqlite::Result<Option<Option<Video>>> {
     c.query_row(
-        "SELECT video_id FROM videos WHERE song = ?1 AND checked_at >
-         datetime('now', CASE WHEN video_id IS NULL THEN ?2 ELSE ?3 END)",
+        "SELECT video_id, visualizer, picked FROM videos WHERE song = ?1 AND (picked OR checked_at >
+         datetime('now', CASE WHEN video_id IS NULL THEN ?2 ELSE ?3 END))",
         params![song, NONE_FOR, FOUND_FOR],
-        |r| r.get(0),
+        |r| {
+            let id: Option<String> = r.get(0)?;
+            let (visualizer, picked) = (r.get(1)?, r.get(2)?);
+            Ok(id.map(|id| Video {
+                id,
+                visualizer,
+                picked,
+            }))
+        },
     )
     .optional()
 }
 
-pub fn put(c: &Connection, song: &str, video_id: Option<&str>) -> rusqlite::Result<()> {
+pub fn put(c: &Connection, song: &str, video: Option<&Video>) -> rusqlite::Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO videos (song, video_id) VALUES (?1, ?2)",
-        params![song, video_id],
+        "INSERT OR REPLACE INTO videos (song, video_id, visualizer, picked) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            song,
+            video.map(|v| &v.id),
+            video.is_some_and(|v| v.visualizer),
+            video.is_some_and(|v| v.picked)
+        ],
     )
     .map(|_| ())
+}
+
+/// Forgets what's known of one song, a pick too.
+pub fn drop_song(c: &Connection, song: &str) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM videos WHERE song = ?1", [song])
+        .map(|_| ())
 }
 
 /// Whether `video_id` was found for some song: only those are played.
@@ -66,10 +110,14 @@ pub fn known(c: &Connection, video_id: &str) -> rusqlite::Result<bool> {
     )
 }
 
-/// The video wouldn't open: ask again next time rather than offer it.
+/// The video wouldn't open: ask again next time rather than offer it. A
+/// pick is the user's, and stays.
 pub fn forget(c: &Connection, video_id: &str) -> rusqlite::Result<()> {
-    c.execute("DELETE FROM videos WHERE video_id = ?1", [video_id])
-        .map(|_| ())
+    c.execute(
+        "DELETE FROM videos WHERE video_id = ?1 AND NOT picked",
+        [video_id],
+    )
+    .map(|_| ())
 }
 
 pub fn timing(c: &Connection, song: &str, video_id: &str) -> rusqlite::Result<Option<String>> {

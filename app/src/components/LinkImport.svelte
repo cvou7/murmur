@@ -13,11 +13,10 @@
   import { onDestroy, onMount, tick } from "svelte";
   import Loading from "./Loading.svelte";
   import Cover from "./Cover.svelte";
-  import RowMenu, { divider, type MenuEntry } from "./RowMenu.svelte";
+  import ImportRow from "./ImportRow.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { useLibrary } from "../lib/library.svelte";
   import { usePlaylists } from "../lib/playlists.svelte";
-  import { formatTime } from "../lib/player.svelte";
   import * as pi from "../lib/playlistimport";
   import { linkIntent } from "../lib/linkintent.svelte";
   import { copySitePlaylist, sitePlaylistOf } from "../lib/sitecopy";
@@ -36,11 +35,14 @@
   let working = $state(false);
   let recent = $state<pi.Import[]>([]);
   let undoing = $state<pi.Import | null>(null);
-  let menu = $state<{ x: number; y: number; row: pi.Row; items: MenuEntry[] } | null>(null);
-  /** The row whose search words are being changed. */
-  let asking = $state<{ row: pi.Row; q: string; mode: "search" | "link" } | null>(null);
   let finding = $state<{ done: number; total: number } | null>(null);
   let list = $state<HTMLDivElement | undefined>();
+  /** Which songs the list shows; "unfound" is to pick, not found and still looking. */
+  type Show = "all" | "matched" | "pick" | "missing" | "skip" | "unfound";
+  let show = $state<Show>("all");
+  /** Songs the user changed while the list was narrowed: they stay in sight. */
+  let changed = $state<number[]>([]);
+  let asking = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** Goes up when a new read starts, so an old lookup stops. */
   let run = 0;
@@ -48,6 +50,33 @@
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const reading = $derived(job?.state === "reading");
   const c = $derived(pi.counts(rows));
+  const unfound = $derived(c.pick + c.missing + c.finding);
+
+  function inView(r: pi.Row, v: Show): boolean {
+    const s = pi.status(r);
+    if (v === "all") return true;
+    if (v === "matched") return s === "library" || s === "youtube" || s === "soundcloud";
+    if (v === "unfound") return s === "pick" || s === "missing" || s === "finding";
+    return s === v;
+  }
+  const shown = $derived(rows.filter((r) => inView(r, show) || changed.includes(r.item.index)));
+
+  /** Narrows the list to one count's songs; the same one again shows all. */
+  function narrow(v: Show) {
+    show = show === v ? "all" : v;
+    changed = [];
+  }
+
+  const chips = $derived(
+    (
+      [
+        ["matched", c.matched, "matched"],
+        ["pick", c.pick, "to pick"],
+        ["missing", c.missing, "not found"],
+        ["skip", c.skip, "left out"],
+      ] as const
+    ).filter(([v, n]) => n > 0 || show === v),
+  );
 
   onMount(loadRecent);
 
@@ -87,6 +116,8 @@
     review = null;
     rows = [];
     finding = null;
+    show = "all";
+    changed = [];
     run++;
     const site = searchOn && playlists ? sitePlaylistOf(link) : null;
     if (site && playlists) {
@@ -165,72 +196,8 @@
     if (mine === run) finding = null;
   }
 
-  async function searchAgain() {
-    if (!asking) return;
-    const { row, q, mode } = asking;
-    asking = null;
-    if (!q.trim()) return;
-    row.finding = true;
-    if (mode === "link") {
-      try {
-        await pi.useLink(row, q);
-      } catch (e) {
-        error = msg(e);
-      } finally {
-        row.finding = false;
-      }
-      return;
-    }
-    row.options = row.options.filter((o) => o.kind === "library" || o.song === (row.choice as pi.Option | null)?.song);
-    try {
-      await pi.find(row, q.trim(), { all: true });
-    } catch (e) {
-      error = msg(e);
-      row.finding = false;
-    }
-  }
-
-  function optionLabel(o: pi.Option): string {
-    const where = o.kind === "library" ? (o.song.downloaded ? "Library" : "Library (streaming)") : o.kind === "stream" && o.manual ? "Your link" : o.own ? `Its own ${o.site === "youtube" ? "YouTube" : "SoundCloud"} upload` : o.site === "youtube" ? "YouTube Music" : "SoundCloud";
-    const who = o.song.artist ? ` · ${o.song.artist}` : "";
-    const len = o.song.duration != null ? ` · ${formatTime(o.song.duration)}` : "";
-    return `${where}: ${o.song.title}${who}${len}`;
-  }
-
-  const same = (a: pi.Choice | null, o: pi.Option) =>
-    !!a &&
-    a.kind === o.kind &&
-    (a.kind === "library" ? a.song.track_id === (o as Extract<pi.Option, { kind: "library" }>).song.track_id : a.kind === "stream" && a.song.url === (o as Extract<pi.Option, { kind: "stream" }>).song.url);
-
-  function openMenu(e: MouseEvent, row: pi.Row) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const items: MenuEntry[] = [
-      ...row.options.map((o) => ({
-        label: optionLabel(o),
-        checked: same(row.choice, o),
-        run: () => {
-          row.choice = o;
-          row.picked = true;
-        },
-      })),
-      divider,
-      ...(searchOn && !row.item.unavailable
-        ? [{ label: "Search with other words…", run: () => (asking = { row, q: pi.query(row.item), mode: "search" }) }]
-        : []),
-      { label: "Use a YouTube or SoundCloud link…", run: () => (asking = { row, q: "", mode: "link" }) },
-      {
-        label: "Leave out",
-        checked: row.choice?.kind === "skip",
-        run: () => {
-          row.choice = { kind: "skip" };
-          row.picked = true;
-        },
-      },
-    ];
-    menu = { x: r.left, y: r.bottom + 4, row, items };
-  }
-
   async function doImport() {
+    asking = false;
     if (!review) return;
     working = true;
     error = null;
@@ -241,8 +208,8 @@
       });
       await playlists?.load();
       library.changed();
-      const left = imp.record.left_out.length;
-      library.notice = `Imported ${imp.record.name}: ${imp.record.songs} songs${left ? `, ${left} left out` : ""}.`;
+      const left = pi.notFound(imp.record).length;
+      library.notice = `Imported ${imp.record.name}: ${imp.record.songs} songs${left ? `, ${left} not found` : ""}.`;
       review = null;
       rows = [];
       link = "";
@@ -274,8 +241,6 @@
       working = false;
     }
   }
-
-  const statusOf = (r: pi.Row) => pi.status(r);
 </script>
 
 <div class="paste">
@@ -318,7 +283,7 @@
         <div>
           <strong>Imported {imp.record.name} {formatDateTime(imp.imported_at)}</strong>
           <span class="detail">
-            {imp.record.songs} songs from {imp.record.site}{#if imp.record.left_out.length}, {imp.record.left_out.length} left out{/if}
+            {imp.record.songs} songs from {imp.record.site}{#if pi.notFound(imp.record).length}, {pi.notFound(imp.record).length} not found{/if}
           </span>
         </div>
         <button class="ghost" disabled={working} onclick={() => (undoing = imp)}>Undo import</button>
@@ -339,72 +304,77 @@
       </div>
     </div>
     {#if review.notice}<p class="warning">{review.notice}</p>{/if}
-    <p class="counts tabular">
-      {c.matched} matched{#if c.pick} · {c.pick} to pick{/if}{#if c.missing} · {c.missing} not found{/if}{#if c.skip} · {c.skip} left out{/if}
+    <div class="counts tabular" role="group" aria-label="Show songs">
+      <button class="chip" class:chosen={show === "all"} aria-pressed={show === "all"} onclick={() => narrow("all")}>
+        All {rows.length.toLocaleString()}
+      </button>
+      {#each chips as [v, n, label] (v)}
+        {@const on = show === v || (show === "unfound" && (v === "pick" || v === "missing"))}
+        <button class="chip {v}" class:chosen={on} aria-pressed={on} onclick={() => narrow(v)}>
+          {n.toLocaleString()} {label}
+        </button>
+      {/each}
       {#if finding}
-        <span class="detail"> · <Loading label="Looking songs up" /> Looking up {finding.done} of {finding.total} on YouTube Music and SoundCloud</span>
+        <span class="detail"><Loading label="Looking songs up" /> Looking up {finding.done} of {finding.total} on YouTube Music and SoundCloud</span>
       {/if}
-    </p>
+    </div>
     {#if !searchOn && rows.some((r) => !r.choice && !r.options.length && !r.item.unavailable)}
       <p class="detail">Search is turned off, so songs that aren't in your library can't be looked up on YouTube Music or SoundCloud.</p>
     {/if}
 
     <ol class="songs">
-      {#each rows as r (r.item.index)}
-        {@const s = statusOf(r)}
-        <li class:quiet={s === "skip" || s === "missing"}>
-          <span class="n tabular">{r.item.index + 1}</span>
-          <span class="song">
-            <span class="title">{r.item.unavailable ? "Unavailable song" : r.item.title}</span>
-            <span class="detail">
-              {#if r.item.unavailable}The site no longer shows this song (private or deleted).{:else}{r.item.artist ?? ""}{#if r.item.protected} · protected on SoundCloud{/if}{/if}
-            </span>
-          </span>
-          <span class="len tabular detail">{r.item.duration != null ? formatTime(r.item.duration) : ""}</span>
-          {#if asking && asking.row === r}
-            <span class="ask">
-              <!-- svelte-ignore a11y_autofocus -->
-              <input
-                bind:value={asking.q}
-                autofocus
-                aria-label={asking.mode === "link" ? "Song link" : "Search for"}
-                placeholder={asking.mode === "link" ? "Paste a YouTube or SoundCloud song link" : undefined}
-                onkeydown={(e) => {
-                  if (e.key === "Enter") searchAgain();
-                  if (e.key === "Escape") asking = null;
-                }}
-              />
-              <button class="ghost small" onclick={searchAgain}>{asking.mode === "link" ? "Use" : "Search"}</button>
-            </span>
-          {:else if s === "finding"}
-            <span class="status"><Loading label="Looking it up" /></span>
-          {:else}
-            <button
-              class="status {s}"
-              aria-haspopup="menu"
-              title={r.choice && r.choice.kind !== "skip" ? optionLabel(r.choice) : undefined}
-              onclick={(e) => openMenu(e, r)}
-            >
-              {pi.STATUS_LABEL[s]}
-            </button>
-          {/if}
-        </li>
+      {#each shown as r (r.item.index)}
+        <ImportRow
+          row={r}
+          {searchOn}
+          last={{
+            label: "Leave out",
+            checked: r.choice?.kind === "skip",
+            run: () => {
+              r.choice = { kind: "skip" };
+              r.picked = true;
+              changed.push(r.item.index);
+            },
+          }}
+          onPicked={() => changed.push(r.item.index)}
+          onError={(e) => (error = msg(e))}
+        />
       {/each}
     </ol>
+    {#if !shown.length}
+      <p class="detail">No songs here now.</p>
+    {/if}
 
     <div class="go">
-      <button class="primary" disabled={working || c.matched === 0 || !name.trim()} onclick={doImport}>
+      <button
+        class="primary"
+        disabled={working || c.matched === 0 || !name.trim()}
+        onclick={() => (unfound ? (asking = true) : doImport())}
+      >
         {working ? "Importing…" : "Import"}
       </button>
       <span class="detail">
-        {#if c.pick + c.missing + c.finding > 0}Songs still to pick, not found or being looked up are left out and listed.{:else}You can undo it afterwards.{/if}
+        You can undo it afterwards.
       </span>
     </div>
   </div>
 {/if}
 
-{#if menu}
-  <RowMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+{#if asking}
+  <ConfirmDialog
+    title={`Import without ${unfound.toLocaleString()} ${unfound === 1 ? "song" : "songs"}?`}
+    note={`${[c.pick && `${c.pick} still to pick`, c.missing && `${c.missing} not found`, c.finding && `${c.finding} still being looked up`].filter(Boolean).join(", ")}. The playlist keeps a note of them, so you can find them later.`}
+    confirm="Import anyway"
+    cancel="Look at them"
+    tone="primary"
+    onAnswer={(yes) => {
+      if (yes) return void doImport();
+      asking = false;
+      show = "unfound";
+      changed = [];
+      list?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }}
+  />
 {/if}
 {#if undoing}
   <ConfirmDialog
@@ -500,73 +470,34 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-1);
+    gap: var(--space-2);
     margin: var(--space-4) 0 var(--space-2);
+  }
+  .chip {
+    height: var(--button-height);
+    padding: 0 var(--space-4);
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    font-size: var(--font-size-sm);
+  }
+  .chip:hover {
+    background: var(--color-surface-hover);
+  }
+  .chip.pick,
+  .chip.missing {
+    border-color: var(--color-warning);
+    color: var(--color-warning);
+  }
+  .chip.chosen {
+    border-color: transparent;
+    background: var(--color-primary-bg);
+    color: var(--color-primary-text);
   }
   .songs {
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .songs li {
-    display: grid;
-    grid-template-columns: var(--space-7) minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: var(--row-height);
-    border-bottom: var(--border-width) solid var(--color-border);
-  }
-  .songs li.quiet .title {
-    color: var(--color-text-tertiary);
-  }
-  .n {
-    color: var(--color-text-tertiary);
-    font-size: var(--font-size-sm);
-    text-align: right;
-  }
-  .song {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    padding: var(--space-1) 0;
-  }
-  .song > span {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .status {
-    min-width: var(--status-width-sm);
-    height: var(--button-height);
-    padding: 0 var(--space-3);
-    border: var(--border-width) solid var(--color-border-strong);
-    border-radius: var(--radius-pill);
-    background: transparent;
-    font-size: var(--font-size-sm);
-    text-align: center;
-  }
-  span.status {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-color: transparent;
-  }
-  .status:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
-  .status.pick {
-    border-color: var(--color-warning);
-    color: var(--color-warning);
-  }
-  .status.missing,
-  .status.skip {
-    color: var(--color-text-tertiary);
-  }
-  .ask {
-    grid-column: 3 / span 2;
-    display: flex;
-    gap: var(--space-2);
-    min-width: var(--list-search-width);
   }
   .go {
     position: sticky;
@@ -591,9 +522,6 @@
   .ghost {
     border: var(--border-width) solid var(--color-border-strong);
     background: transparent;
-  }
-  .ghost.small {
-    padding: 0 var(--space-3);
   }
   .ghost:hover:not(:disabled) {
     background: var(--color-surface-hover);

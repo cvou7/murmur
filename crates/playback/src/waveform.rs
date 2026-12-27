@@ -20,7 +20,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
-use murmur_core::audio::Shape;
+use murmur_core::audio::{Centre, Shape};
 use murmur_core::process::hide_window;
 use murmur_core::{merge, Database};
 use rusqlite::{params, OptionalExtension};
@@ -94,6 +94,10 @@ pub type Analyzer = Arc<
 pub type StreamAnalyzer =
     Arc<dyn Fn(String) -> futures_util::future::BoxFuture<'static, Result<Analysis>> + Send + Sync>;
 
+/// Which way stored waveforms were measured. An older one is still shown, and
+/// measured again the next time its song plays. 1: offset taken out.
+const SHAPE: i64 = 1;
+
 /// Stream waveforms kept; the oldest go first.
 const STREAM_CACHE: i64 = 5000;
 
@@ -122,6 +126,9 @@ struct Inner {
     running_streams: Mutex<HashSet<String>>,
     /// Streams whose every try failed this run, with the last error.
     failed_streams: Mutex<std::collections::HashMap<String, String>>,
+    /// Songs already set to be measured again this run, so one that can't be
+    /// isn't tried over and over.
+    measured_again: Mutex<HashSet<i64>>,
     /// Track ids whose waveform just became ready.
     ready: broadcast::Sender<i64>,
     /// Stream links whose waveform just became ready.
@@ -150,6 +157,7 @@ impl Waveforms {
                 running: Mutex::default(),
                 running_streams: Mutex::default(),
                 failed_streams: Mutex::default(),
+                measured_again: Mutex::default(),
                 ready,
                 stream_ready,
             }),
@@ -167,7 +175,7 @@ impl Waveforms {
     /// A stream's cached waveform, or `Computing` while the engine measures
     /// it. Never starts any work: only the engine does, for what's playing.
     pub fn get_stream(&self, url: &str) -> Lookup {
-        if let Some(w) = self.stream_cached(url) {
+        if let Some((w, _)) = self.stream_cached(url) {
             return Lookup::Ready(w);
         }
         if self.streams_running().contains(url) {
@@ -184,7 +192,8 @@ impl Waveforms {
         let Some(analyzer) = self.inner.stream_analyzer.clone() else {
             return;
         };
-        if self.stream_cached(url).is_some() || !self.streams_running().insert(url.to_string()) {
+        let done = self.stream_cached(url).is_some_and(|(_, current)| current);
+        if done || !self.streams_running().insert(url.to_string()) {
             return;
         }
         // A new start forgets an earlier failure.
@@ -213,13 +222,13 @@ impl Waveforms {
                     let stored = conn
                         .execute(
                             "INSERT INTO playback_stream_waveforms
-                                (url, duration, loudness, peaks, bass, treble, measured_at, mid)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%s', 'now'), ?7)
+                                (url, duration, loudness, peaks, bass, treble, measured_at, mid, shape)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%s', 'now'), ?7, ?8)
                              ON CONFLICT (url) DO UPDATE SET
                                 duration = excluded.duration, loudness = excluded.loudness,
                                 peaks = excluded.peaks, bass = excluded.bass, treble = excluded.treble, mid = excluded.mid,
-                                measured_at = excluded.measured_at",
-                            params![url, a.duration, a.loudness, a.peaks, a.bass, a.treble, a.mid],
+                                measured_at = excluded.measured_at, shape = excluded.shape",
+                            params![url, a.duration, a.loudness, a.peaks, a.bass, a.treble, a.mid, SHAPE],
                         )
                         .and_then(|_| {
                             conn.execute(
@@ -269,15 +278,18 @@ impl Waveforms {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    fn stream_cached(&self, url: &str) -> Option<Waveform> {
+    /// The cached row, and whether it was measured the current way.
+    fn stream_cached(&self, url: &str) -> Option<(Waveform, bool)> {
         self.inner
             .db
             .conn()
             .query_row(
-                "SELECT duration, loudness, peaks, bass, treble, mid FROM playback_stream_waveforms WHERE url = ?1",
+                "SELECT duration, loudness, peaks, bass, treble, mid, shape
+                 FROM playback_stream_waveforms WHERE url = ?1",
                 params![url],
                 |r| {
-                    Ok(Waveform {
+                    let current = r.get::<_, i64>(6)? >= SHAPE;
+                    let w = Waveform {
                         track_id: 0,
                         url: Some(url.to_string()),
                         duration: r.get(0)?,
@@ -286,7 +298,8 @@ impl Waveforms {
                         bass: r.get::<_, Option<Vec<u8>>>(3)?.unwrap_or_default(),
                         treble: r.get::<_, Option<Vec<u8>>>(4)?.unwrap_or_default(),
                         mid: r.get::<_, Option<Vec<u8>>>(5)?.unwrap_or_default(),
-                    })
+                    };
+                    Ok((w, current))
                 },
             )
             .optional()
@@ -301,7 +314,18 @@ impl Waveforms {
             Ok(None) => return Lookup::Unavailable("this track has no file".into()),
             Err(e) => return Lookup::Unavailable(e.to_string()),
         };
-        if let Some(w) = self.cached(track_id, &file) {
+        if let Some((w, current)) = self.cached(track_id, &file) {
+            // One measured the old way shows as it was until the new one is in.
+            if !current
+                && self
+                    .inner
+                    .measured_again
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(track_id)
+            {
+                self.start(track_id, file);
+            }
             return Lookup::Ready(w);
         }
         if self.inner.analyzer.is_none() {
@@ -317,7 +341,7 @@ impl Waveforms {
     /// The cached waveform only, without starting any work.
     pub fn ready(&self, track_id: i64) -> Option<Waveform> {
         let file = self.file_of(track_id).ok()??;
-        self.cached(track_id, &file)
+        self.cached(track_id, &file).map(|(w, _)| w)
     }
 
     /// Computes in the background if not cached. Used to get loudness for
@@ -334,14 +358,15 @@ impl Waveforms {
         Ok(FileKey::of(Path::new(&path)))
     }
 
-    fn cached(&self, track_id: i64, file: &FileKey) -> Option<Waveform> {
+    fn cached(&self, track_id: i64, file: &FileKey) -> Option<(Waveform, bool)> {
         let conn = self.inner.db.conn();
         conn.query_row(
-            "SELECT duration, loudness, peaks, bass, treble, mid FROM playback_waveforms
+            "SELECT duration, loudness, peaks, bass, treble, mid, shape FROM playback_waveforms
              WHERE track_id = ?1 AND file_size = ?2 AND file_mtime = ?3",
             params![track_id, file.size, file.mtime],
             |r| {
-                Ok(Waveform {
+                let current = r.get::<_, i64>(6)? >= SHAPE;
+                let w = Waveform {
                     track_id,
                     url: None,
                     duration: r.get(0)?,
@@ -350,7 +375,8 @@ impl Waveforms {
                     bass: r.get::<_, Option<Vec<u8>>>(3)?.unwrap_or_default(),
                     treble: r.get::<_, Option<Vec<u8>>>(4)?.unwrap_or_default(),
                     mid: r.get::<_, Option<Vec<u8>>>(5)?.unwrap_or_default(),
-                })
+                };
+                Ok((w, current))
             },
         )
         .optional()
@@ -378,13 +404,14 @@ impl Waveforms {
                 Ok(a) => {
                     let stored = this.inner.db.conn().execute(
                         "INSERT INTO playback_waveforms
-                            (track_id, file_size, file_mtime, duration, loudness, peaks, bass, treble, mid)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                            (track_id, file_size, file_mtime, duration, loudness, peaks, bass, treble, mid, shape)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                          ON CONFLICT (track_id) DO UPDATE SET
                             file_size = excluded.file_size, file_mtime = excluded.file_mtime,
                             duration = excluded.duration, loudness = excluded.loudness,
-                            peaks = excluded.peaks, bass = excluded.bass, treble = excluded.treble, mid = excluded.mid",
-                        params![track_id, file.size, file.mtime, a.duration, a.loudness, a.peaks, a.bass, a.treble, a.mid],
+                            peaks = excluded.peaks, bass = excluded.bass, treble = excluded.treble, mid = excluded.mid,
+                            shape = excluded.shape",
+                        params![track_id, file.size, file.mtime, a.duration, a.loudness, a.peaks, a.bass, a.treble, a.mid, SHAPE],
                     );
                     if let Err(e) = stored {
                         tracing::warn!(track_id, "couldn't save waveform: {e}");
@@ -648,10 +675,13 @@ pub struct Meter {
     step_frames: u64,
     /// The low end: a 4th-order low-pass on the mono mix, as mean squares per
     /// `BASS_STEP_MS` step.
+    bass_centre: Centre,
     bass_filter: [LowPass; 2],
     bass_sum: f64,
     bass_len: u64,
     bass_frames: u64,
+    /// Frames into the current step of the treble and mids.
+    side_len: u64,
     bass_steps: Vec<f32>,
     /// The highs, the same way: a 4th-order high-pass.
     treble_filter: [HighPass; 2],
@@ -676,12 +706,14 @@ impl Meter {
             step_sum: 0.0,
             step_len: 0,
             step_frames: (rate as u64 / 10).max(1),
+            bass_centre: Centre::new(rate),
             bass_filter: [
                 LowPass::new(rate as f64, BASS_CUTOFF),
                 LowPass::new(rate as f64, BASS_CUTOFF),
             ],
             bass_sum: 0.0,
             bass_len: 0,
+            side_len: 0,
             bass_frames: (rate as u64 * BASS_STEP_MS as u64 / 1000).max(1),
             bass_steps: Vec::new(),
             treble_filter: [
@@ -706,9 +738,11 @@ impl Meter {
     pub fn push(&mut self, l: f64, r: f64) {
         self.frames += 1;
         self.shape.push(l, r);
-        let first = self.bass_filter[0].process((l + r) / 2.0);
-        let low = self.bass_filter[1].process(first);
-        self.bass_sum += low * low;
+        // A low-pass lets an offset straight through, so it's taken out first.
+        let mono = (l + r) / 2.0;
+        let mut centre = std::mem::take(&mut self.bass_centre);
+        centre.push(mono, mono, |v, _| self.add_bass(v));
+        self.bass_centre = centre;
         let first = self.treble_filter[0].process((l + r) / 2.0);
         let high = self.treble_filter[1].process(first);
         self.treble_sum += high * high;
@@ -717,12 +751,9 @@ impl Meter {
         let first = self.mid_low_pass[0].process(above);
         let mid = self.mid_low_pass[1].process(first);
         self.mid_sum += mid * mid;
-        self.bass_len += 1;
-        if self.bass_len == self.bass_frames {
-            self.bass_steps
-                .push((self.bass_sum / self.bass_len as f64) as f32);
-            self.bass_sum = 0.0;
-            self.bass_len = 0;
+        self.side_len += 1;
+        if self.side_len == self.bass_frames {
+            self.side_len = 0;
             self.treble_steps
                 .push((self.treble_sum / self.bass_frames as f64) as f32);
             self.treble_sum = 0.0;
@@ -741,7 +772,22 @@ impl Meter {
         }
     }
 
-    pub fn finish(self) -> Analysis {
+    fn add_bass(&mut self, v: f64) {
+        let first = self.bass_filter[0].process(v);
+        let low = self.bass_filter[1].process(first);
+        self.bass_sum += low * low;
+        self.bass_len += 1;
+        if self.bass_len == self.bass_frames {
+            self.bass_steps
+                .push((self.bass_sum / self.bass_len as f64) as f32);
+            self.bass_sum = 0.0;
+            self.bass_len = 0;
+        }
+    }
+
+    pub fn finish(mut self) -> Analysis {
+        let mut centre = std::mem::take(&mut self.bass_centre);
+        centre.flush(|v, _| self.add_bass(v));
         Analysis {
             duration: self.frames as f64 / self.rate as f64,
             loudness: integrated(&self.steps),
@@ -917,6 +963,34 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_changes_neither_loudness_nor_the_bass() {
+        // A quiet-bass stretch, then one with no bass sitting far off centre.
+        let measure = |offset: f64| {
+            let mut m = Meter::new(RATE);
+            sine(&mut m, 0.2, 60.0, 4.0);
+            for i in 0..RATE * 4 {
+                let t = f64::from(i) / f64::from(RATE);
+                let s = 0.2 * (std::f64::consts::TAU * 1000.0 * t).sin() + offset;
+                m.push(s, s);
+            }
+            m.finish()
+        };
+        let (plain, off) = (measure(0.0), measure(-0.4));
+        let (a, b) = (plain.loudness.unwrap(), off.loudness.unwrap());
+        assert!((a - b).abs() < 0.2, "{a} {b}");
+        // Past the jump itself, the second stretch stands to the first as before.
+        let ratio = |v: &[u8]| {
+            let mean = |p: &[u8]| p.iter().map(|x| f64::from(*x)).sum::<f64>() / p.len() as f64;
+            let n = v.len();
+            mean(&v[n * 5 / 8..n * 7 / 8]) / mean(&v[n / 8..n * 3 / 8])
+        };
+        let (p, o) = (ratio(&plain.peaks), ratio(&off.peaks));
+        assert!((p - o).abs() < 0.05, "peaks {p} {o}");
+        // The second stretch has no bass, with an offset or without.
+        assert!(ratio(&off.bass) < 0.05, "bass {}", ratio(&off.bass));
+    }
+
+    #[test]
     fn a_1khz_tone_measures_as_the_standard_says() {
         // BS.1770: a 0 dBFS 1 kHz sine in one channel reads -3.01 LUFS,
         // so the same tone at -20 dBFS in both channels reads about -20.
@@ -1038,11 +1112,20 @@ mod tests {
         assert_eq!(got.gain_db(), Some(-7.0));
         assert_eq!(runs.load(Ordering::SeqCst), 1);
 
+        // One measured the old way is shown while it's measured again, once.
+        db.conn()
+            .execute("UPDATE playback_waveforms SET shape = 0", [])
+            .unwrap();
+        assert!(matches!(w.get(id), Lookup::Ready(_)));
+        assert_eq!(ready.recv().await.unwrap(), id);
+        assert!(matches!(w.get(id), Lookup::Ready(_)));
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
         // A changed file is analyzed again.
         std::fs::write(&path, b"different audio").unwrap();
         assert!(matches!(w.get(id), Lookup::Computing));
         assert_eq!(ready.recv().await.unwrap(), id);
-        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

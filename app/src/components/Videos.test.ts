@@ -36,6 +36,8 @@ class FakeEventSource {
 }
 
 let calls: string[] = [];
+let againId: string | null = null;
+let suggested: { video_id: string; title: string; channel: string; duration: number }[] = [];
 let videoId: string | null = "vvvvvvvvvvv";
 let segments: { from: number; to: number; shift: number }[] = [];
 
@@ -44,6 +46,8 @@ beforeEach(() => {
   calls = [];
   videoId = "vvvvvvvvvvv";
   segments = [];
+  againId = null;
+  suggested = [];
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollTo = function () {};
@@ -60,6 +64,12 @@ beforeEach(() => {
           ? TRACK
         : u.includes("/api/videos/find")
           ? { video_id: videoId }
+        : u.includes("/api/videos/suggest")
+          ? { videos: suggested }
+        : u.includes("/api/videos/again")
+          ? { video_id: againId }
+        : u.includes("/api/videos/pick")
+          ? { video_id: "ppppppppppp", picked: true }
           : u.includes("/api/videos/open")
             ? { token: "t", video: "/api/videos/stream/t/video", audio: "/api/videos/stream/t/audio" }
           : u.includes("/api/videos/timing")
@@ -201,5 +211,73 @@ describe("music videos in the full view", () => {
     await new Promise((r) => setTimeout(r, 1000));
     expect(asked("/api/videos/find")).toBe(0);
     expect(videoButton()).toBeNull();
+  });
+});
+
+describe("choosing the video", () => {
+  const cover = () => document.querySelector<HTMLElement>(".full .song")!;
+
+  it("takes a pasted link when none was found, and then offers to watch it", async () => {
+    videoId = null;
+    open();
+    await waitFor(() => expect(asked("/api/videos/find")).toBe(1), { timeout: 3000 });
+    expect(videoButton()).toBeNull();
+    await fireEvent.contextMenu(cover());
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Pick a video…" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "YouTube link" }), { target: { value: "https://youtu.be/ppppppppppp" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Use this video" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(videoButton()).toBeTruthy();
+    await fireEvent.click(videoButton()!);
+    expect(screen.getByRole("menuitem", { name: "Remove my pick" })).toBeTruthy();
+  });
+
+  it("lists uploads it can't vouch for, to pick from", async () => {
+    videoId = null;
+    suggested = [{ video_id: "sssssssssss", title: "A song (official video)", channel: "An archive", duration: 104 }];
+    open();
+    await waitFor(() => expect(asked("/api/videos/find")).toBe(1), { timeout: 3000 });
+    await fireEvent.contextMenu(cover());
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Pick a video…" }));
+    await fireEvent.click(await screen.findByRole("button", { name: /An archive · 1:44/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(videoButton()).toBeTruthy();
+  });
+
+  it("looks again when asked, and says when there's still none", async () => {
+    videoId = null;
+    open();
+    await waitFor(() => expect(asked("/api/videos/find")).toBe(1), { timeout: 3000 });
+    await fireEvent.contextMenu(cover());
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Look again for a video" }));
+    await screen.findByText("No music video found");
+    againId = "vvvvvvvvvvv";
+    await fireEvent.contextMenu(cover());
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Look again for a video" }));
+    await waitFor(() => expect(videoButton()).toBeTruthy());
+  });
+});
+
+describe("an address that stops working", () => {
+  it("is opened once more before the video is given up", async () => {
+    open();
+    await pick("In the cover's place");
+    await waitFor(() => expect(document.querySelector("video")).toBeTruthy());
+    const first = document.querySelector("video")!;
+    await fireEvent(first, new Event("error"));
+    await waitFor(() => expect(asked("/api/videos/open")).toBe(2));
+    await waitFor(() => expect(document.querySelector("video")).toBeTruthy());
+    await fireEvent(document.querySelector("video")!, new Event("error"));
+    await waitFor(() => expect(document.querySelector("video")).toBeNull());
+    expect(asked("/api/videos/open")).toBe(2);
+  });
+
+  it("does the same behind the lyrics, where a video matching nowhere still plays clear", async () => {
+    open();
+    await pick("Behind the lyrics");
+    await waitFor(() => expect(document.querySelector("video")).toBeTruthy());
+    await fireEvent(document.querySelector("video")!, new Event("error"));
+    await waitFor(() => expect(asked("/api/videos/open")).toBe(2));
+    await waitFor(() => expect(document.querySelector("video.in")).toBeTruthy(), { timeout: 3000 });
   });
 });

@@ -87,7 +87,7 @@ You need a 64-bit Windows 11 computer. Windows 10 should work but hasn't been te
 2. The installer isn't code-signed, so Windows SmartScreen may warn you. If you downloaded it from this page, choose **More info**, then **Run anyway**.
 3. Open Murmur, say where your music is, and double-click a song. Press **Ctrl+K** to jump to any song, page or action.
 
-To update, open **Settings** and choose **Check for updates** under **About**.
+Murmur tells you when there's an update. You can also open **Settings** and choose **Check for updates** under **About**.
 
 ## Documentation
 

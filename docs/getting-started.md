@@ -28,7 +28,7 @@ Right-click any song to queue it, download it, add it to a playlist and more. **
 
 ## Bring your playlists
 
-Press **+** in the library panel and choose **Import playlist from link…**, or paste the link into the search box. It works with public YouTube, SoundCloud, Spotify and Apple Music links. Murmur matches every song, shows you what it found, and saves nothing until you say so. Where it isn't sure, you pick.
+Press **+** in the library panel and choose **Import playlist from link…**, or paste the link into the search box. It works with public YouTube, SoundCloud, Spotify and Apple Music links. Murmur matches every song, shows you what it found, and saves nothing until you say so. Where it isn't sure, you pick. Songs it can't find are listed with the playlist, so you can look for them later.
 
 Spotify only shows the first 100 songs of a playlist this way. For a longer one, split it into parts on Spotify first.
 
