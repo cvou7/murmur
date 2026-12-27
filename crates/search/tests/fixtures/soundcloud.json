@@ -1,0 +1,59 @@
+{
+ "_type": "playlist",
+ "id": "weird fishes",
+ "title": "weird fishes",
+ "extractor_key": "SoundcloudSearch",
+ "entries": [
+  {
+   "_type": "url",
+   "ie_key": "Soundcloud",
+   "url": "https://api.soundcloud.com/tracks/1145558242",
+   "id": "1145558242",
+   "title": "enamored with dread (prod. damian1k)",
+   "uploader": "alpines 3",
+   "uploader_id": "901234",
+   "duration": 154.3,
+   "webpage_url": "https://soundcloud.com/alpines3/enamored-with-dread?si=abc",
+   "artists": [
+    "bleood (m4ri)"
+   ],
+   "thumbnails": [
+    {
+     "id": "mini",
+     "url": "https://i1.sndcdn.com/artworks-abc-mini.jpg",
+     "width": 16,
+     "height": 16
+    },
+    {
+     "id": "t300x300",
+     "url": "https://i1.sndcdn.com/artworks-abc-t300x300.jpg",
+     "width": 300,
+     "height": 300
+    },
+    {
+     "id": "original",
+     "url": "https://i1.sndcdn.com/artworks-abc-original.jpg"
+    }
+   ]
+  },
+  {
+   "_type": "url",
+   "ie_key": "Soundcloud",
+   "url": "https://api.soundcloud.com/tracks/22",
+   "id": 22,
+   "title": "  plain upload ",
+   "uploader": "someone",
+   "duration": 61.0,
+   "webpage_url": "https://soundcloud.com/someone/plain-upload",
+   "thumbnails": []
+  },
+  {
+   "_type": "url",
+   "ie_key": "Soundcloud",
+   "url": "https://api.soundcloud.com/tracks/33",
+   "id": "33",
+   "title": "a set, not a track",
+   "webpage_url": "https://soundcloud.com/someone/sets/an-album"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{"id":"dddddddd-dddd-dddd-dddd-dddddddddddd","title":"syxx illusions","date":"2024-08-02",
+ "artist-credit":[{"name":"Lucy Bedroque","artist":{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"Lucy Bedroque"}}],
+ "release-group":{"id":"g","primary-type":"EP"},
+ "media":[{"position":1,"tracks":[
+  {"number":"1","title":"syxx illusions","length":131000,"recording":{"id":"33333333-3333-3333-3333-333333333333","title":"syxx illusions","length":131000}},
+  {"number":"2","title":"warning 1313","length":99000,
+   "artist-credit":[{"name":"Lucy Bedroque","joinphrase":" & ","artist":{"name":"Lucy Bedroque"}},{"name":"9lives","artist":{"name":"9lives"}}],
+   "recording":{"id":"44444444-4444-4444-4444-444444444444","title":"warning 1313"}},
+  {"number":"3","title":"à la mode","length":120500,"recording":{"id":"55555555-5555-5555-5555-555555555555"}}
+ ]}]}

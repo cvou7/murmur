@@ -1,0 +1,5 @@
+{"resultCount":3,"results":[
+ {"wrapperType":"track","kind":"song","trackId":1730000001,"collectionId":1730000000,"artistName":"Lucy Bedroque","collectionName":"i am impossible - Single","trackName":"i am impossible","trackViewUrl":"https://music.apple.com/us/album/i-am-impossible/1730000000?i=1730000001","artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg","releaseDate":"2024-03-01T12:00:00Z","trackNumber":1,"trackTimeMillis":142000,"country":"USA"},
+ {"wrapperType":"track","kind":"music-video","trackId":99,"trackName":"i am impossible (video)"},
+ {"wrapperType":"track","kind":"song","trackId":1740000005,"collectionId":1740000000,"artistName":"Lucy Bedroque","collectionName":"rage pack vol. 2","trackName":"i am impossible","releaseDate":"2025-01-10T08:00:00Z","trackNumber":7,"trackTimeMillis":142500}
+]}

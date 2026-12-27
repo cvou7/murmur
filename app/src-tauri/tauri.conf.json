@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Murmur",
+  "version": "1.0.0",
+  "identifier": "app.murmur.desktop",
+  "build": {
+    "beforeDevCommand": "npm run backend && npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run backend -- --release && npm run tools && npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Murmur",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 560,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "backgroundColor": "#000000"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*; img-src 'self' data: http://127.0.0.1:* https://*.ytimg.com https://*.sndcdn.com https://*.googleusercontent.com https://*.ggpht.com https://*.mzstatic.com https://*.dzcdn.net https://*.scdn.co https://*.spotifycdn.com https://coverartarchive.org https://archive.org https://*.archive.org; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' http://127.0.0.1:*"
+    }
+  },
+  "plugins": {
+    "updater": { "pubkey": "", "windows": { "installMode": "passive" } }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Murmur",
+    "shortDescription": "Music player for your library, YouTube Music and SoundCloud",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true }
+    },
+    "externalBin": ["binaries/murmur-backend"],
+    "resources": {
+      "binaries/tools/": "tools/",
+      "../../crates/lyrics/NAIST-JDIC-COPYING.txt": "licenses/NAIST-JDIC-COPYING.txt",
+      "../../LICENSE": "licenses/LICENSE.txt",
+      "../../THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md"
+    },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}

@@ -1,0 +1,5 @@
+{"resultCount":3,"results":[
+ {"wrapperType":"collection","collectionId":1750000000,"collectionName":"syxx illusions - EP","artistName":"Lucy Bedroque","releaseDate":"2024-08-02T07:00:00Z"},
+ {"wrapperType":"track","kind":"song","trackId":1750000002,"collectionId":1750000000,"collectionName":"syxx illusions - EP","artistName":"Lucy Bedroque","trackName":"warning 1313","trackNumber":2,"trackTimeMillis":99000},
+ {"wrapperType":"track","kind":"song","trackId":1750000001,"collectionId":1750000000,"collectionName":"syxx illusions - EP","artistName":"Lucy Bedroque","trackName":"syxx illusions","trackNumber":1,"trackTimeMillis":131000}
+]}

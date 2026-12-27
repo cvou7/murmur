@@ -1,0 +1,60 @@
+[package]
+name = "murmur"
+description = "Murmur backend: a local HTTP server on 127.0.0.1."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "murmur"
+path = "src/main.rs"
+
+[dependencies]
+murmur-core = { path = "../core" }
+murmur-downloads = { path = "../downloads" }
+murmur-discovery = { path = "../discovery" }
+murmur-playback = { path = "../playback" }
+murmur-search = { path = "../search" }
+murmur-playlists = { path = "../playlists" }
+murmur-library = { path = "../library" }
+murmur-later = { path = "../later" }
+murmur-ratings = { path = "../ratings" }
+murmur-battle = { path = "../battle" }
+murmur-credits = { path = "../credits" }
+murmur-metadata = { path = "../metadata" }
+murmur-tag-editor = { path = "../tag-editor" }
+murmur-musicbee = { path = "../musicbee" }
+murmur-playlist-import = { path = "../playlist-import" }
+murmur-lastfm = { path = "../lastfm" }
+murmur-artists = { path = "../artists" }
+murmur-listenbrainz = { path = "../listenbrainz" }
+murmur-lyrics = { path = "../lyrics" }
+murmur-discord = { path = "../discord" }
+murmur-react = { path = "../react" }
+murmur-sound = { path = "../sound" }
+murmur-backup = { path = "../backup" }
+murmur-autoplaylists = { path = "../autoplaylists" }
+murmur-videos = { path = "../videos" }
+murmur-stats = { path = "../stats" }
+murmur-duplicates = { path = "../duplicates" }
+murmur-palette = { path = "../palette" }
+murmur-song-credits = { path = "../song-credits" }
+anyhow.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+lofty.workspace = true
+tempfile.workspace = true
+tower.workspace = true
+rusqlite.workspace = true

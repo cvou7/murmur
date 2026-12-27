@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # Windows 10 and 11 are the main targets; Linux is a target too but has no CI job yet.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  app:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            app/src-tauri
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # Lints design tokens, then builds the UI the shell embeds.
+      - run: npm run build
+      # The shell bundles the backend, so it has to exist before the shell compiles.
+      - run: npm run backend
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: app/src-tauri

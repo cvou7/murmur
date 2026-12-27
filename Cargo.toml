@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/downloads", "crates/playback", "crates/search", "crates/playlists", "crates/library", "crates/later", "crates/ratings", "crates/battle", "crates/credits", "crates/musicbee", "crates/lastfm", "crates/listenbrainz", "crates/artists", "crates/playlist-import", "crates/lyrics", "crates/discord", "crates/metadata", "crates/tag-editor", "crates/backup", "crates/react", "crates/duplicates", "crates/autoplaylists", "crates/videos", "crates/palette", "crates/stats", "crates/song-credits", "crates/sound", "crates/discovery", "crates/server"]
+# The desktop shell is its own workspace (it needs a web view to build).
+exclude = ["app/src-tauri"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+# Locked dependencies (icu_* via url) need 1.88 or newer.
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+# Romaji and pinyin for lyrics. 0.16 is the last to build with Rust 1.88.
+jpreprocess = { version = "0.16", features = ["naist-jdic"] }
+jpreprocess-core = "0.16"
+pinyin = "0.11"
+# Firefox's translation engine in Rust. No default features: its faster C++
+# kernel isn't proven on Windows.
+fxtranslate = { version = "0.5", default-features = false, features = ["lean-embed"] }
+sha2 = "0.10"
+flate2 = "1"
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+dirs = "6"
+futures-util = "0.3"
+# Decodes cover pictures to tell when two are the same artwork.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+lofty = "0.25"
+# Plain HTTPS for the YouTube Music search API. rustls, so no OpenSSL on Windows.
+reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls-native-roots"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml = "0.9"
+tower = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+notify = "8"
+plist = "1"
+percent-encoding = "2"
+md5 = "0.7"
+
+# Fingerprinting a library is all number crunching: development builds get it
+# at full speed too, or listening to a few thousand files takes hours.
+[profile.dev.package.murmur-duplicates]
+opt-level = 3
+[profile.dev.package.rusty-chromaprint]
+opt-level = 3
+[profile.dev.package.murmur-videos]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3

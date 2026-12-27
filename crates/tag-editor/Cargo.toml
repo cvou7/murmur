@@ -1,0 +1,25 @@
+[package]
+name = "murmur-tag-editor"
+description = "Tag editor module: changes the tags in a song's own file when the user saves, with a copy kept first and Undo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+murmur-core = { path = "../core" }
+anyhow.workspace = true
+axum.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The scan must not read an edited file again as if another program changed it.
+murmur-library = { path = "../library" }
+tempfile.workspace = true
+tower.workspace = true
+lofty.workspace = true

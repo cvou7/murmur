@@ -1,0 +1,91 @@
+{
+ "contents": {
+  "singleColumnMusicWatchNextResultsRenderer": {
+   "tabbedRenderer": {
+    "watchNextTabbedResultsRenderer": {
+     "tabs": [
+      {
+       "tabRenderer": {
+        "content": {
+         "musicQueueRenderer": {
+          "content": {
+           "playlistPanelRenderer": {
+            "contents": [
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "enchanting"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "Novulent",
+                  "navigationEndpoint": {
+                   "clickTrackingParams": "CB4QyCAYACITCKmAt-6cz5gDFen8cgkd5hgBVMoBBJYlrJY=",
+                   "browseEndpoint": {
+                    "browseId": "UCgQfBmV8q8KLlS-DfZe_V1w",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "enchanting",
+                  "navigationEndpoint": {
+                   "clickTrackingParams": "CB4QyCAYACITCKmAt-6cz5gDFen8cgkd5hgBVMoBBJYlrJY=",
+                   "browseEndpoint": {
+                    "browseId": "MPREb_uiEw8XSRUBB",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "2023"
+                 }
+                ]
+               },
+               "videoId": "9EsZJxna484",
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "2:16"
+                 }
+                ],
+                "accessibility": {
+                 "accessibilityData": {
+                  "label": "2 minutes, 16 seconds"
+                 }
+                }
+               }
+              }
+             }
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

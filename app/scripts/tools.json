@@ -1,0 +1,90 @@
+{
+  "_comment": "The external tools the Windows installer bundles. To update one: change its version, URLs and sha256 values here, then run `npm run tools`. Every file is checked against its sha256 before it is used. fetch-tools.mjs reads this file.",
+  "tools": [
+    {
+      "name": "mpv",
+      "version": "20261111-git-bcde6b93cc",
+      "license": "GPL-2.0-or-later",
+      "homepage": "https://mpv.io",
+      "source": "https://github.com/mpv-player/mpv/tree/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e (build scripts: https://github.com/shinchiro/mpv-winbuild-cmake)",
+      "archive": {
+        "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-x86_64-20261111-git-bcde6b93cc.7z",
+        "sha256": "f259b5fd4b5c395617c948a4fadcdf55bba1c5282fb7c13e88626b3f71072baf",
+        "extract": { "mpv.exe": "mpv.exe", "d3dcompiler_43.dll": "d3dcompiler_43.dll" }
+      },
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/mpv-player/mpv/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e/LICENSE.GPL",
+          "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+          "as": "LICENSE.GPL"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/mpv-player/mpv/bcde6b93cca4d128d84e1a60d1a6db2cd81c889e/Copyright",
+          "sha256": "bfe9ee4cceabcb8ecbfadf208d04156f73d801e6a57369a5606bb8341e204a23",
+          "as": "Copyright"
+        }
+      ]
+    },
+    {
+      "name": "ffmpeg",
+      "version": "9.1-essentials_build-www.gyan.dev",
+      "license": "GPL-3.0",
+      "homepage": "https://www.gyan.dev/ffmpeg/builds/",
+      "source": "https://github.com/FFmpeg/FFmpeg/commit/74e4393595",
+      "archive": {
+        "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        "extract": {
+          "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe": "ffmpeg.exe",
+          "ffmpeg-9.1-essentials_build/bin/ffprobe.exe": "ffprobe.exe",
+          "ffmpeg-9.1-essentials_build/LICENSE": "LICENSE",
+          "ffmpeg-9.1-essentials_build/README.txt": "README.txt"
+        }
+      },
+      "files": []
+    },
+    {
+      "name": "yt-dlp",
+      "version": "2026.11.23",
+      "license": "Unlicense (the Windows build bundles Python and other parts; see THIRD_PARTY_LICENSES.txt)",
+      "homepage": "https://github.com/yt-dlp/yt-dlp",
+      "source": "https://github.com/yt-dlp/yt-dlp/tree/2026.11.23",
+      "files": [
+        {
+          "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+          "sha256": "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+          "as": "yt-dlp.exe"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.11.23/LICENSE",
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+          "as": "LICENSE"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.11.23/THIRD_PARTY_LICENSES.txt",
+          "sha256": "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584",
+          "as": "THIRD_PARTY_LICENSES.txt"
+        }
+      ]
+    },
+    {
+      "name": "deno",
+      "version": "2.9.8",
+      "license": "MIT",
+      "homepage": "https://deno.com",
+      "source": "https://github.com/denoland/deno/tree/v2.9.8",
+      "archive": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+        "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
+        "extract": { "deno.exe": "deno.exe" }
+      },
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/denoland/deno/v2.9.8/LICENSE.md",
+          "sha256": "f62497fffecc0852960c8d3e6934b9db86d16396e9b604072e923892cae3a588",
+          "as": "LICENSE.md"
+        }
+      ]
+    }
+  ]
+}

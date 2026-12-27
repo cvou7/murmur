@@ -1,0 +1,468 @@
+//! HTTP routes, mounted under `/api/lyrics`.
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use murmur_core::http::error;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::autotime::Hearing;
+use crate::own::OwnLine;
+use crate::{
+    store, translate, Answer, Candidate, LookupError, Lyrics, LyricsSettings, OnlineSong, SongRef,
+    BACKGROUND_RETRY_DAYS, MAX_ONLINE,
+};
+
+pub fn router(l: Lyrics) -> Router {
+    Router::new()
+        .route("/song", get(song))
+        .route("/song/candidates", post(candidates))
+        .route("/song/possible", post(possible))
+        .route("/song/source", post(source))
+        .route("/song/own", get(own).put(put_own).delete(remove_own))
+        .route("/song/translation", get(translation))
+        .route(
+            "/song/autotime",
+            get(autotime).post(start_autotime).delete(stop_autotime),
+        )
+        .route(
+            "/autotime/files",
+            get(files_info).post(download_files).delete(remove_files),
+        )
+        .route("/autotime/needs", post(files_needed))
+        .route("/autotime", get(current_run))
+        .route("/translation/models", get(models))
+        .route(
+            "/translation/models/{lang}",
+            post(download_model).delete(remove_model),
+        )
+        .route("/search", get(search))
+        .route("/search/online", post(search_online))
+        .route("/settings", get(get_settings).put(put_settings))
+        .with_state(l)
+}
+
+fn fail(e: LookupError) -> Response {
+    match e {
+        LookupError::NotFound(m) => error(StatusCode::NOT_FOUND, m),
+        LookupError::Invalid(m) => error(StatusCode::BAD_REQUEST, m),
+        LookupError::Db(m) => error(StatusCode::BAD_GATEWAY, m),
+    }
+}
+
+#[derive(Deserialize)]
+struct SongQuery {
+    track_id: Option<i64>,
+    url: Option<String>,
+    title: Option<String>,
+    artist: Option<String>,
+    duration: Option<f64>,
+    #[serde(default)]
+    refresh: Option<String>,
+}
+
+impl SongQuery {
+    fn song(self) -> SongRef {
+        SongRef {
+            track_id: self.track_id,
+            url: self.url,
+            title: self.title,
+            artist: self.artist,
+            duration: self.duration,
+        }
+    }
+}
+
+/// `GET /api/lyrics/song?track_id=…` or `?url=…&title=…&artist=…&duration=…`.
+async fn song(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    let refresh = matches!(q.refresh.as_deref(), Some("1" | "true"));
+    let r = q.song();
+    match l.lyrics(&r, refresh).await {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct CandidatesBody {
+    #[serde(flatten)]
+    song: SongBody,
+    results: Vec<Candidate>,
+}
+
+#[derive(Deserialize)]
+struct SongBody {
+    track_id: Option<i64>,
+    url: Option<String>,
+    title: Option<String>,
+    artist: Option<String>,
+    duration: Option<f64>,
+}
+
+/// `POST /api/lyrics/song/candidates`: YouTube Music search results for a
+/// song with no video of its own.
+async fn candidates(
+    State(l): State<Lyrics>,
+    body: Result<Json<CandidatesBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected a song and results: {e}"),
+            )
+        }
+    };
+    let r = SongRef {
+        track_id: b.song.track_id,
+        url: b.song.url,
+        title: b.song.title,
+        artist: b.song.artist,
+        duration: b.song.duration,
+    };
+    let results: Vec<Candidate> = b.results.into_iter().take(20).collect();
+    match l.from_candidates(&r, &results).await {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct PossibleBody {
+    #[serde(flatten)]
+    song: SongBody,
+    /// The offered NetEase song the user says is this one; none = none is.
+    id: Option<i64>,
+}
+
+/// `POST /api/lyrics/song/possible`: the user's answer to the close matches
+/// offered for a song.
+async fn possible(
+    State(l): State<Lyrics>,
+    body: Result<Json<PossibleBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected a song and an id: {e}"),
+            )
+        }
+    };
+    let r = SongRef {
+        track_id: b.song.track_id,
+        url: b.song.url,
+        title: b.song.title,
+        artist: b.song.artist,
+        duration: b.song.duration,
+    };
+    match l.choose(&r, b.id).await {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SourceBody {
+    #[serde(flatten)]
+    song: SongBody,
+    /// The site whose version to show.
+    source: String,
+}
+
+/// `POST /api/lyrics/song/source`: show another site's version.
+async fn source(
+    State(l): State<Lyrics>,
+    body: Result<Json<SourceBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected a song and a source: {e}"),
+            )
+        }
+    };
+    let r = SongRef {
+        track_id: b.song.track_id,
+        url: b.song.url,
+        title: b.song.title,
+        artist: b.song.artist,
+        duration: b.song.duration,
+    };
+    match l.choose_source(&r, &b.source) {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+/// `GET /api/lyrics/song/own?…`: the user's own lyrics for a song, with
+/// the times they have so far; null when there are none.
+async fn own(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    match l.own_lyrics(&q.song()) {
+        Ok(o) => Json(json!({ "own": o })).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct OwnBody {
+    #[serde(flatten)]
+    song: SongBody,
+    lines: Vec<OwnLine>,
+    /// The times were just found automatically.
+    #[serde(default)]
+    auto: bool,
+}
+
+/// `PUT /api/lyrics/song/own` `{…song, "lines": [{"text", "time"}]}`: saves
+/// them and shows them. Answers with what shows now, and the lines from
+/// before (null: none), for Undo.
+async fn put_own(State(l): State<Lyrics>, body: Result<Json<OwnBody>, JsonRejection>) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected a song and lines: {e}"),
+            )
+        }
+    };
+    let r = SongRef {
+        track_id: b.song.track_id,
+        url: b.song.url,
+        title: b.song.title,
+        artist: b.song.artist,
+        duration: b.song.duration,
+    };
+    own_answer(l.set_own(&r, Some(b.lines), b.auto))
+}
+
+/// `DELETE /api/lyrics/song/own?…`: the sites' lyrics show again.
+async fn remove_own(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    own_answer(l.set_own(&q.song(), None, false))
+}
+
+fn own_answer(r: Result<(Answer, Option<Vec<OwnLine>>), LookupError>) -> Response {
+    match r {
+        Ok((answer, before)) => Json(json!({ "answer": answer, "before": before })).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+/// `GET /api/lyrics/song/translation?…`: the song's lyrics machine-translated,
+/// or which model is needed for it.
+async fn translation(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    match l.translated(&q.song()).await {
+        Ok(t) => Json(t).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+async fn models(State(l): State<Lyrics>) -> Response {
+    Json(json!({ "models": l.models().all() })).into_response()
+}
+
+/// `POST /api/lyrics/translation/models/{lang}`: starts downloading it.
+async fn download_model(State(l): State<Lyrics>, Path(lang): Path<String>) -> Response {
+    let Some(m) = translate::model(&lang) else {
+        return error(StatusCode::NOT_FOUND, "no model for that language");
+    };
+    match l.models().download(m) {
+        Ok(()) => Json(l.models().info(m)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn remove_model(State(l): State<Lyrics>, Path(lang): Path<String>) -> Response {
+    let Some(m) = translate::model(&lang) else {
+        return error(StatusCode::NOT_FOUND, "no model for that language");
+    };
+    match l.models().remove(m) {
+        Ok(()) => Json(l.models().info(m)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+async fn search(State(l): State<Lyrics>, Query(q): Query<SearchQuery>) -> Response {
+    let query = q.q.trim().to_string();
+    if query.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "type some words to search for");
+    }
+    let me = l.clone();
+    let q2 = query.clone();
+    match tokio::task::spawn_blocking(move || me.search(&q2)).await {
+        Ok(Ok(results)) => Json(json!({ "query": query, "results": results })).into_response(),
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct OnlineBody {
+    q: String,
+    songs: Vec<OnlineSong>,
+}
+
+/// `POST /api/lyrics/search/online` `{"q", "songs": [{url, title, artist,
+/// duration, cover_url}]}`: which of these songs (a site's search results
+/// for the words) really have the line in their lyrics.
+async fn search_online(
+    State(l): State<Lyrics>,
+    body: Result<Json<OnlineBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected words and songs: {e}"),
+            )
+        }
+    };
+    let query = b.q.trim().to_string();
+    if query.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "type some words to search for");
+    }
+    if b.songs.len() > MAX_ONLINE * 2 {
+        return error(StatusCode::BAD_REQUEST, "too many songs to check at once");
+    }
+    match l.search_among(&query, &b.songs).await {
+        Ok(results) => Json(json!({ "query": query, "results": results })).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+async fn get_settings(State(l): State<Lyrics>) -> Response {
+    let s = l.settings();
+    let p = store::progress(&l.db.conn(), BACKGROUND_RETRY_DAYS);
+    match (s, p) {
+        (Ok(s), Ok(p)) => Json(json!({ "settings": s, "library": p })).into_response(),
+        (Err(e), _) | (_, Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn put_settings(
+    State(l): State<Lyrics>,
+    body: Result<Json<LyricsSettings>, JsonRejection>,
+) -> Response {
+    let s = match body {
+        Ok(Json(s)) => s,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected lyrics settings: {e}"),
+            )
+        }
+    };
+    match l.set_settings(s) {
+        Ok(()) => get_settings(State(l)).await,
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// `GET /api/lyrics/song/autotime?…`: what auto-timing needs, and this song's
+/// run if there is one.
+async fn autotime(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    match l.autotime_status(&q.song()) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct TimeBody {
+    #[serde(flatten)]
+    song: SongBody,
+    lines: Vec<String>,
+}
+
+/// `POST /api/lyrics/song/autotime` `{…song, "lines": [text]}`: times them.
+async fn start_autotime(
+    State(l): State<Lyrics>,
+    body: Result<Json<TimeBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected a song and lines: {e}"),
+            )
+        }
+    };
+    let r = SongRef {
+        track_id: b.song.track_id,
+        url: b.song.url,
+        title: b.song.title,
+        artist: b.song.artist,
+        duration: b.song.duration,
+    };
+    match l.autotime_start(&r, b.lines) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+async fn stop_autotime(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    match l.autotime_stop(&q.song()) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct Words {
+    lines: Vec<String>,
+}
+
+impl Words {
+    fn hearing(&self) -> Hearing {
+        let lines: Vec<&str> = self.lines.iter().map(String::as_str).collect();
+        Hearing::of(&lines)
+    }
+}
+
+/// `POST /api/lyrics/autotime/needs` `{"lines": [text]}`: what timing these
+/// words needs.
+async fn files_needed(State(l): State<Lyrics>, Json(w): Json<Words>) -> Response {
+    Json(l.autotime().files.info(Some(w.hearing()))).into_response()
+}
+
+/// `POST /api/lyrics/autotime/files` `{"lines": [text]}`: downloads it.
+async fn download_files(State(l): State<Lyrics>, Json(w): Json<Words>) -> Response {
+    let hearing = w.hearing();
+    match l.autotime().files.download(hearing) {
+        Ok(()) => Json(l.autotime().files.info(Some(hearing))).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn remove_files(State(l): State<Lyrics>) -> Response {
+    match l.autotime().remove_files() {
+        Ok(()) => Json(l.autotime().files.info(None)).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+/// `GET /api/lyrics/autotime`: the run there is, whichever song it's for.
+async fn current_run(State(l): State<Lyrics>) -> Response {
+    Json(serde_json::json!({ "run": l.autotime_current() })).into_response()
+}
+
+/// `GET /api/lyrics/autotime/files`
+async fn files_info(State(l): State<Lyrics>) -> Response {
+    Json(l.autotime().files.info(None)).into_response()
+}

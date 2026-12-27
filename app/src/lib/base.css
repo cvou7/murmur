@@ -1,0 +1,242 @@
+@import "@fontsource-variable/manrope";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  /* Native controls (radio buttons, text boxes, pickers) drawn for the dark
+     theme, not as light boxes. */
+  color-scheme: dark;
+  margin: 0;
+  height: 100%;
+  /* clip, not hidden: nothing can scroll the window itself, even by focus. */
+  overflow: clip;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-normal);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* A ring only for keyboard focus, never on hover or the active item. */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: var(--border-width) solid var(--color-focus);
+  outline-offset: var(--space-1);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: var(--scrollbar-width);
+  height: var(--scrollbar-width);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-scrollbar);
+  border-radius: var(--radius-pill);
+  border: var(--space-1) solid transparent;
+  background-clip: padding-box;
+}
+/* Every button along the top bar: a bare icon that lifts under the pointer,
+   like the buttons on the panels. */
+.bar-button {
+  position: relative;
+  flex: none;
+  width: var(--button-height);
+  height: var(--button-height);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  transition: background var(--duration-fast) var(--ease);
+}
+.bar-button:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+.bar-button.active {
+  background: var(--color-surface-active);
+  color: var(--color-text);
+}
+.bar-button:disabled {
+  color: var(--color-text-tertiary);
+  cursor: default;
+}
+
+/* With a mouse, a panel's scrollbars show while the pointer is anywhere on
+   that panel (its heading included), or the keyboard is in it. Their room
+   stays, so nothing shifts. The colour goes through a property on the panel:
+   Chromium only repaints a scrollbar when its element's own style changes,
+   not when a hover rule matches the scrollbar itself. */
+@media (hover: hover) {
+  :root {
+    --scrollbar-shown: transparent;
+  }
+  :is(aside, main, section, [role="dialog"], [role="menu"]):hover,
+  :is(aside, main, section, [role="dialog"], [role="menu"]):has(:focus-visible) {
+    --scrollbar-shown: var(--color-scrollbar);
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-shown);
+  }
+}
+
+/* The square where two scrollbars would meet: hidden, it showed as a stray
+   light square once the scrollbar's room was always kept. */
+::-webkit-scrollbar-corner,
+::-webkit-resizer {
+  background: transparent;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* The label that follows the pointer while songs are dragged. Drawn off
+   screen; the browser only takes a picture of it. */
+.drag-ghost {
+  position: fixed;
+  top: calc(var(--row-height) * -4);
+  left: 0;
+  max-width: var(--menu-width);
+  padding: var(--space-2) var(--space-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--color-surface-raised);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+/* A scrolling list that fades an edge only while more lies beyond it (comments,
+   description, lyrics). The fade's size is a registered property, so it eases
+   in and out as the list is scrolled instead of snapping. Add `above` and
+   `below` as the list has more in that direction. */
+@property --fade-top {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+@property --fade-bottom {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+.edge-fade {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--mask-solid) var(--fade-top),
+    var(--mask-solid) calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--mask-solid) var(--fade-top),
+    var(--mask-solid) calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
+  transition:
+    --fade-top var(--duration-normal) var(--ease),
+    --fade-bottom var(--duration-normal) var(--ease);
+}
+.edge-fade.above {
+  --fade-top: 10%;
+}
+.edge-fade.below {
+  --fade-bottom: 15%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge-fade {
+    transition: none;
+  }
+}
+
+/*
+ * Text over a page's banner or blurred cover. The picture can be any color, so
+ * the text doesn't count on it: there's shade under it, and greys inside are
+ * the lighter one. With no picture the page is already dark, and nothing
+ * changes.
+ */
+img:not([hidden]) ~ .on-art {
+  --color-text-secondary: var(--color-text-on-art);
+  --color-text-tertiary: var(--color-text-on-art);
+  text-shadow: var(--text-shadow-on-art);
+}
+/* Over a blurred cover the shade is even, so it has no edge to see. */
+img:not([hidden]) ~ .cover-shade {
+  background: var(--page-fade), var(--color-cover-shade);
+}
+
+/* What changes with the song comes in over `--blend`, set while a crossfade runs. */
+.blend-in {
+  animation: blend-in var(--blend) linear both;
+}
+@keyframes blend-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* The big Play, and the round buttons beside it, at the top of a list page. */
+.page-play {
+  width: var(--page-play);
+  height: var(--page-play);
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-bg);
+  color: var(--color-primary-text);
+}
+.page-play:hover:not(:disabled) {
+  background: var(--color-primary-bg-hover);
+}
+.page-round {
+  width: var(--control-main);
+  height: var(--control-main);
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+.page-round:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}

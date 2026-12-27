@@ -1,0 +1,29 @@
+{
+ "_type": "playlist",
+ "id": "radiohead weird fishes - songs",
+ "title": "radiohead weird fishes - songs",
+ "extractor_key": "YoutubeMusicSearchURL",
+ "entries": [
+  {
+   "_type": "url",
+   "ie_key": "Youtube",
+   "id": "LUjGtyYEi90",
+   "url": "https://music.youtube.com/watch?v=LUjGtyYEi90",
+   "title": "Weird Fishes / Arpeggi"
+  },
+  {
+   "_type": "url",
+   "ie_key": "Youtube",
+   "id": "not-an-id",
+   "url": "https://music.youtube.com/watch?v=not-an-id",
+   "title": "Broken"
+  },
+  {
+   "_type": "url",
+   "ie_key": "Youtube",
+   "id": "Bf01riuiJWA",
+   "url": "https://music.youtube.com/watch?v=Bf01riuiJWA",
+   "title": "Exit Music (For A Film)"
+  }
+ ]
+}

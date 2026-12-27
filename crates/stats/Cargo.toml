@@ -1,0 +1,22 @@
+[package]
+name = "murmur-stats"
+description = "Stats module: the play log and ratings over any period, for the Stats page and Wrapped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+murmur-core = { path = "../core" }
+axum.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+murmur-playback = { path = "../playback" }
+murmur-ratings = { path = "../ratings" }
+tokio.workspace = true
+tower.workspace = true

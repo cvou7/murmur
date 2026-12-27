@@ -1,0 +1,7 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+
+# Development builds keep config, database and downloads here.
+/.dev

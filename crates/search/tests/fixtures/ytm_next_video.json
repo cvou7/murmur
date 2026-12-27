@@ -1,0 +1,80 @@
+{
+ "contents": {
+  "singleColumnMusicWatchNextResultsRenderer": {
+   "tabbedRenderer": {
+    "watchNextTabbedResultsRenderer": {
+     "tabs": [
+      {
+       "tabRenderer": {
+        "content": {
+         "musicQueueRenderer": {
+          "content": {
+           "playlistPanelRenderer": {
+            "contents": [
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "enchanting by Novulent (Official Visualizer)"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "Novulent",
+                  "navigationEndpoint": {
+                   "clickTrackingParams": "CB4QyCAYACITCOrnp-6cz5gDFWoWVgUd7vkW68oBBGLRZs8=",
+                   "browseEndpoint": {
+                    "browseId": "UCgQfBmV8q8KLlS-DfZe_V1w",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "299K views"
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "3.5K likes"
+                 }
+                ]
+               },
+               "videoId": "925Lqrfp0Xc",
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "2:16"
+                 }
+                ],
+                "accessibility": {
+                 "accessibilityData": {
+                  "label": "2 minutes, 16 seconds"
+                 }
+                }
+               }
+              }
+             }
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

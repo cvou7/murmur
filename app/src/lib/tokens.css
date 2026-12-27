@@ -1,0 +1,384 @@
+/*
+ * Design tokens. Every color, size, radius, font and shadow in the UI comes
+ * from here; `npm run lint` fails on raw values anywhere else.
+ * One dark theme for now. Another theme is another set of these values.
+ */
+:root {
+  /* Color: true black, surfaces as faint lifts with hairline borders. */
+  --color-bg: #000000;
+  --color-surface: #0b0b0c;
+  --color-surface-raised: #141416;
+  --color-surface-hover: #1b1b1e;
+  --color-surface-active: #232327;
+  --color-border: #1f1f23;
+  --color-border-strong: #2e2e33;
+  /* The row "Locate playing song" lights up for a moment. */
+  --color-locate: #34343a;
+
+  /* Text: soft white, stepped down. */
+  --color-text: #e8e6e3;
+  --color-text-secondary: #a3a19e;
+  /* The dimmest text still reads at 4.5:1 on every surface. */
+  --color-text-tertiary: #82807d;
+  --color-text-on-light: #0b0b0c;
+
+  /* No brand accent. Amber only for warnings, red only for failures. */
+  --color-warning: #e0a63b;
+  --color-warning-bg: #2a1f0b;
+  --color-danger: #ef5a4f;
+  --color-danger-bg: #2b0f0d;
+  --color-danger-hover: #ff7a70;
+
+  /* Primary button is inverted: light fill, dark text. */
+  --color-primary-bg: #e8e6e3;
+  --color-primary-bg-hover: #ffffff;
+  --color-primary-text: #0b0b0c;
+
+  --color-progress-track: #26262a;
+  --color-progress-fill: #e8e6e3;
+  --color-focus: #e8e6e3;
+  --color-text-selection: rgba(232, 230, 227, 0.2);
+  --color-scrollbar: #2a2a2e;
+  --color-placeholder-art: #1a1a1d;
+  --color-window-close-hover: #c42b1c;
+
+  /* Player. The accent comes from the playing song's cover; this is the
+     fallback when there's no cover. Unplayed waveform bars sit below it. */
+  --color-accent-fallback: #e8e6e3;
+  /* The sites' own marks, only for their small icons. */
+  --color-site-ytmusic: #ff0000;
+  --color-site-soundcloud: #ff5500;
+  --color-site-mark: #ffffff;
+  --color-volume-track: #38383e;
+  /* Unplayed waveform bars: see-through white, so they read on the dark
+     theme and on any cover in full screen. */
+  --color-wave-unplayed: rgba(255, 255, 255, 0.28);
+  --color-wave-hover: rgba(255, 255, 255, 0.5);
+  --color-overlay: rgba(0, 0, 0, 0.55);
+  /* Lighter: the tour leaves the app to be seen and used. */
+  --color-tour-dim: rgba(0, 0, 0, 0.3);
+  /* Discs behind small icons on artwork, so they read on any picture. */
+  --color-art-disc: rgba(0, 0, 0, 0.4);
+  --color-art-disc-hover: rgba(0, 0, 0, 0.55);
+  --color-art-disc-active: rgba(0, 0, 0, 0.75);
+  /* Text on artwork (`.on-art`): a lighter grey than on plain pages, over
+     shade. They're picked together: on a pure white picture the grey still has
+     the 4.5:1 contrast small text needs. A sharp banner needs more shade than
+     a blurred cover, which is already dimmed. The shade is the page's own
+     color, so a banner still fades into the page with no edge. */
+  --color-text-on-art: #d2d0cd;
+  --color-banner-shade: rgba(11, 11, 12, 0.72);
+  --color-cover-shade: rgba(11, 11, 12, 0.35);
+  /* How far above the text a banner's shade starts to come in. */
+  --banner-shade-rise: 64px;
+
+  /* Type: one typeface; hierarchy from size and weight. */
+  --font-family:
+    "Manrope Variable", "Manrope", "Segoe UI", "Yu Gothic UI", "Malgun Gothic",
+    system-ui, sans-serif;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 24px;
+  --font-size-xxl: 32px;
+  --font-weight-regular: 450;
+  --font-weight-medium: 550;
+  --font-weight-bold: 700;
+  --font-weight-heavy: 800;
+  --line-height-tight: 1.2;
+  --line-height-normal: 1.45;
+
+  /* Space. */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+
+  /* Shape: rounder on bigger surfaces; pills for chips. */
+  --radius-sm: 4px;
+  --radius-art: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+  --border-width: 1px;
+
+  /* Only two shadows: floating elements and large artwork (and the tour's dimming). */
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6);
+  /* The ring around the panel while something is held over it; its colour follows it. */
+  --shadow-ring: inset 0 0 0 2px;
+  --shadow-art: 0 4px 16px rgba(0, 0, 0, 0.5);
+  /* Everything but what the tour points at: a shadow big enough to dim the window. */
+  --shadow-spot: 0 0 0 100vmax var(--color-tour-dim);
+
+  /* Layout. */
+  --titlebar-height: 36px;
+  --topbar-height: 48px;
+  /* Room kept each side of the centred search, and how narrow it may get. */
+  --topbar-side: 340px;
+  --topbar-side-all: 450px;
+  --search-min: 220px;
+  --library-panel-width: 280px;
+  /* The smallest cover in the panel's grid view. */
+  --library-tile: 88px;
+  /* The panel shrunk to icons and covers only. */
+  --library-rail-width: 80px;
+  /* Dragging the panel narrower than this snaps it to the rail. */
+  --library-panel-snap: 140px;
+  /* Dragged narrower than this, the panel hides completely. */
+  --library-panel-hide: 40px;
+  --library-panel-min: 200px;
+  --library-panel-max: 420px;
+  --panel-gap: 8px;
+  --row-height: 52px;
+  /* A song its source removed, in its place in a list. */
+  --gone-opacity: 0.4;
+  --art-xs: 36px;
+  --art-sm: 44px;
+  /* Playlist rows in the library panel. */
+  --art-panel: 38px;
+  --icon-sm: 16px;
+  --icon-md: 20px;
+  --button-height: 36px;
+  --input-height: 44px;
+  --progress-height: 4px;
+  --content-max: 1100px;
+  /* The command palette (Ctrl+K). */
+  --palette-width: 640px;
+  --palette-top: 12vh;
+  --palette-height: 70vh;
+  --palette-input-height: 52px;
+  /* The first start's welcome. */
+  --welcome-width: 560px;
+  /* The first-open tour's card and the outline it points with. */
+  --tour-width: 320px;
+  --tour-ring: 2px;
+  /* The "a newer version is ready" card. */
+  --notice-width: 320px;
+  --status-width: 200px;
+  --status-width-sm: 128px;
+  /* The status column of icons and one mark in it. */
+  --status-icons-width: 64px;
+  /* A song row's play count when the row is short of room. */
+  --plays-width: 80px;
+  --status-mark: 24px;
+  --list-search-width: 240px;
+  /* Rating and play-count columns, and the rating box's field. */
+  --rating-width: 56px;
+  --plays-width: 48px;
+  /* The thin batch bar along the foot of the download card. */
+  --activity-bar: 2px;
+  --scrollbar-width: 10px;
+  --player-height: 84px;
+  --art-md: 56px;
+  --now-playing-width: 320px;
+  --now-playing-min: 260px;
+  --now-playing-max: 520px;
+  /* The main panel keeps at least this much room: in a narrow window the
+     side panels give way first (down to their minimums). */
+  --content-min-width: 400px;
+  /* Dragged this far under the minimum, the right panel hides. */
+  --now-playing-hide-slack: 160px;
+  --control-size: 32px;
+  --control-main: 36px;
+  --waveform-height: 28px;
+  --waveform-wide-height: 64px;
+  /* A commenter's picture on the waveform. */
+  --wave-comment: 16px;
+  --waveform-bar: 2px;
+  --waveform-gap: 1px;
+  --bass-strip-height: 52px;
+  --loading-dot: 4px;
+  --volume-width: 96px;
+  --menu-width: 180px;
+  --effects-width: 270px;
+  --queue-pop-width: 320px;
+  --queue-pop-height: 360px;
+  /* Full screen's floating panels: mostly solid, with a hint of the art through. */
+  --color-frost: rgba(20, 20, 22, 0.86);
+  --menu-max-height: 320px;
+  /* A menu shows in full unless the window itself is shorter. */
+  /* Title and artist never get narrower than this when columns are dragged. */
+  --title-min: 160px;
+  --menu-fit-height: calc(100vh - 48px);
+  --drop-line: 2px;
+  --search-width: 420px;
+  --dialog-width: 420px;
+  /* Look up metadata: wide enough for a before → after table. */
+  --lookup-width: 720px;
+  /* The download question: its art and the switch in it. */
+  --prompt-width: 440px;
+  --prompt-art: 104px;
+  --prompt-text: 340px;
+  --switch-width: 32px;
+  --switch-height: 18px;
+  --pill-height: 32px;
+  /* Room kept for a count in a pill, so it doesn't shift when the count arrives. */
+  --pill-count: 2ch;
+
+  /* Artist and release pages. */
+  --card-width: 168px;
+  --card-gap: 20px;
+  --hero-height: 300px;
+  --hero-avatar: 160px;
+  /* An album beside its songs in the expanded library. */
+  --library-cover: 216px;
+  /* Shrinks with a narrow page header, so the title beside it keeps room. */
+  --release-cover: min(216px, 32cqi);
+  /* Battle mode: the two covers, as big as the window allows,
+     the small bars under the one previewing, and the ranking's covers. */
+  --battle-art: min(300px, 26vw);
+  --battle-eq-bar: 3px;
+  --battle-eq-height: 12px;
+  --battle-rank-width: 32px;
+  --battle-record-width: 56px;
+  /* How far the picked cover grows and the other one shrinks. */
+  --battle-win-scale: 1.04;
+  --battle-lose-scale: 0.94;
+  --battle-lose-opacity: 0.25;
+  /* The listen-later pick's art. */
+  --pick-art: 144px;
+  --site-icon: 20px;
+  --page-play: 52px;
+  --page-blur: 48px;
+  --page-fade: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 35%,
+    var(--color-surface) 100%
+  );
+  --text-shadow-on-art: 0 2px 12px rgba(0, 0, 0, 0.6);
+  --about-width: 720px;
+  /* Resolve metadata: room for the actions beside each song. */
+  --resolve-width: 960px;
+  /* The lyrics card in the Now Playing panel: its height, and
+     how long after the user scrolls it it starts following the song again. */
+  --lyrics-height: 380px;
+  --lyrics-about-art: 64px;
+  /* Settings > Sound: how wide its sliders run, and an equalizer band's size. */
+  --sound-width: 480px;
+  --band-width: 20px;
+  --band-height: 128px;
+  /* The full-screen Now Playing view: its cover, and how wide the lyrics run. */
+  --full-art: min(52vh, 34vw);
+  /* A music video in the cover's place: 16:9, leaving room for the names and the player bar. */
+  --full-video: min(80vw, 100vh);
+  /* The same with the lyrics beside it. */
+  --full-video-side: min(46vw, 80vh);
+  /* The video behind the lyrics: soft when in step, softer when it isn't. */
+  --immersive-blur: 6px;
+  --immersive-blur-off: 28px;
+  --immersive-dim: 0.55;
+  /* The glow of a video behind the full view. */
+  --video-glow-dim: 0.55;
+  /* The free edge of a video narrower than the screen. */
+  --immersive-edge: linear-gradient(to right, #000 60%, transparent);
+  --full-lyrics-width: 760px;
+  --full-blur: 90px;
+  --full-gap: clamp(48px, 7vw, 128px);
+  /* The same view in the middle panel: sized by the panel, not the window. */
+  --mini-full-art: min(52cqh, 36cqw);
+  --mini-full-gap: clamp(24px, 5cqw, 64px);
+  --mini-full-blur: 60px;
+  --mini-full-video: min(100cqw - 48px, 100cqh);
+  --shadow-full-art: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --full-shade: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.25) 0%,
+    rgba(0, 0, 0, 0.1) 40%,
+    rgba(0, 0, 0, 0.7) 100%
+  );
+  /* Synced lyrics: the lines not being sung sit a little smaller, the sung
+     one glows; far lines in full screen go soft. */
+  --lyric-rest-scale: 0.94;
+  /* How far toward the sung look the next line gets during a pause (0 to 1). */
+  --lyric-coming-reach: 0.6;
+  /* The last part of the pause it brightens over (0.2 = the final fifth). */
+  --lyric-coming-window: 0.5;
+  --lyric-rest-scale-big: 0.9;
+  --lyric-glow: 0 0 24px rgba(255, 255, 255, 0.22);
+  --lyric-far-blur: 1.5px;
+  /* Room beside full-screen lyrics for the glow to fade out in. */
+  --lyric-glow-room-big: 48px;
+  --color-lyric-rest-big: rgba(255, 255, 255, 0.32);
+  /* A sung line's words not reached yet (karaoke). */
+  --color-lyric-word-rest: rgba(255, 255, 255, 0.4);
+  /* Masks that fade synced lyrics out at the top and bottom edges. */
+  --lyrics-fade: linear-gradient(to bottom, transparent 0%, #000 10%, #000 85%, transparent 100%);
+  --mask-solid: #000;
+  /* The comments' list fades only on an edge with more beyond it. */
+  --list-fade-top: linear-gradient(to bottom, transparent 0%, #000 10%);
+  --list-fade-bottom: linear-gradient(to bottom, #000 85%, transparent 100%);
+  --lyrics-fade-big: linear-gradient(to bottom, transparent 0%, #000 24%, #000 74%, transparent 100%);
+  --font-size-lyrics-big: clamp(28px, 2.9vw, 46px);
+  /* A playlist description under its name. */
+  --description-width: 640px;
+
+  /* Stats and Wrapped. */
+  --chart-height: 140px;
+  --chart-gap: 2px;
+  --chart-bar-max: 24px;
+  --stats-column: 320px;
+  --font-size-hero: clamp(36px, 6vw, 64px);
+  /* The moving Stats view; sizes follow the screen it's on. */
+  --font-size-story: clamp(24px, min(9cqw, 14cqh), 128px);
+  --story-width: 1100px;
+  --story-number: clamp(80px, 28cqw, 220px);
+  --story-info: 170px;
+  --story-info-width: 340px;
+  --shadow-story-text: 0 2px 24px var(--color-bg);
+
+  /* Motion: moderate and smooth. */
+  --duration-fast: 120ms;
+  --duration-normal: 220ms;
+  --duration-slow: 700ms;
+  /* A lyric line growing in, and the pause dots breathing. */
+  --duration-lyric: 550ms;
+  --duration-breathe: 1600ms;
+  --duration-drift: 40s;
+  /* The download card folding in and out of the library panel. */
+  --duration-fold: 360ms;
+  /* One pass of the sliding loading bar, and one bounce of the loading dots. */
+  --duration-sweep: 1400ms;
+  --duration-bounce: 1200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* A low window keeps its room for the lists. */
+@media (max-height: 700px) {
+  :root {
+    --bass-strip-height: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-normal: 0ms;
+    --duration-slow: 0ms;
+    --duration-lyric: 0ms;
+    --duration-fold: 0ms;
+    --duration-sweep: 0ms;
+    --duration-bounce: 0ms;
+  }
+}
+
+/* The user's corner setting (Settings, Appearance). "Rounded" is the values
+   above; these two move every radius together. */
+:root[data-corners="sharp"] {
+  --radius-sm: 0px;
+  --radius-art: 0px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-pill: 3px;
+}
+:root[data-corners="rounder"] {
+  --radius-sm: 8px;
+  --radius-art: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+}
