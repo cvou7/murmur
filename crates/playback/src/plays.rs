@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
+use crate::forget::{was_removed, ALONE};
 use crate::queue::Uid;
 
 /// Songs shorter than this never count (Last.fm's rule).
@@ -379,6 +380,12 @@ pub fn import_plays(
             r.already_imported += 1;
             continue;
         }
+        // Deleted here before: it doesn't come back.
+        if let Some(at) = at {
+            if was_removed(&tx, at, p.track_id, &p.artist, &p.title, SAME_PLAY_WITHIN)? {
+                continue;
+            }
+        }
         if other_service_play_exists(&tx, source, &p)? {
             r.already_imported += 1;
             continue;
@@ -576,7 +583,7 @@ pub fn history(
     limit: u32,
     offset: u32,
 ) -> rusqlite::Result<Vec<HistoryEntry>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT key, played_at, track_id, source, url, title, artist, album, duration, imported FROM (
             SELECT 'own-' || p.id AS key, p.started_at AS played_at, t.id AS track_id,
                    COALESCE(t.source, p.source) AS source,
@@ -597,9 +604,20 @@ pub fn history(
                    COALESCE(t.album, i.album), t.duration, i.source, i.id
               FROM playback_imported_plays i
               LEFT JOIN tracks t ON t.id = i.track_id
+            UNION ALL
+            -- A play whose entry is gone still counts, so it's listed to be deleted.
+            SELECT 'play-' || q.id, q.played_at, t.id, COALESCE(t.source, q.source),
+                   COALESCE(t.source_url, q.url), COALESCE(t.title, q.title, ''),
+                   COALESCE(t.artist, q.artist), COALESCE(t.album, q.album),
+                   COALESCE(t.duration, q.duration), NULL, q.id
+              FROM playback_plays q
+              LEFT JOIN tracks t ON t.id = COALESCE(
+                   q.track_id,
+                   (SELECT id FROM tracks WHERE source_url = q.url AND q.url IS NOT NULL LIMIT 1))
+             WHERE {ALONE}
          ) WHERE ?3 = '' OR instr(lower(title || ' ' || COALESCE(artist, '') || ' ' || COALESCE(album, '')), lower(?3)) > 0
-         ORDER BY played_at DESC, sort_id DESC LIMIT ?1 OFFSET ?2",
-    )?;
+         ORDER BY played_at DESC, sort_id DESC LIMIT ?1 OFFSET ?2"
+    ))?;
     let rows = stmt.query_map(params![limit, offset, q.trim()], |r| {
         Ok(HistoryEntry {
             key: r.get(0)?,
@@ -648,6 +666,7 @@ pub fn counts_by_track(conn: &Connection) -> rusqlite::Result<HashMap<i64, u64>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forget::{deleted_while_playing, forget, restore, Which};
 
     fn song(duration: Option<f64>) -> Song {
         Song {
@@ -742,6 +761,7 @@ mod tests {
         c.execute_batch(IMPORTED_PLAYS_SQL).unwrap();
         c.execute_batch(HISTORY_SQL).unwrap();
         c.execute_batch(HEARD_SQL).unwrap();
+        c.execute_batch(crate::forget::FORGOTTEN_SQL).unwrap();
         c
     }
 
@@ -898,6 +918,108 @@ mod tests {
         assert_eq!(found[0].title, "Quick");
         // Nothing here counted as a play.
         assert!(!counts_by_track(&c).unwrap().contains_key(&1));
+    }
+
+    /// A song heard and counted, one skipped at once, and a Last.fm play.
+    fn heard() -> Connection {
+        let mut c = db();
+        let mut l = Listen::new(1, song(Some(100.0)), 1_764_900_000);
+        l.song.track_id = Some(1);
+        l.song.title = Some("Lights".into());
+        l.song.artist = Some("Band".into());
+        l.listened = 60.0;
+        start(&c, &l).unwrap();
+        log(&c, &l, Kind::Play).unwrap();
+        let mut s = Listen::new(2, song(Some(100.0)), 1_764_900_100);
+        s.song.title = Some("Quick".into());
+        start(&c, &s).unwrap();
+        import_plays(&mut c, "lastfm", &[old()], false).unwrap();
+        c
+    }
+
+    fn old() -> ImportedPlay {
+        lf("2025-12-05T09:00:00Z", Some(1), "Band", "Lights")
+    }
+
+    fn keys(c: &Connection) -> Vec<String> {
+        let h = history(c, "", 50, 0).unwrap();
+        h.into_iter().map(|e| e.key).collect()
+    }
+
+    #[test]
+    fn a_deleted_play_leaves_history_and_counts_and_stays_gone() {
+        let mut c = heard();
+        let before = keys(&c);
+        assert_eq!(before, ["lastfm-1", "own-2", "own-1"]);
+        let gone = forget(&mut c, &Which::All).unwrap();
+        assert_eq!(gone.entries, 3);
+        assert!(keys(&c).is_empty());
+        assert!(counts_by_track(&c).unwrap().is_empty());
+        // Neither what was imported nor what Murmur scrobbled comes back.
+        let scrobbled = lf("2025-12-05T02:00:01Z", None, "band", "lights");
+        let r = import_plays(&mut c, "lastfm", &[old(), scrobbled], false).unwrap();
+        assert_eq!(r.added, 0);
+        restore(&mut c, &gone).unwrap();
+        assert_eq!(keys(&c), before);
+        assert_eq!(counts_by_track(&c).unwrap().get(&1), Some(&2));
+    }
+
+    #[test]
+    fn deleting_a_time_range_takes_only_what_started_in_it() {
+        let mut c = heard();
+        let which = Which::Between {
+            from: 1_764_900_100,
+            to: 1_764_900_101,
+        };
+        assert_eq!(forget(&mut c, &which).unwrap().entries, 1);
+        assert_eq!(keys(&c), ["lastfm-1", "own-1"]);
+        assert_eq!(counts_by_track(&c).unwrap().get(&1), Some(&2));
+    }
+
+    #[test]
+    fn one_entry_takes_its_play_with_it() {
+        let mut c = heard();
+        let gone = forget(&mut c, &Which::Keys(vec!["own-1".into()])).unwrap();
+        assert_eq!(gone.entries, 1);
+        assert_eq!(counts_by_track(&c).unwrap().get(&1), Some(&1));
+        // Undo after a newer start took the row's number.
+        let gone2 = forget(&mut c, &Which::Keys(vec!["own-2".into()])).unwrap();
+        start(&c, &Listen::new(3, song(None), 1_764_900_200)).unwrap();
+        restore(&mut c, &gone2).unwrap();
+        restore(&mut c, &gone).unwrap();
+        assert_eq!(keys(&c).len(), 4);
+        assert_eq!(counts_by_track(&c).unwrap().get(&1), Some(&2));
+    }
+
+    /// An earlier test version could take an entry off History and leave its
+    /// play counting, or only hide an imported one. Both are listed again.
+    #[test]
+    fn a_play_left_behind_is_listed_and_can_be_deleted() {
+        let mut c = heard();
+        c.execute_batch(
+            "DELETE FROM playback_history;
+             INSERT INTO playback_forgotten (source, at, artist, title, removed)
+             SELECT source, CAST(strftime('%s', played_at) AS INTEGER), artist, title, 0
+               FROM playback_imported_plays;",
+        )
+        .unwrap();
+        assert_eq!(keys(&c), ["lastfm-1", "play-1"]);
+        let which = Which::Keys(keys(&c));
+        assert_eq!(forget(&mut c, &which).unwrap().entries, 2);
+        assert!(keys(&c).is_empty());
+        assert!(counts_by_track(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_song_deleted_while_it_plays_is_not_logged() {
+        let mut c = db();
+        let l = Listen::new(1, song(Some(100.0)), 1_764_900_000);
+        start(&c, &l).unwrap();
+        assert!(!deleted_while_playing(&c, &l, Kind::Play).unwrap());
+        let gone = forget(&mut c, &Which::All).unwrap();
+        assert!(deleted_while_playing(&c, &l, Kind::Play).unwrap());
+        restore(&mut c, &gone).unwrap();
+        assert!(!deleted_while_playing(&c, &l, Kind::Play).unwrap());
     }
 
     #[test]

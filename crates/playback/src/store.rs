@@ -115,6 +115,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "how long each play was really heard",
         sql: crate::plays::HEARD_SQL,
     },
+    Migration {
+        version: 12,
+        name: "what was deleted from History",
+        sql: crate::forget::FORGOTTEN_SQL,
+    },
 ];
 
 /// Autoplay's column is numbered on its own, apart from [`MIGRATIONS`]:

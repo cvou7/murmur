@@ -14,6 +14,7 @@
 //! - `addresses`: where a stream's audio is, through yt-dlp, looked up once.
 //! - `stream`: a stream's title, artist and cover, through yt-dlp.
 //! - `plays`: the play log (plays and skips).
+//! - `forget`: deleting from History, with Undo.
 //! - `store`: saving and loading.
 
 pub mod addresses;
@@ -21,6 +22,7 @@ mod autoplay;
 pub mod config;
 pub mod effects;
 pub mod engine;
+pub mod forget;
 pub mod mpv;
 pub mod plays;
 pub mod queue;
@@ -32,7 +34,8 @@ pub mod stream;
 pub mod testing;
 pub mod waveform;
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 use murmur_core::module::{BoxFuture, ModuleHealth};
 use murmur_core::tools::{Tool, Tools};
@@ -49,7 +52,12 @@ pub struct Playback {
     db: Arc<Database>,
     cfg: Arc<PlaybackConfig>,
     tools: Arc<Tools>,
+    /// History deletions that can still be undone, by their numbers.
+    forgotten: Arc<Mutex<Deletions>>,
 }
+
+/// The last number given out, and what each deletion took.
+type Deletions = (u64, VecDeque<(u64, forget::Forgotten)>);
 
 impl Playback {
     pub async fn start(ctx: &CoreContext) -> anyhow::Result<Playback> {
@@ -128,6 +136,7 @@ impl Playback {
             db,
             cfg: Arc::new(cfg),
             tools,
+            forgotten: Default::default(),
         };
         // Running each tool for its version takes seconds; don't hold up start-up.
         let q = p.clone();

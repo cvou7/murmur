@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1
+
+- **Send feedback** in Settings > About and in the command palette opens GitHub's page for bug reports and feature requests, and copies your Murmur and Windows versions to paste in. **Copy details** only copies them.
+- History can be deleted: single plays, the last hour, today, chosen days or everything, with Undo. A deleted play leaves play counts and Stats too.
+- Pointing at a song in a numbered list shows a play button in place of its number.
+- **Preserve pitch** and **Normalize volume** are now off by default. A choice you made with the Normalize switch is kept.
+- yt-dlp stays at the same place when it updates itself, so a VPN rule for it keeps working. If you made one for 1.0, point it at `yt-dlp.exe` in `%LOCALAPPDATA%\Murmur Data\tools\yt-dlp` once.
+- In Stats, large figures no longer overlap in the full screen pages.
+- The installer is Murmur's own dark window.
+
 ## 1.0.0
 
 Murmur's first release. Murmur is a desktop music player for your own files and for YouTube Music and SoundCloud.

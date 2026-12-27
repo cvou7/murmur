@@ -1,8 +1,9 @@
 <script lang="ts">
-  // Which version this is, and, in builds that can update, checking for one.
-  // Only the desktop app knows these, so nothing shows in a plain browser.
+  // Which version this is, checking for a newer one in builds that can update,
+  // and sending feedback. Only the desktop app knows these, so nothing shows in a plain browser.
   import Said from "./Said.svelte";
   import { onMount } from "svelte";
+  import { copyDetails, details, openFeedback, systemName } from "../lib/feedback";
   import { appInfo, checkForUpdate, installUpdate, type AppInfo } from "../lib/updates";
 
   let info = $state<AppInfo | null>(null);
@@ -10,6 +11,11 @@
   let message = $state<string | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  let system = $state<string | null>(null);
+  let copied = $state<string | null>(null);
+  let failed = $state<string | null>(null);
+
+  const line = $derived(info && system ? details(info.version, system) : null);
 
   onMount(async () => {
     try {
@@ -17,6 +23,7 @@
     } catch {
       /* an older shell: no section */
     }
+    system = await systemName();
   });
 
   async function run(job: () => Promise<void>) {
@@ -37,6 +44,21 @@
       newer = await checkForUpdate();
       if (!newer) message = "You have the latest version.";
     });
+
+  async function send(text: string) {
+    failed = null;
+    copied = null;
+    try {
+      if (await openFeedback(text)) copied = "Copied, ready to paste";
+    } catch (e) {
+      failed = String(e);
+    }
+  }
+
+  async function copy(text: string) {
+    copied = null;
+    copied = (await copyDetails(text)) ? "Copied" : "Couldn't copy";
+  }
 </script>
 
 {#if info}
@@ -55,6 +77,23 @@
           {/if}
         </div>
         {#if error}<p class="error" role="alert"><Said text={error} /></p>{/if}
+      {/if}
+      {#if line}
+        <div class="setting" data-words="bug idea report problem issue github help">
+          <span class="label">Feedback</span>
+          <span class="detail">
+            Send feedback opens GitHub in your browser and copies the line below, to paste into a bug report. Nothing is sent
+            until you submit it there, and issues are public. No GitHub account? Copy the details and send them with your
+            message.
+          </span>
+          <span class="detail">The line, with nothing else in it: <strong>{line}</strong></span>
+          <div class="actions">
+            <button class="ghost" onclick={() => void send(line)}>Send feedback</button>
+            <button class="ghost" onclick={() => void copy(line)}>Copy details</button>
+            {#if copied}<span class="detail" role="status">{copied}</span>{/if}
+          </div>
+          {#if failed}<p class="error" role="alert"><Said text={failed} /></p>{/if}
+        </div>
       {/if}
     </section>
   </div>

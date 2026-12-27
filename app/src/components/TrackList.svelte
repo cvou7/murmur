@@ -20,6 +20,7 @@
   import type { ArtistKey, ItemSpec, PlaylistRef, SearchResult } from "../lib/types";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import RowPlay from "./RowPlay.svelte";
   import SongStatus from "./SongStatus.svelte";
   import SourceMark from "./SourceMark.svelte";
   import { sourceFromUrl } from "../lib/jobs";
@@ -43,7 +44,6 @@
     onPlaylist,
     showSite = true,
     keepSite = false,
-    repeats = false,
     dimMissing = false,
     headed = false,
     note,
@@ -52,6 +52,7 @@
     rowActions,
     onName,
     onDelete,
+    group,
   }: {
     tracks: SearchResult[];
     /** Track numbers instead of covers (inside a release). */
@@ -72,8 +73,6 @@
     showSite?: boolean;
     /** Narrowing keeps the site mark and drops plays and rating first. */
     keepSite?: boolean;
-    /** The same song can be in the list more than once (History). */
-    repeats?: boolean;
     /** Songs that aren't in the library are shown dimmed (a whole album). */
     dimMissing?: boolean;
     /** Laid out as a playlist is: column headings, and each row numbered. */
@@ -90,6 +89,9 @@
     onName?: (name: string, r: SearchResult) => void;
     /** The Delete key, on the songs picked. */
     onDelete?: (rs: SearchResult[]) => void;
+    /** Several lists that pick as one (History's days): the selection, every
+     * row of all of them with a key each, and where this list's rows start. */
+    group?: { selection: Selection<string>; rows: SearchResult[]; keys: string[]; start: number };
   } = $props();
 
   // A headed list drops columns as it narrows; the note goes last, as it's
@@ -207,18 +209,23 @@
     if (t) r.library = { track_id: t.id, downloaded: hasFile(t) };
   }
 
-  /** What picks a row: its link, or its place where a song can repeat. */
-  const keyOf = (r: SearchResult, i: number) => (repeats ? String(i) : r.url);
-  const order = $derived(tracks.flatMap((r, i) => (r.unavailable ? [] : [keyOf(r, i)])));
-  const selection = new Selection<string>();
+  /** What picks a row: its link. A group gives its own, as a song can repeat. */
+  const keyOf = (r: SearchResult) => r.url;
+  /** A row's place among all the rows picked from, and its key there. */
+  const place = (i: number) => (group?.start ?? 0) + i;
+  const rowKey = (r: SearchResult, i: number) => group?.keys[place(i)] ?? keyOf(r);
+  const order = $derived(group?.keys ?? tracks.flatMap((r, i) => (r.unavailable ? [] : [keyOf(r)])));
+  const own = new Selection<string>();
+  const selection = $derived(group?.selection ?? own);
   $effect(() => selection.keep(order));
+  /** The rows with these keys, in every list of the group. */
+  function rowsOf(keys: string[]): SearchResult[] {
+    const byKey = new Map(group ? group.rows.map((x, n) => [group.keys[n], x]) : tracks.map((x) => [keyOf(x), x]));
+    return keys.map((k) => byKey.get(k)).filter((x) => x != null);
+  }
 
   function picked(r: SearchResult, i: number): SearchResult[] {
-    const byKey = new Map(tracks.map((x, n) => [keyOf(x, n), x]));
-    return selection
-      .target(keyOf(r, i), order)
-      .map((u) => byKey.get(u))
-      .filter((x) => x != null);
+    return rowsOf(selection.target(rowKey(r, i), order));
   }
 
   function rowDragStart(e: DragEvent, r: SearchResult, i: number) {
@@ -278,7 +285,7 @@
   </div>
 {/if}
 <ul class="list" aria-label={label} bind:clientWidth={width}>
-  {#each tracks as r, i (repeats ? i : r.url)}
+  {#each tracks as r, i (rowKey(r, i))}
     {#if r.unavailable}
       <!-- Removed or not playable on the site: shown quietly, nothing to do with it. -->
       <li class="row gone" style:grid-template-columns={cols} title="Not available on the site any more">
@@ -305,32 +312,25 @@
       style:grid-template-columns={cols}
       class:current
       class:missing={dimMissing && !r.library}
-      class:selected={selection.has(keyOf(r, i))}
+      class:selected={selection.has(rowKey(r, i))}
       aria-current={current ? "true" : undefined}
       draggable={playlists ? "true" : undefined}
       ondragstart={(ev) => rowDragStart(ev, r, i)}
       ondragend={endSongDrag}
-      data-row={i}
-      onmousedown={(ev) => selection.sweep(ev, i, order)}
-      onclick={(ev) => onRowItself(ev) && selection.click(ev, keyOf(r, i), order)}
+      data-row={place(i)}
+      onmousedown={(ev) => selection.sweep(ev, place(i), order)}
+      onclick={(ev) => onRowItself(ev) && selection.click(ev, rowKey(r, i), order)}
       ondblclick={(ev) => onRowItself(ev) && play(i)}
       oncontextmenu={(e) => openMenu(e, r, i)}
     >
       {#if headed}
-        <span class="dim tabular right">{#if current && player?.playing}<Icon name="volume" size="sm" />{:else}{i + 1}{/if}</span>
+        <span class="dim"><RowPlay number={i + 1} {current} title={r.title} onPlay={() => play(i)} /></span>
       {/if}
       {#if numbered}
-        {#if player}
-          <button class="lead number" title="Play" aria-label={`Play ${r.title}`} onclick={() => play(i)}>
-            <span class="n tabular">
-              {#if current && player.playing}<Icon name="volume" size="sm" />{:else}{r.track_number ?? i + 1}{/if}
-            </span>
-            <span class="go"><Icon name="play" size="sm" filled /></span>
-          </button>
-        {:else}
-          <span class="lead number"><span class="n tabular">{r.track_number ?? i + 1}</span></span>
-        {/if}
-      {:else if player}
+        <span class="lead number">
+          <RowPlay number={r.track_number ?? i + 1} {current} title={r.title} onPlay={() => play(i)} centered />
+        </span>
+      {:else if player && !headed}
         <button class="lead cover-play" title="Play" aria-label={`Play ${r.title}`} onclick={() => play(i)}>
           <Cover src={songArt(r)} size="xs" />
           <span class="overlay"><Icon name="play" size="sm" filled /></span>
@@ -383,8 +383,10 @@
 </ul>
 
 <svelte:window
-  onkeydown={(e) =>
-    selectionKeys(e, selection, order, true, onDelete && ((keys) => onDelete(tracks.filter((r, i) => keys.includes(keyOf(r, i))))))}
+  onkeydown={(e) => {
+    // One list of a group answers the keys for all of them.
+    if (!group?.start) selectionKeys(e, selection, order, true, onDelete && ((keys) => onDelete(rowsOf(keys))));
+  }}
 />
 
 {#if menu}
@@ -459,7 +461,7 @@
     background: var(--color-surface-active);
   }
   /* The song that's playing, as in a playlist (its title is colored by SongNames). */
-  .row.current .n {
+  .row.current .number {
     color: var(--accent, var(--color-accent-fallback));
   }
   .row > span {
@@ -487,16 +489,6 @@
     border-radius: var(--radius-art);
     overflow: hidden;
     color: var(--color-text-secondary);
-  }
-  .number .go {
-    display: none;
-    color: var(--color-text);
-  }
-  .row:hover .number .n {
-    display: none;
-  }
-  .row:hover .number .go {
-    display: grid;
   }
   .overlay {
     position: absolute;

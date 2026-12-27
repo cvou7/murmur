@@ -3,16 +3,21 @@
   // grouped by day, from files, YouTube Music and SoundCloud alike. Made for
   // finding a song heard once and never saved, so it keeps even songs
   // skipped at once. Rows act like any song list: double-click plays, the
-  // usual song menu, Ctrl/Shift to pick several. Plays imported from Last.fm
+  // usual song menu, Ctrl/Shift to pick several. Entries can be deleted from
+  // that menu, with the Delete key, or a whole stretch of time at once. Plays imported from Last.fm
   // or ListenBrainz are listed too, marked with where they came from.
   import Said from "../components/Said.svelte";
   import { keep, kept } from "../lib/keep";
   import { onMount } from "svelte";
-  import { get } from "../lib/api";
+  import { get, post } from "../lib/api";
+  import { useLibrary } from "../lib/library.svelte";
+  import { usePlayer } from "../lib/player.svelte";
   import { PagedList, nearEnd } from "../lib/paged.svelte";
-  import { asRow, byDay } from "../lib/history";
-  import type { HistoryEntry, Track } from "../lib/types";
+  import { asRow, byDay, restored } from "../lib/history";
+  import type { HistoryEntry, SearchResult, Track, WhichHistory } from "../lib/types";
   import type { View } from "../lib/view.svelte";
+  import DeleteHistoryDialog from "../components/DeleteHistoryDialog.svelte";
+  import { Selection } from "../lib/selection.svelte";
   import ListSearch from "../components/ListSearch.svelte";
   import Loading from "../components/Loading.svelte";
   import Skeleton from "../components/Skeleton.svelte";
@@ -78,7 +83,56 @@
     if (list.state === "done" && asked === "") keep("history:plays", { items: list.items, more: list.more });
   });
 
+  const store = useLibrary();
+  const player = usePlayer();
+  let choosing = $state(false);
+
+  async function remove(which: WhichHistory) {
+    choosing = false;
+    try {
+      const r = await post<{ removed: number; undo: number }>("/api/playback/plays/history/delete", { which });
+      if (!r.removed) return store.say("Nothing in History from then.");
+      const what = r.removed === 1 ? "1 play" : `${r.removed} plays`;
+      store.undo?.push(`Deleted ${what} from History, play counts and Stats`, async () => {
+        await post("/api/playback/plays/history/restore", { undo: r.undo });
+        for (const tell of restored) tell();
+      });
+      // Entries gone from the middle shift the later pages: ask again.
+      if (typeof which !== "string" && "keys" in which) {
+        list.items = list.items.filter((e) => !which.keys.includes(e.key));
+      }
+      if (list.items.length) await list.refresh();
+      else await list.start(true);
+      void player?.loadPlays();
+    } catch (e) {
+      store.say(e);
+    }
+  }
+
+  onMount(() => {
+    const again = () => void list.start(true).then(() => player?.loadPlays());
+    restored.add(again);
+    return () => restored.delete(again);
+  });
+
   const days = $derived(byDay(list.items));
+  // One selection over all the days: every row, each known by its entry's key.
+  const sections = $derived.by(() => {
+    let start = 0;
+    return days.map((day) => {
+      const rows = day.entries.map((e) => asRow(e, library));
+      start += rows.length;
+      return { ...day, rows, start: start - rows.length };
+    });
+  });
+  const allRows = $derived(sections.flatMap((s) => s.rows));
+  const allKeys = $derived(list.items.map((e) => e.key));
+  const selection = new Selection<string>();
+
+  function removeRows(rs: SearchResult[]) {
+    const keyOf = new Map(allRows.map((r, i) => [r, allKeys[i]]));
+    void remove({ keys: rs.map((r) => keyOf.get(r)).filter((k) => k != null) });
+  }
   const noun = $derived(list.items.length === 1 ? "song" : "songs");
 </script>
 
@@ -90,7 +144,13 @@
         <p class="count tabular">{list.items.length}{list.more ? "+" : ""} {noun}{asked ? " found" : ""}</p>
       {/if}
     </div>
-    <ListSearch bind:value={findText} label="Search in History" />
+    <div class="tools">
+      <!-- Also with nothing listed: removed songs keep their history aside. -->
+      {#if list.state === "done"}
+        <button class="delete" onclick={() => (choosing = true)}>Delete history…</button>
+      {/if}
+      <ListSearch bind:value={findText} label="Search in History" />
+    </div>
   </header>
 
   <div class="scroll" data-scroll>
@@ -103,18 +163,20 @@
         {asked ? `Nothing in your history matches “${asked}”.` : "Nothing played yet. Every song you play shows up here, newest first."}
       </p>
     {:else}
-      {#each days as day (day.key)}
+      {#each sections as day (day.key)}
         <section>
           <h2>{day.label}</h2>
           <TrackList
-            tracks={day.entries.map((e) => asRow(e, library))}
+            tracks={day.rows}
             label={`Played ${day.label}`}
             showPlays
             keepSite
-            repeats
             onArtist={searchOn ? (a, n) => view.openArtist({ ...a, name: n }) : undefined}
             onRelease={searchOn ? (k, t) => view.openRelease({ ...k, name: t }) : undefined}
             onPlaylist={(p) => view.openPlaylist(p)}
+            extra={(rs) => [{ label: rs.length > 1 ? "Delete plays" : "Delete play", run: () => removeRows(rs) }]}
+            onDelete={removeRows}
+            group={{ selection, rows: allRows, keys: allKeys, start: day.start }}
           />
         </section>
       {/each}
@@ -128,6 +190,10 @@
     {/if}
   </div>
 </div>
+
+{#if choosing}
+  <DeleteHistoryDialog onDelete={(which) => void remove(which)} onClose={() => (choosing = false)} />
+{/if}
 
 <style>
   .screen {
@@ -143,6 +209,25 @@
     justify-content: space-between;
     gap: var(--space-4);
     margin-bottom: var(--space-5);
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .delete {
+    height: var(--button-height);
+    padding: 0 var(--space-4);
+    border: none;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-bold);
+  }
+  .delete:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
   }
   h1 {
     margin: 0;

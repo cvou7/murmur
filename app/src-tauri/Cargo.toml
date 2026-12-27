@@ -1,7 +1,7 @@
 [package]
 name = "murmur-app"
 description = "Murmur desktop shell: the window and web view. A client of the backend."
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"

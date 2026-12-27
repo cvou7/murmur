@@ -30,7 +30,9 @@ On first start it writes a commented config to `%APPDATA%\Murmur\config.toml` an
 
 **Development builds stay out of your library.** A debug build (`cargo run -p murmur`, `npm run tauri dev`) uses `.dev/config.toml` in the repository instead, with its database in `.dev/data`, downloads in `.dev/library` and port 8653, so it never touches the real library or a real backend on 8643. `.dev/` is gitignored. Only release builds (`--release`, `npm run tauri build`) use the real config.
 
-Config keys: `[server] port` (default 8643; change it if something else uses it), `[downloads] library_dir` (default: `Murmur` in your Music folder), `yt_dlp`, `ffmpeg`, `node`, `cookies_file` (a throwaway account only; never logged), `max_concurrent`; `[playback] mpv`, `yt_dlp`, `ffmpeg`, `node`, `normalize` (loudness normalization, default on), `audio_output` (mpv's `--ao`); and `[modules] downloads = true/false`, `playback = true/false`.
+Config keys: `[server] port` (default 8643; change it if something else uses it), `[downloads] library_dir` (default: `Murmur` in your Music folder), `yt_dlp`, `ffmpeg`, `node`, `cookies_file` (a throwaway account only; never logged), `max_concurrent`; `[playback] mpv`, `yt_dlp`, `ffmpeg`, `node`, `normalize` (loudness normalization, default off), `audio_output` (mpv's `--ao`); and `[modules] downloads = true/false`, `playback = true/false`.
+
+The installer is Tauri's NSIS one with Murmur's own pages: `app/src-tauri/installer/pages.nsh` draws them, and `installer.nsi` beside it is Tauri's template changed to use them (merge it with Tauri's again when updating the Tauri CLI). The pictures in `installer/art` come from `app/scripts/installer-art.mjs`. `/S` (silent), `/P` (passive, used by in-app updates) and the uninstaller behave as Tauri's do.
 
 ## Running the desktop app
 
@@ -67,7 +69,7 @@ Each tool is found in this order, the same for downloads, search and playback (`
 2. the bundled copy;
 3. PATH.
 
-yt-dlp breaks whenever YouTube or SoundCloud change, so on first run the bundled copy is copied to `<data_dir>\tools\yt-dlp\<version>\` and that copy is the one used. Murmur updates it with yt-dlp's own `yt-dlp -U`, which only installs official releases: on start-up at most once a day, and after a download, search or stream fails in a way a newer yt-dlp might fix (at most once an hour). The update runs on a separate copy, so playback and search keep using the current one until the new one is ready. A yt-dlp set in the config is never updated. `/health` shows each tool's version, path and where it came from (`config`, `bundled` or `path`), and for Murmur's own yt-dlp when it was last checked.
+yt-dlp breaks whenever YouTube or SoundCloud change, so on first run the bundled copy is copied to `<data_dir>\tools\yt-dlp\yt-dlp.exe` and that copy is the one used. Its path stays the same through updates, so a VPN rule made for it keeps working. Murmur updates it with yt-dlp's own `yt-dlp -U`, which only installs official releases: on start-up at most once a day, and after a download, search or stream fails in a way a newer yt-dlp might fix (at most once an hour). The update runs on a separate copy, so playback and search keep using the current one until the new one is ready and renamed into its place; if that fails, the current one stays. A yt-dlp set in the config is never updated. `/health` shows each tool's version, path and where it came from (`config`, `bundled` or `path`), and for Murmur's own yt-dlp when it was last checked.
 
 Licenses: mpv is GPL-2.0-or-later, this ffmpeg build is GPL-3.0, yt-dlp is Unlicense (its Windows build bundles Python; see its `THIRD_PARTY_LICENSES.txt`), Deno is MIT. Murmur runs them as separate programs. Each one's license file is in its folder under `tools\` in the install, and `tools\README.txt` lists where each one's source code is.
 

@@ -17,6 +17,7 @@ pub struct PlaybackConfig {
     pub node: Option<String>,
     /// Loudness normalization: ReplayGain tags when a file has them,
     /// otherwise Murmur's own measurement (streams use mpv's loudnorm filter).
+    /// Off unless turned on here or in Settings.
     pub normalize: bool,
     /// mpv's audio output (`--ao`). Unset: mpv's default. Tests use `null`.
     pub audio_output: Option<String>,
@@ -29,7 +30,7 @@ impl Default for PlaybackConfig {
             yt_dlp: "yt-dlp".into(),
             ffmpeg: None,
             node: None,
-            normalize: true,
+            normalize: false,
             audio_output: None,
         }
     }

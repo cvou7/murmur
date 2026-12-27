@@ -79,6 +79,10 @@ More help: [getting started](docs/getting-started.md), [features](docs/features.
 
 Downloading from YouTube or SoundCloud is subject to those sites' terms and to copyright where you live. Only download what you're allowed to. Murmur isn't affiliated with any of the services named here.
 
+## Feedback and problems
+
+[Report a bug or ask for a feature](https://github.com/cvou7/murmur/issues/new/choose). [What Murmur is and isn't](docs/scope.md) says what fits, and [SECURITY.md](SECURITY.md) how to report a security problem privately.
+
 ## For developers
 
 Murmur is a Rust backend with a Tauri and Svelte desktop app. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers running it from source, how it works and its local API. Parts you don't want can be switched off in its config file, and then they disappear from the app.

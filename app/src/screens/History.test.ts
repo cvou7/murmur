@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import Shell from "../components/Shell.svelte";
 import { View } from "../lib/view.svelte";
-import { byDay, dayLabel, playedAt } from "../lib/history";
+import { byDay, dayLabel, playedAt, span } from "../lib/history";
 
 const entry = (n: number, at: string, title: string, extra: Record<string, unknown> = {}) => ({
   key: `own-${n}`,
@@ -133,6 +133,74 @@ describe("history screen", () => {
     await waitFor(() => expect(screen.queryByText("Other")).toBeNull());
     expect(screen.getByText("Forgotten song")).toBeTruthy();
     expect(urls.some((u) => u.includes("q=forgot"))).toBe(true);
+  });
+});
+
+describe("deleting from history", () => {
+  /** What the screen asked to delete. */
+  function watch() {
+    const asked: unknown[] = [];
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/plays/history/delete")) return base(input);
+      asked.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ removed: 2, undo: 1 }), { status: 200 });
+    }));
+    return asked;
+  }
+
+  beforeEach(() => {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12).toISOString();
+    // The same song twice today, and another long ago.
+    plays = [entry(3, today, "Again"), entry(2, today, "Again", { url: entry(3, today, "").url }), entry(1, "2020-01-02T10:00:00Z", "Old one")];
+  });
+
+  const rows = () => [...document.querySelectorAll<HTMLElement>("li.row")];
+
+  it("removes exactly the entries picked, across days", async () => {
+    const asked = watch();
+    render(Shell, { view: onHistory(), modules: ["playback"] });
+    await screen.findByText("Old one");
+    await fireEvent.click(rows()[1]);
+    await fireEvent.click(rows()[2], { ctrlKey: true });
+    expect(rows().map((r) => r.classList.contains("selected"))).toEqual([false, true, true]);
+    await fireEvent.keyDown(window, { key: "Delete" });
+    await waitFor(() => expect(asked).toEqual([{ which: { keys: ["own-2", "own-1"] } }]));
+    expect(await screen.findByText("Deleted 2 plays from History, play counts and Stats")).toBeTruthy();
+  });
+
+  it("deletes a Shift range from the menu", async () => {
+    const asked = watch();
+    render(Shell, { view: onHistory(), modules: ["playback"] });
+    await screen.findByText("Old one");
+    await fireEvent.click(rows()[0]);
+    await fireEvent.click(rows()[2], { shiftKey: true });
+    await fireEvent.contextMenu(rows()[2]);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Delete plays" }));
+    await waitFor(() => expect(asked).toEqual([{ which: { keys: ["own-3", "own-2", "own-1"] } }]));
+  });
+
+  it("asks again before deleting everything", async () => {
+    const asked = watch();
+    render(Shell, { view: onHistory(), modules: ["playback"] });
+    await screen.findByText("Old one");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete history…" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Everything" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete everything…" }));
+    expect(asked).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Delete everything" }));
+    await waitFor(() => expect(asked).toEqual([{ which: "all" }]));
+  });
+
+  it("turns the choices into times, and chosen days take both ends whole", () => {
+    const now = new Date(2026, 11, 27, 15, 30);
+    const s = (d: Date) => d.getTime() / 1000;
+    expect(span("hour", "", "", now)).toEqual({ between: { from: s(now) - 3600, to: s(now) + 1 } });
+    expect(span("today", "", "", now)).toEqual({ between: { from: s(new Date(2026, 11, 27)), to: s(now) + 1 } });
+    expect(span("days", "2026-12-01", "2026-12-02", now)).toEqual({ between: { from: s(new Date(2026, 11, 1)), to: s(new Date(2026, 11, 3)) } });
+    expect(span("days", "2026-12-03", "2026-12-02", now)).toBeNull();
+    expect(span("all", "", "", now)).toBe("all");
   });
 });
 

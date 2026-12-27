@@ -123,8 +123,8 @@ yt_dlp = 'yt-dlp'
 # ffmpeg = 'C:/Tools/ffmpeg/bin/ffmpeg.exe'
 # node = 'C:/Program Files/nodejs/node.exe'
 # Normalize volume between songs: ReplayGain tags when a file has them,
-# otherwise Murmur's own measurement.
-normalize = true
+# otherwise Murmur's own measurement. Off unless turned on here or in Settings.
+# normalize = true
 
 [search]
 # yt-dlp searches SoundCloud, and YouTube Music when its own search fails.
@@ -194,6 +194,27 @@ pub fn dev_dir() -> Option<PathBuf> {
 /// when the file is written.
 const LIBRARY_DIR_LINE: &str = "library_dir = 'Music/Murmur'";
 const FOLDERS_LINE: &str = "folders = ['Music']";
+
+/// Takes out a `normalize = true` that Murmur itself wrote. Up to 1.0 the
+/// config file written on first start turned normalizing on, so that line,
+/// under the comment it came with, is nobody's choice and the default applies.
+/// The file itself is left as it is.
+fn drop_written_normalize(raw: &mut toml::Table, text: &str) {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let written = lines.windows(3).any(|w| {
+        (w[0] == "# Normalize volume between songs: ReplayGain tags when a file has them,"
+            || w[0] == "# Even out loudness between songs: ReplayGain tags when a file has them,")
+            && ["Murmur", "Yayue", "Strata"]
+                .iter()
+                .any(|name| w[1] == format!("# otherwise {name}'s own measurement."))
+            && w[2] == "normalize = true"
+    });
+    if let Some(toml::Value::Table(playback)) = raw.get_mut("playback") {
+        if written {
+            playback.remove("normalize");
+        }
+    }
+}
 
 /// This person's Music folder (`%USERPROFILE%\Music` on Windows, the XDG
 /// music folder on Linux).
@@ -396,8 +417,9 @@ impl Config {
     }
 
     pub fn parse(path: &Path, text: &str) -> Result<Config> {
-        let raw: toml::Table =
+        let mut raw: toml::Table =
             toml::from_str(text).with_context(|| format!("parsing config {}", path.display()))?;
+        drop_written_normalize(&mut raw, text);
         let server: ServerSection = match raw.get("server") {
             Some(v) => v.clone().try_into().context("in [server]")?,
             None => ServerSection::default(),
@@ -462,6 +484,26 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_normalize_line_murmur_wrote_is_not_a_choice() {
+        let normalize = |text: &str| {
+            let c = Config::parse(Path::new("x.toml"), text).unwrap();
+            c.raw["playback"].get("normalize").and_then(|v| v.as_bool())
+        };
+        for (first, name) in [
+            ("Normalize volume", "Murmur"),
+            ("Even out loudness", "Strata"),
+        ] {
+            let written = format!(
+                "[playback]\r\n# {first} between songs: ReplayGain tags when a file has them,\r\n\
+                 # otherwise {name}'s own measurement.\r\nnormalize = true\r\n"
+            );
+            assert_eq!(normalize(&written), None);
+        }
+        assert_eq!(normalize("[playback]\nnormalize = true\n"), Some(true));
+        assert_eq!(normalize(DEFAULT_CONFIG), None);
+    }
 
     #[test]
     fn default_config_parses() {

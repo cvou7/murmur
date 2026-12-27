@@ -8,7 +8,7 @@ let state: any;
 
 beforeEach(() => {
   sent = [];
-  state = { eq_on: false, eq: Array(10).fill(0), speed: 1, keep_pitch: true, normalizing: false, target_lufs: -18, crossfade: false, crossfade_secs: 4 };
+  state = { eq_on: false, eq: Array(10).fill(0), speed: 1, keep_pitch: false, normalizing: false, target_lufs: -18, crossfade: false, crossfade_secs: 4 };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {

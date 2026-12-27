@@ -6,6 +6,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { tick } from "svelte";
 import type { MenuEntry } from "../components/RowMenu.svelte";
 import { get } from "./api";
+import { sendFeedback } from "./feedback";
 import { nameKey, type Artists } from "./artists.svelte";
 import type { AutoPlaylists } from "./autoplaylists.svelte";
 import type { Battles } from "./battle.svelte";
@@ -261,6 +262,10 @@ function commands(c: PaletteContext): PaletteItem[] {
     add("shortcuts", "Keyboard shortcuts", "info", () => setTimeout(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))), { keywords: "keys help hotkeys", keys: "?" });
   }
 
+  // Only the desktop app knows its version, which goes into the report.
+  if (isTauri()) {
+    add("feedback", "Send feedback", "external", () => void sendFeedback().then((said) => said && library.say(said), (e) => library.say(e)), { sub: "Opens GitHub in your browser", keywords: "bug idea report problem issue help" });
+  }
   add("tour", "Show the tour", "info", shows(c, startTour), { keywords: "guide help walkthrough how to start" });
   add("panel", "Your library panel", "sidebar", shows(c, () => view.setPanelHidden(!view.panelHidden)), { on: !view.panelHidden, keywords: "sidebar show hide left" });
   if (view.canBack) add("back", "Back", "back", shows(c, () => view.back()), { keywords: "previous page" });

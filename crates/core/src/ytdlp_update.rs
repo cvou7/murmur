@@ -2,15 +2,18 @@
 //!
 //! yt-dlp breaks whenever YouTube or SoundCloud change, so the copy the
 //! installer bundles would go stale. On first run it's copied to a folder
-//! Murmur can write to (`<data>/tools/yt-dlp/<version>/`), and that copy is
-//! the one used. Murmur updates it with yt-dlp's own `-U`, which only
+//! Murmur can write to, as `<data>/tools/yt-dlp/yt-dlp(.exe)`, and that copy
+//! is the one used. Its path never changes, so a VPN or firewall rule made
+//! for it keeps working after an update. Murmur updates it with yt-dlp's own `-U`, which only
 //! installs official releases: on start-up at most once a day, and after a
 //! failure a newer yt-dlp might fix (at most once an hour).
 //!
-//! An update never touches the copy in use. It works on a copy in
-//! `staging/`, and only when that copy reports a new version does it become
-//! a new version folder and the active one. Older folders are removed on the
-//! next start, when nothing can still be running them.
+//! An update never writes into the copy in use. It works on a copy in
+//! `staging/`, and only when that copy reports a new version is the one in
+//! use renamed aside (Windows allows that while it runs) and the new one
+//! renamed into its place. If that fails, the old one is put back. Copies set
+//! aside are removed on the next start, when nothing can still be running
+//! them.
 //!
 //! A yt-dlp set in the config is never touched.
 
@@ -31,6 +34,8 @@ pub const AFTER_FAILURE: u64 = 3_600;
 
 const STATE_FILE: &str = "state.json";
 const STAGING: &str = "staging";
+/// Starts the name of a replaced copy, until it can be removed.
+const OLD: &str = "old-";
 
 /// Runs yt-dlp. The real one starts the program; tests use fake files.
 pub trait Runner: Send + Sync {
@@ -85,7 +90,7 @@ impl Runner for Real {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct State {
-    /// The version folder in use.
+    /// The version in use.
     active: Option<String>,
     /// Seconds since 1970 of the last update check, successful or not.
     last_check: Option<u64>,
@@ -195,6 +200,7 @@ impl ManagedYtDlp {
             updating: AtomicBool::new(false),
             runner,
         };
+        m.keep_versioned_copy();
         let state = m.state();
         let in_place = m.current().is_some();
         let stamp = stamp_of(bundled);
@@ -240,11 +246,33 @@ impl ManagedYtDlp {
         }
     }
 
+    /// Where the copy in use always is.
+    fn exe(&self) -> PathBuf {
+        self.root.join(exe_name())
+    }
+
     /// The copy in use, if there is one.
     pub fn current(&self) -> Option<PathBuf> {
-        let active = self.state().active?;
-        let p = self.root.join(active).join(exe_name());
+        self.state().active?;
+        let p = self.exe();
         p.is_file().then_some(p)
+    }
+
+    /// Murmur 1.0 kept the copy in a folder named after its version. Moves
+    /// that copy, which may be newer than the bundled one, to the fixed path.
+    fn keep_versioned_copy(&self) {
+        let Some(active) = self.state().active else {
+            return;
+        };
+        if self.exe().is_file() || parse_version(&active).is_none() {
+            return;
+        }
+        let old = self.root.join(&active).join(exe_name());
+        if old.is_file() {
+            if let Err(e) = self.install(&old, &active) {
+                tracing::warn!("couldn't move yt-dlp to its new place: {e}");
+            }
+        }
     }
 
     pub fn active_version(&self) -> Option<String> {
@@ -271,29 +299,43 @@ impl ManagedYtDlp {
         Ok(to)
     }
 
-    /// Turns the staging folder into the folder for `version` and makes it
-    /// the active one.
+    /// Puts the staged copy, reporting `version`, at the fixed path and
+    /// makes it the active one. The copy there until now is set aside.
     fn promote(&self, version: &str) -> Result<(), String> {
         if parse_version(version).is_none() {
             return Err(format!("yt-dlp reported an unexpected version `{version}`"));
         }
-        let staging = self.root.join(STAGING);
-        let target = self.root.join(version);
-        if target.join(exe_name()).is_file() {
-            // Already there (a re-install of the same version): keep it.
-            let _ = std::fs::remove_dir_all(&staging);
-        } else {
-            // On the disk before it's used: a power cut must not leave half a
-            // program as the active one.
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(staging.join(exe_name()))
-                .and_then(|f| f.sync_all())
-                .map_err(|e| format!("saving the new yt-dlp: {e}"))?;
-            let _ = std::fs::remove_dir_all(&target);
-            std::fs::rename(&staging, &target)
-                .map_err(|e| format!("moving the new yt-dlp into place: {e}"))?;
+        let staged = self.root.join(STAGING).join(exe_name());
+        // On the disk before it's used: a power cut must not leave half a
+        // program as the active one.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| format!("saving the new yt-dlp: {e}"))?;
+        let target = self.exe();
+        let aside = self.root.join(format!(
+            "{OLD}{}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+            exe_name()
+        ));
+        let replaced = target.is_file();
+        if replaced {
+            std::fs::rename(&target, &aside)
+                .map_err(|e| format!("setting the old yt-dlp aside: {e}"))?;
         }
+        if let Err(e) = std::fs::rename(&staged, &target) {
+            if replaced {
+                if let Err(back) = std::fs::rename(&aside, &target) {
+                    tracing::warn!("couldn't put the old yt-dlp back: {back}");
+                }
+            }
+            return Err(format!("moving the new yt-dlp into place: {e}"));
+        }
+        let _ = std::fs::remove_dir_all(self.root.join(STAGING));
         self.set_state(|s| s.active = Some(version.to_string()));
         Ok(())
     }
@@ -303,19 +345,20 @@ impl ManagedYtDlp {
         self.promote(version)
     }
 
-    /// Removes version folders other than the active one. Run at start-up,
-    /// when no yt-dlp or mpv can still be using them.
+    /// Removes replaced copies, and the version folders Murmur 1.0 made. Run
+    /// at start-up, when no yt-dlp or mpv can still be using them.
     fn remove_old(&self) {
-        let Some(active) = self.state().active else {
+        if self.current().is_none() {
             return;
-        };
+        }
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return;
         };
         for e in entries.flatten() {
-            let name = e.file_name();
-            if e.path().is_dir() && name.to_string_lossy() != active {
+            if e.path().is_dir() {
                 let _ = std::fs::remove_dir_all(e.path());
+            } else if e.file_name().to_string_lossy().starts_with(OLD) {
+                let _ = std::fs::remove_file(e.path());
             }
         }
     }
@@ -433,6 +476,16 @@ mod tests {
         p
     }
 
+    /// What the replaced copies still on disk hold.
+    fn set_aside(root: &Path) -> Vec<String> {
+        std::fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(OLD))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect()
+    }
+
     #[test]
     fn once_a_day() {
         assert!(due(None, 1_000, DAY));
@@ -467,7 +520,7 @@ mod tests {
         let root = dir.path().join("data/tools/yt-dlp");
         let m = ManagedYtDlp::prepare(root.clone(), &b, Fake::new("x")).await;
         let cur = m.current().unwrap();
-        assert_eq!(cur, root.join("2026.11.23").join(exe_name()));
+        assert_eq!(cur, root.join(exe_name()));
         assert_eq!(std::fs::read_to_string(cur).unwrap(), "2026.11.23");
         // The bundled original is never changed.
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "2026.11.23");
@@ -482,18 +535,45 @@ mod tests {
         let root = dir.path().join("data/tools/yt-dlp");
         let fake = Fake::new("2026.12.01");
         let m = ManagedYtDlp::prepare(root.clone(), &b, fake.clone()).await;
-        let old = m.current().unwrap();
+        let before = m.current().unwrap();
         assert_eq!(m.update().await.unwrap().as_deref(), Some("2026.12.01"));
-        let new = m.current().unwrap();
-        assert_ne!(old, new);
+        // Same path after the update, new program.
+        assert_eq!(m.current().unwrap(), before);
+        assert_eq!(std::fs::read_to_string(&before).unwrap(), "2026.12.01");
         // The old copy stays until the next start, in case it's still running.
-        assert!(old.is_file());
+        assert_eq!(set_aside(&root), ["2026.11.23"]);
         assert!(!m.due_on_start(now()));
 
         let m = ManagedYtDlp::prepare(root.clone(), &b, fake).await;
         assert_eq!(m.active_version().as_deref(), Some("2026.12.01"));
-        assert!(!old.is_file(), "older versions are removed on start");
+        assert_eq!(std::fs::read_to_string(before).unwrap(), "2026.12.01");
+        assert!(
+            set_aside(&root).is_empty(),
+            "replaced copies are removed on start"
+        );
         assert!(!m.due_on_start(now()), "checked less than a day ago");
+    }
+
+    #[tokio::test]
+    async fn a_copy_in_a_version_folder_moves_to_the_fixed_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = bundled(dir.path(), "2026.11.23");
+        let root = dir.path().join("data/tools/yt-dlp");
+        // As Murmur 1.0 left it, updated once since it was installed.
+        std::fs::create_dir_all(root.join("2026.12.01")).unwrap();
+        std::fs::write(root.join("2026.12.01").join(exe_name()), "2026.12.01").unwrap();
+        let state = State {
+            active: Some("2026.12.01".into()),
+            bundled_stamp: stamp_of(&b),
+            ..State::default()
+        };
+        std::fs::write(root.join(STATE_FILE), serde_json::to_vec(&state).unwrap()).unwrap();
+
+        let m = ManagedYtDlp::prepare(root.clone(), &b, Fake::new("x")).await;
+        let cur = m.current().unwrap();
+        assert_eq!(cur, root.join(exe_name()));
+        assert_eq!(std::fs::read_to_string(cur).unwrap(), "2026.12.01");
+        assert!(!root.join("2026.12.01").exists());
     }
 
     #[tokio::test]

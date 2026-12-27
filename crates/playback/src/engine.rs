@@ -2327,6 +2327,11 @@ impl Engine {
     }
 
     fn write_log(&self, l: &Listen, kind: plays::Kind) -> Option<i64> {
+        match crate::forget::deleted_while_playing(&self.shared.db.conn(), l, kind) {
+            Ok(false) => {}
+            Ok(true) => return None,
+            Err(e) => tracing::error!("couldn't read the history: {e}"),
+        }
         // Kept out of the match, so the database is free again while telling others.
         let written = plays::log(&self.shared.db.conn(), l, kind);
         match written {

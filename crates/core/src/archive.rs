@@ -15,8 +15,10 @@
 //!
 //! Nothing is lost halfway: a snapshot is written to the file before it
 //! leaves the database, and each has an ID of its own, so one that is in both
-//! after a crash is still one. Nothing is ever deleted from the file; what
+//! after a crash is still one. No song is ever deleted from the file; what
 //! was brought back is noted in the database, together with the data itself.
+//! Only listening the user deletes from History is cut out of a snapshot
+//! ([`cut_listening`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -421,6 +423,171 @@ pub(crate) fn put_play(
         }
     }
     Ok(())
+}
+
+/// A snapshot as it was before [`cut_listening`] took rows out of it.
+#[derive(Debug)]
+pub struct Cut {
+    /// The snapshot's ID in the database, or in the archive file.
+    at: Result<i64, String>,
+    uid: Option<String>,
+    before: String,
+    /// The rows taken out, with their tables.
+    rows: Vec<(String, Json)>,
+}
+
+/// Takes listening rows out of every removed song's snapshot, in the database
+/// and in the archive file, so what was deleted from History doesn't come back
+/// with the song. `take` is asked about each row, by table and values, and
+/// says whether it goes. Returns what [`uncut_listening`] needs to undo it.
+pub fn cut_listening(
+    conn: &Connection,
+    mut take: impl FnMut(&str, &Map<String, Json>) -> rusqlite::Result<bool>,
+) -> rusqlite::Result<Vec<Cut>> {
+    let mut cuts = Vec::new();
+    if has_table(conn, "removed_tracks")? {
+        let all: Vec<(i64, Option<String>, String)> = conn
+            .prepare("SELECT id, uid, snapshot FROM removed_tracks")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, uid, before) in all {
+            if let Some((after, rows)) = without(&before, &mut take)? {
+                conn.execute(
+                    "UPDATE removed_tracks SET snapshot = ?2 WHERE id = ?1",
+                    params![id, after],
+                )?;
+                cuts.push(Cut {
+                    at: Ok(id),
+                    uid,
+                    before,
+                    rows,
+                });
+            }
+        }
+    }
+    if let Some(file) = write_file(conn)? {
+        let tx = file.unchecked_transaction()?;
+        let all: Vec<(String, String)> = tx
+            .prepare("SELECT uid, snapshot FROM removed_songs")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (uid, before) in all {
+            if let Some((after, rows)) = without(&before, &mut take)? {
+                tx.execute(
+                    "UPDATE removed_songs SET snapshot = ?2 WHERE uid = ?1",
+                    params![uid, after],
+                )?;
+                cuts.push(Cut {
+                    at: Err(uid.clone()),
+                    uid: Some(uid),
+                    before,
+                    rows,
+                });
+            }
+        }
+        tx.commit()?;
+    }
+    Ok(cuts)
+}
+
+/// Puts back what [`cut_listening`] took.
+pub fn uncut_listening(conn: &Connection, cuts: &[Cut]) -> rusqlite::Result<()> {
+    let file = write_file(conn)?;
+    for cut in cuts {
+        let mut snapshot = cut.before.clone();
+        // The song was added again meanwhile, so its snapshot has been used.
+        if is_back(conn, cut.uid.as_deref())? {
+            let mut was: Json = serde_json::from_str(&cut.before)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let song = &was["track"]["values"];
+            let id: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM tracks WHERE source_url = ?1 OR file_path = ?2",
+                    params![song["source_url"].as_str(), song["file_path"].as_str()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(id) = id {
+                for (table, row) in &cut.rows {
+                    let values = row["values"].as_object();
+                    if let (Some(time), Some(values)) = (time_column(table), values) {
+                        put_play(conn, table, time, values, Some(id))?;
+                    }
+                }
+                continue;
+            }
+            // Gone again: keep just these rows for its next return.
+            was["related"] = cut
+                .rows
+                .iter()
+                .map(|(table, row)| related(table, vec![row.clone()]))
+                .collect();
+            snapshot = was.to_string();
+            conn.execute(
+                "DELETE FROM removed_brought_back WHERE uid = ?1",
+                [&cut.uid],
+            )?;
+        }
+        match (&cut.at, &file) {
+            (Ok(id), _) => {
+                conn.execute(
+                    "UPDATE removed_tracks SET snapshot = ?2 WHERE id = ?1",
+                    params![id, snapshot],
+                )?;
+            }
+            (Err(uid), Some(file)) => {
+                file.execute(
+                    "UPDATE removed_songs SET snapshot = ?2 WHERE uid = ?1",
+                    params![uid, snapshot],
+                )?;
+            }
+            (Err(_), None) => {}
+        }
+    }
+    Ok(())
+}
+
+/// The archive file, open for writing, when there is one.
+fn write_file(conn: &Connection) -> rusqlite::Result<Option<Connection>> {
+    let Some(path) = file_for(conn).filter(|p| p.is_file()) else {
+        return Ok(None);
+    };
+    let file = Connection::open(path)?;
+    file.busy_timeout(std::time::Duration::from_secs(5))?;
+    file.pragma_update(None, "synchronous", "FULL")?;
+    Ok(has_table(&file, "removed_songs")?.then_some(file))
+}
+
+/// A snapshot without some rows, and those rows with their tables.
+type Without = (String, Vec<(String, Json)>);
+
+/// The snapshot without the listening rows `take` picks; `None` if it keeps all.
+fn without(
+    snapshot: &str,
+    take: &mut impl FnMut(&str, &Map<String, Json>) -> rusqlite::Result<bool>,
+) -> rusqlite::Result<Option<Without>> {
+    let Ok(mut snapshot) = serde_json::from_str::<Json>(snapshot) else {
+        return Ok(None);
+    };
+    let mut cut = Vec::new();
+    for rel in snapshot["related"].as_array_mut().into_iter().flatten() {
+        let table = rel["table"].as_str().unwrap_or_default().to_string();
+        if time_column(&table).is_none() {
+            continue;
+        }
+        let Some(rows) = rel["rows"].as_array_mut() else {
+            continue;
+        };
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows.drain(..) {
+            match row["values"].as_object() {
+                Some(values) if take(&table, values)? => cut.push((table.clone(), row)),
+                _ => kept.push(row),
+            }
+        }
+        *rows = kept;
+    }
+    Ok((!cut.is_empty()).then(|| (snapshot.to_string(), cut)))
 }
 
 struct Entry {

@@ -21,6 +21,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tower::ServiceExt;
 
 use crate::engine::{Change, ItemSpec, PlayError};
+use crate::forget::Which;
 use crate::queue::{Repeat, Uid};
 use crate::waveform::Lookup;
 use crate::Playback;
@@ -132,6 +133,8 @@ fn routes(p: Playback) -> Router {
         .route("/waveform/{track_id}", get(waveform))
         .route("/plays", get(plays))
         .route("/plays/history", get(play_history))
+        .route("/plays/history/delete", post(delete_history))
+        .route("/plays/history/restore", post(restore_history))
         .route("/plays/counts", get(play_counts))
         .route("/plays/imported", post(import_counts))
         .route("/plays/imported/remove", post(remove_imported))
@@ -611,6 +614,63 @@ async fn play_history(State(p): State<Playback>, Query(q): Query<HistoryQuery>) 
         }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteHistory {
+    which: Which,
+}
+
+/// `POST /plays/history/delete {"which": {"keys": ["own-12"]}}`,
+/// or `{"between": {"from": 0, "to": 9}}` or `"all"` as `which`. Answers
+/// `{"removed": 1, "undo": 3}`.
+async fn delete_history(
+    State(p): State<Playback>,
+    b: Result<Json<DeleteHistory>, JsonRejection>,
+) -> Response {
+    let b = match body(b, "{\"which\"}") {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let gone = match crate::forget::forget(&mut p.db.conn(), &b.which) {
+        Ok(gone) => gone,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let mut kept = p.forgotten.lock().unwrap();
+    kept.0 += 1;
+    let (undo, removed) = (kept.0, gone.entries);
+    kept.1.push_back((undo, gone));
+    if kept.1.len() > crate::forget::KEEP {
+        kept.1.pop_front();
+    }
+    Json(json!({ "removed": removed, "undo": undo })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreHistory {
+    undo: u64,
+}
+
+/// `POST /plays/history/restore {"undo": 3}`: puts a deletion back.
+async fn restore_history(
+    State(p): State<Playback>,
+    b: Result<Json<RestoreHistory>, JsonRejection>,
+) -> Response {
+    let b = match body(b, "{\"undo\"}") {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
+    let mut kept = p.forgotten.lock().unwrap();
+    let Some(at) = kept.1.iter().position(|(n, _)| *n == b.undo) else {
+        return error(StatusCode::NOT_FOUND, "That can't be undone any more.");
+    };
+    if let Err(e) = crate::forget::restore(&mut p.db.conn(), &kept.1[at].1) {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    kept.1.remove(at);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `GET /plays/counts`: plays per library song, `{"counts": {"12": 3}}`.

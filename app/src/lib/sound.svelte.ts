@@ -64,7 +64,7 @@ export class SoundStore {
   eqOn = $state(false);
   eq = $state<number[]>(PRESETS[0].gains.slice());
   speed = $state(1);
-  keepPitch = $state(true);
+  keepPitch = $state(false);
   normalizing = $state(false);
   target = $state(USUAL_TARGET);
   crossfade = $state(false);

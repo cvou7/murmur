@@ -1,0 +1,25 @@
+name: Feature request
+description: Something you'd like Murmur to do, or do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. [What Murmur is and isn't](https://github.com/cvou7/murmur/blob/main/docs/scope.md) says what fits.
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would it help you do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How you picture it
+      description: Optional. A sketch, a screenshot or another app that does it well.

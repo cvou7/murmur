@@ -1,0 +1,84 @@
+# Builds, signs and drafts a release. Started by hand, from main only.
+# Nothing is published: look the draft over and press Publish.
+#
+# The signing key is in the "release" environment's secrets, which only the
+# signing job can read. That job runs none of the build's code (no Cargo, no
+# install scripts), so a bad dependency in the build never sees the key.
+# Setup is in RELEASE.md.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  # Public: it is built into every installed copy.
+  MURMUR_UPDATE_PUBKEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMxMzJFRTIzNTNDOEUxNUEKUldSYTRjaFRJKzR5d2Y0R1Exa085N2FTS1ZVaUQwRWl2UDJVc0ZKNVNpaFNHb1g2YXllR3RsMDgK
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          # No caches: what ships is built from the lock files alone.
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: app
+      # No updates config here: the installer is signed in the next job.
+      - run: npm run tauri build
+        working-directory: app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installer
+          path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # Only for the signer. --ignore-scripts: no package runs code here.
+      - run: npm ci --ignore-scripts
+        working-directory: app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: installer
+          path: installer
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "The release environment has no TAURI_SIGNING_PRIVATE_KEY secret."; exit 1; fi
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          app/node_modules/.bin/tauri signer sign --app-version "$version" installer/*-setup.exe
+      - name: Write latest.json and the notes
+        run: node app/scripts/latest-json.mjs installer
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION already has a release. Raise the version first."; exit 1; fi
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Murmur $VERSION" --notes-file installer/notes.md installer/*-setup.exe installer/latest.json

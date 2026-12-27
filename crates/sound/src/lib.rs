@@ -35,6 +35,10 @@ pub struct Settings {
     pub eq: [f64; 10],
     pub speed: f64,
     pub keep_pitch: bool,
+    /// The user set `keep_pitch` themselves. 1.0 saved it (on, its default
+    /// then) along with any other choice, so a saved "on" without this is
+    /// nobody's choice.
+    pub pitch_chosen: bool,
     /// Even out loudness; `None` follows the config file.
     pub normalize: Option<bool>,
     pub target_lufs: f64,
@@ -49,7 +53,8 @@ impl Default for Settings {
             eq_on: false,
             eq: [0.0; 10],
             speed: 1.0,
-            keep_pitch: true,
+            keep_pitch: false,
+            pitch_chosen: false,
             normalize: None,
             target_lufs: DEFAULT_TARGET_LUFS,
             crossfade: false,
@@ -89,6 +94,7 @@ impl Settings {
         self.speed = (within(self.speed, SPEED_RANGE, 1.0) * 100.0).round() / 100.0;
         self.target_lufs = within(self.target_lufs, TARGET_RANGE, DEFAULT_TARGET_LUFS).round();
         self.crossfade_secs = within(self.crossfade_secs, CROSSFADE_RANGE, 4.0).round();
+        self.keep_pitch &= self.pitch_chosen;
         self
     }
 }
@@ -135,6 +141,7 @@ impl Sound {
         s.eq = c.eq.unwrap_or(s.eq);
         s.speed = c.speed.unwrap_or(s.speed);
         s.keep_pitch = c.keep_pitch.unwrap_or(s.keep_pitch);
+        s.pitch_chosen |= c.keep_pitch.is_some();
         s.normalize = c.normalize.or(s.normalize);
         s.target_lufs = c.target_lufs.unwrap_or(s.target_lufs);
         s.crossfade = c.crossfade.unwrap_or(s.crossfade);
@@ -249,6 +256,26 @@ mod tests {
         assert_eq!(bus.current().crossfade, 12.0);
         s.practice(Some(1.0));
         assert_eq!(bus.current().crossfade, 0.0);
+    }
+
+    /// What 1.0 saved after a change to something else: `keep_pitch` on,
+    /// though nobody chose it.
+    #[test]
+    fn a_pitch_setting_nobody_chose_takes_the_new_default() {
+        let (s, bus) = sound();
+        let old = serde_json::json!({ "speed": 1.5, "keep_pitch": true, "normalize": true });
+        settings::set(&s.db.conn(), KEY, &old).unwrap();
+        assert!(!s.settings().keep_pitch);
+        assert_eq!(s.settings().normalize, Some(true), "that one was chosen");
+        let choose = |on| Change {
+            keep_pitch: Some(on),
+            ..Default::default()
+        };
+        s.update(choose(true)).unwrap();
+        s.update(Change::default()).unwrap();
+        assert!(s.settings().keep_pitch && bus.current().keep_pitch);
+        s.update(choose(false)).unwrap();
+        assert!(!s.settings().keep_pitch);
     }
 
     #[test]

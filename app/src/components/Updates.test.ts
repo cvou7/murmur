@@ -32,8 +32,20 @@ describe("updates", () => {
     render(UpdateNotice);
     render(AboutSettings);
     await screen.findByText("Murmur 1.0.0");
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith("update_check");
+  });
+
+  it("shows what feedback fills in, and copies or opens it only when asked", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(AboutSettings);
+    const copy = await screen.findByRole("button", { name: "Copy details" });
+    expect(invoke).not.toHaveBeenCalledWith("open_link");
+    await fireEvent.click(copy);
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^Murmur 1\.0\.0, /));
+    await fireEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+    expect(invoke).toHaveBeenCalledWith("open_link");
   });
 
   it("says when there's nothing newer", async () => {

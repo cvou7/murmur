@@ -42,7 +42,7 @@ YouTube sometimes turns a request away because it thinks it's a bot, and that ha
 2. Turn the VPN off, or switch to another server.
 3. If your VPN can leave programs out, leave these out:
    - in `%LOCALAPPDATA%\Murmur`: `murmur-backend.exe`, and `mpv.exe`, `yt-dlp.exe`, `deno.exe` and `ffmpeg.exe` inside its `tools` folder
-   - `yt-dlp.exe` in the newest folder inside `%LOCALAPPDATA%\Murmur Data\tools\yt-dlp`. That folder changes when yt-dlp updates.
+   - `yt-dlp.exe` in `%LOCALAPPDATA%\Murmur Data\tools\yt-dlp`. It stays there when yt-dlp updates.
 
 ### It says a song is protected
 
@@ -85,4 +85,4 @@ Press **Ctrl+Z**. Later on, add the song again and its rating, plays and playlis
 
 ## Something else
 
-Search the [open issues](https://github.com/cvou7/murmur/issues), or start a new one. Say what you did, what happened, and which version you have (it's in **Settings**, under **About**).
+Search the [open issues](https://github.com/cvou7/murmur/issues), or start a new one: **Send feedback** in **Settings**, under **About**, opens the choices and copies your Murmur and Windows versions, ready to paste into a bug report. Issues are public, so leave out file paths, account names and keys. Without a GitHub account, press **Copy details** and send them to whoever can pass it on.

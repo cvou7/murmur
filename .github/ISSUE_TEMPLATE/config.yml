@@ -1,0 +1,7 @@
+# The chooser: the two forms, GitHub's own private security report (shown when
+# private vulnerability reporting is on) and the scope page.
+blank_issues_enabled: false
+contact_links:
+  - name: Project scope
+    url: https://github.com/cvou7/murmur/blob/main/docs/scope.md
+    about: What Murmur is and isn't, worth a read before asking for a feature.

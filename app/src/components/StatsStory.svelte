@@ -68,6 +68,10 @@
     ].filter((n) => n != null) as [number, string][],
   );
 
+  // The columns are at least as wide as the longest figure, which is often
+  // wider than a column in full screen once a count reaches the thousands.
+  const widest = $derived(Math.max(...numbers.map(([v]) => v.toLocaleString().length)));
+
   const shortDay = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const longDay = (d: Date) => d.toLocaleDateString(undefined, { month: "long", day: "numeric" });
 
@@ -406,7 +410,7 @@
 
     <section data-scene="numbers">
       <div class="pin">
-        <dl class="numbers">
+        <dl class="numbers" style="--widest: {widest}">
           {#each numbers as [value, label] (label)}
             <div data-part="number">
               <dd class="tabular" data-value={value}>{value.toLocaleString()}</dd>
@@ -676,6 +680,9 @@
     color: var(--color-text-secondary);
     font-size: var(--font-size-lg);
   }
+  dt {
+    font-weight: var(--font-weight-regular);
+  }
   .wall {
     position: absolute;
     inset: -20% -4%;
@@ -699,7 +706,10 @@
   }
   .numbers {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(var(--story-number), 1fr));
+    /* `ch` is one digit of the figures, so this is set at their size. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--story-number), (var(--widest) - 0.5) * 1ch)), 1fr));
+    font-size: var(--font-size-story);
+    font-weight: var(--font-weight-heavy);
     gap: min(var(--space-7), 4cqh) var(--space-4);
     width: min(100%, var(--story-width));
   }

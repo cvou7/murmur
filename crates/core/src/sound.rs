@@ -37,7 +37,7 @@ impl Default for Sound {
         Sound {
             eq: None,
             speed: 1.0,
-            keep_pitch: true,
+            keep_pitch: false,
             normalize: None,
             target_lufs: DEFAULT_TARGET_LUFS,
             crossfade: 0.0,
@@ -58,7 +58,7 @@ impl Default for SoundBus {
     fn default() -> Self {
         SoundBus {
             tx: Arc::new(watch::Sender::new(Sound::default())),
-            config_normalize: Arc::new(AtomicBool::new(true)),
+            config_normalize: Arc::new(AtomicBool::new(false)),
         }
     }
 }

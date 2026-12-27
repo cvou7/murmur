@@ -555,6 +555,9 @@ export interface LaterList {
 
 // ----- History ------------------------------------------------------------
 
+/** Which History entries to delete. */
+export type WhichHistory = { keys: string[] } | { between: { from: number; to: number } } | "all";
+
 /** One song that started playing, as History lists it. */
 export interface HistoryEntry {
   key: string;

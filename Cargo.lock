@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "murmur"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-artists"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1707,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-autoplaylists"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-backup"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-battle"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1779,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-credits"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-discord"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-discovery"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-downloads"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1851,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-duplicates"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1869,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-lastfm"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-later"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1902,7 +1902,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-library"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-listenbrainz"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-lyrics"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-metadata"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-musicbee"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2009,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-palette"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "axum",
  "murmur-core",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-playback"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-playlist-import"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-playlists"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2073,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-ratings"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2087,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-react"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-search"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-song-credits"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2139,7 +2139,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-sound"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "axum",
  "murmur-core",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-stats"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-tag-editor"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-videos"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",

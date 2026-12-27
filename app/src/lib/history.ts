@@ -4,7 +4,7 @@
 import { formatDate } from "./dates";
 import { coverUrl } from "./api";
 import { trackRow } from "./pages";
-import type { HistoryEntry, SearchResult, Track } from "./types";
+import type { HistoryEntry, SearchResult, Track, WhichHistory } from "./types";
 
 export interface Day {
   /** Local date, `2026-12-16`. */
@@ -74,3 +74,25 @@ export function asRow(e: HistoryEntry, library: Map<number, Track>): SearchResul
   // The log's source, so a library song from YouTube doesn't read as a file.
   return { ...base, plays: playedAt(e), source: t ? t.source : e.source };
 }
+
+/** The stretches the delete dialog offers. */
+export type Stretch = "hour" | "today" | "days" | "all";
+
+/** What the backend is asked to delete, in Unix seconds and local days; null
+ * while the chosen days aren't a range yet. */
+export function span(kind: Stretch, first: string, last: string, now: Date = new Date()): WhichHistory | null {
+  if (kind === "all") return "all";
+  const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
+  // A second past now, so the song that just started goes too.
+  const until = seconds(now) + 1;
+  if (kind === "hour") return { between: { from: until - 3601, to: until } };
+  if (kind === "today") return { between: { from: seconds(new Date(now.getFullYear(), now.getMonth(), now.getDate())), to: until } };
+  if (!first || !last || first > last) return null;
+  const from = new Date(`${first}T00:00:00`);
+  const to = new Date(`${last}T00:00:00`);
+  to.setDate(to.getDate() + 1);
+  return { between: { from: seconds(from), to: seconds(to) } };
+}
+
+/** History pages on screen, told when a deletion is undone. */
+export const restored = new Set<() => void>();

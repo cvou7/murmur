@@ -646,3 +646,41 @@ async fn a_backup_carries_the_archive() {
     assert_eq!((a.rating(tide), a.plays(tide)), (Some(81), 14));
     assert_eq!((a.rating(moon), a.plays(moon)), (Some(74), 2));
 }
+
+#[tokio::test]
+async fn what_is_deleted_from_history_stays_deleted_when_a_removed_song_returns() {
+    // In the database for the undo week, then in the archive file.
+    for in_file in [false, true] {
+        // Undone with the song still in the library, or removed again first.
+        for removed_again in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let a = Api::open(d.path()).await;
+            let (tide, ..) = filled(&a).await;
+            let (history, counted) = (a.in_history().await, a.plays(tide));
+            a.remove(tide).await;
+            if in_file {
+                a_month_later(&a);
+            }
+            let delete = json!({ "which": "all" });
+            let undo = a.ok("POST", "/playback/plays/history/delete", delete).await["undo"].clone();
+            let back = local(&a.db, "Tide", "C:/Music/tide.flac");
+            assert_eq!(a.in_history().await, 0, "file {in_file}");
+            // MusicBee's total has no date and stays.
+            assert_eq!(a.plays(back), 12);
+
+            if removed_again {
+                a.remove(back).await;
+            }
+            let restore = json!({ "undo": undo });
+            a.ok("POST", "/playback/plays/history/restore", restore)
+                .await;
+            let again = if removed_again {
+                local(&a.db, "Tide", "C:/Music/tide.flac")
+            } else {
+                back
+            };
+            assert_eq!(a.in_history().await, history, "file {in_file}");
+            assert_eq!(a.plays(again), counted);
+        }
+    }
+}

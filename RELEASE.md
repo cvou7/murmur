@@ -33,9 +33,24 @@ Signing during a build also reads the public key from `app/src-tauri/tauri.updat
 
 ## Each release
 
-1. Set the version, and date its section in `CHANGELOG.md`.
-2. In `app/`: `npm run tauri build -- --config src-tauri/tauri.updates.conf.json`. The installer and its `.sig` file are in `src-tauri/target/release/bundle/nsis/`.
-3. Publish the installer together with a `latest.json`:
+GitHub builds and signs it (`.github/workflows/release.yml`).
+
+1. Set the version (`app/src-tauri/tauri.conf.json`, `app/package.json`, the Cargo files), add its section to `CHANGELOG.md`, and get both into main.
+2. On GitHub: Actions, Release, "Run workflow" on main. Approve the signing step when it asks.
+3. Releases: open the draft, look it over and press "Publish release". Installed copies are offered it from then on.
+
+Set up once:
+
+1. Turn on two-factor sign-in for the GitHub account.
+2. Settings, Environments, "New environment", named `release`. Tick "Required reviewers" and add yourself (leave "Prevent self-review" unticked). Under "Deployment branches and tags" choose "Selected branches and tags" and add `main`.
+3. In that environment (not the repository's own secrets), add two secrets: `TAURI_SIGNING_PRIVATE_KEY`, the contents of the private key file, and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Settings, Actions, General: require approval for all outside contributors' workflows, and keep the default token read-only.
+
+The public key is written into the workflow. If the signing key ever changes, change it there too, but copies already installed only accept the old one.
+
+## Building a release by hand
+
+With the three variables above set, in `app/`: `npm run tauri build -- --config src-tauri/tauri.updates.conf.json`. The installer and its `.sig` file are in `src-tauri/target/release/bundle/nsis/`. Publish the installer together with a `latest.json`:
 
 ```json
 {

@@ -30,6 +30,7 @@
   import LibraryTitle from "../components/LibraryTitle.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
+  import RowPlay from "../components/RowPlay.svelte";
   import RemoveSongsDialog from "../components/RemoveSongsDialog.svelte";
   import RowMenu, { type MenuEntry } from "../components/RowMenu.svelte";
   import { Selection, onRowItself, selectionKeys, selectionTitle } from "../lib/selection.svelte";
@@ -412,7 +413,7 @@
               oncontextmenu={(e) => openMenu(e, t)}
             >
               <span class="num tabular">
-                {#if current && player?.playing}<Icon name="volume" size="sm" />{:else}{range.start + i + 1}{/if}
+                <RowPlay number={range.start + i + 1} {current} title={t.title} onPlay={playable(t) ? () => play(t.id) : undefined} />
               </span>
               <Cover trackId={t.id} size="xs" />
               {#if fit.artistUnder}
