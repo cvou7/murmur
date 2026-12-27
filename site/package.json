@@ -1,0 +1,11 @@
+{
+  "name": "murmur-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "marked": "16.4.2"
+  }
+}

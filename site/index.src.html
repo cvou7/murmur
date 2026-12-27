@@ -1,0 +1,131 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Murmur</title><meta name="description" content="A music player for Windows that plays your own files, YouTube Music and SoundCloud in one library."><link rel="icon" href="img/icon.svg"><link rel="stylesheet" href="base.css"><style>
+:root{--cream:#ece5d3;--rasp:#e8507f;--ease:cubic-bezier(.7,0,.15,1)}
+body{overflow-x:clip}
+nav{z-index:5;width:min(980px,calc(100% - 24px));margin:14px auto 0;padding:4px 26px 4px 18px;background:#000;border-radius:99px;animation:rise .8s 2.7s both}
+.hero{overflow-x:clip;position:relative;isolation:isolate;text-align:center}
+/* the wall is cut in two by a slash, the halves shift apart and stay as the background */
+.half,.shade,.slash{position:absolute;inset:-12vh 0 auto;height:124vh;pointer-events:none;z-index:-2}
+.half{animation:1.25s 1.4s backwards}
+.half.l{clip-path:{{A}};transform:translate(-7vw,3vh);animation-name:cutl}
+.half.r{clip-path:{{B}};transform:translate(7vw,-3vh);animation-name:cutr}
+/* slip along the cut, a short hold, then pop apart */
+@keyframes cutl{0%{transform:none;animation-timing-function:cubic-bezier(.3,0,.2,1)}30%,44%{transform:translate(-.85vh,2.3vh);animation-timing-function:cubic-bezier(.2,1.3,.35,1)}}
+@keyframes cutr{0%{transform:none;animation-timing-function:cubic-bezier(.3,0,.2,1)}30%,44%{transform:translate(.85vh,-2.3vh);animation-timing-function:cubic-bezier(.2,1.3,.35,1)}}
+.shade{z-index:-1;height:134vh;background:linear-gradient(#0000 34%,#0006 52%,#000c 68%,#000 80%),radial-gradient(ellipse 56% 92% at 50% 34%,#000000f4 30%,#000000dc 52%,#000000a0 78%,#00000070 100%);animation:dim .6s 2s ease-out backwards}
+@keyframes dim{from{opacity:0}}
+/* the icon's own cut: two coloured lines run down it and leave it open behind them */
+.slash{opacity:0;animation:keep 2.1s .6s}
+@keyframes keep{from,to{opacity:1}}
+.slash div{position:absolute;inset:0;animation:head .62s .6s cubic-bezier(.45,.05,.4,1) backwards}
+@keyframes head{from{clip-path:inset(0 0 100%)}to{clip-path:inset(0)}}
+.slash svg{position:absolute;left:50%;top:0;height:100%;width:{{SW}};margin-left:{{SM}};overflow:visible}
+.slash svg+svg{clip-path:inset(100% -50% 0);animation:tail .62s .78s cubic-bezier(.45,.05,.4,1) backwards}
+@keyframes tail{from{clip-path:inset(0 -50% 0)}}
+.wall{overflow:hidden;background:#000;display:grid;grid-template-columns:repeat(8,1fr);gap:0;height:100%}
+.col{animation:up 120s linear infinite}.col:nth-child(even){animation-direction:reverse;animation-duration:140s}
+.col img{width:100%;aspect-ratio:1;display:block}
+@keyframes up{to{transform:translateY(-50%)}}
+.in{padding:clamp(48px,9vh,110px) var(--pad) 0;animation:open 1.2s 2.3s cubic-bezier(.3,.6,.15,1) backwards}
+@keyframes open{from{clip-path:polygon(62% -5%,62% -5%,38% 105%,38% 105%);transform:scale(.93)}to{clip-path:polygon(-30% -5%,154% -5%,130% 105%,-54% 105%);transform:none}}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}}
+h1{font-size:clamp(40px,5.6vw,84px);line-height:1.02;letter-spacing:-.04em;font-weight:800;max-width:11.5ch;margin:auto}
+.in p{margin:22px auto 30px;font-size:19px;max-width:40ch;color:#d2d0cd}.in .acts{justify-content:center}
+.win,.shot{position:relative;width:100%;max-width:1160px;margin:0 auto;aspect-ratio:1.6;border-radius:14px;overflow:hidden;background:#000;box-shadow:0 0 0 1px #ffffff1f,0 30px 90px #000c}
+.win{margin-top:clamp(40px,7vh,76px)}
+.win img,.shot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.win img{opacity:0;transition:opacity .8s}.win img.on{opacity:1}
+.tabs{display:flex;justify-content:center;gap:8px;padding:24px 0 0}
+.tabs button{font:650 15px Manrope,sans-serif;color:var(--dim);background:none;border:0;border-radius:99px;min-height:44px;padding:0 20px;cursor:pointer}
+.tabs button:hover{color:var(--ink)}.tabs button[aria-pressed=true]{color:var(--ink);background:#1e1c1b}
+main{overflow-x:clip}
+.s{position:relative;isolation:isolate;text-align:center;padding:clamp(110px,13vw,190px) var(--pad) 0}
+.s::before{content:"";position:absolute;z-index:-1;left:50%;top:50%;width:max(110vw,900px);height:130%;translate:-50% -46%;background:var(--glow) center/100% 100%;opacity:.42;mask-image:radial-gradient(closest-side,#000 10%,#0000);animation:drift 26s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translateX(-4%) scale(1)}to{transform:translateX(4%) scale(1.08)}}
+.a{--glow:url(img/glow-temma.webp)}.s::before{pointer-events:none}.b2{--glow:url(img/glow-ciol.webp)}.c{--glow:url(img/glow-bomba.webp)}.k{--glow:url(img/glow-koj.webp)}.d{--glow:url(img/glow-aeonian.webp)}.ar{--glow:url(img/glow-ivy.webp)}
+.s p{text-wrap:balance}
+.shot video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+[data-set] .shot>*{opacity:0;transition:opacity .5s}[data-set] .shot>.on{opacity:1}
+.ring{max-width:860px;margin:auto;min-height:clamp(390px,46vw,480px);display:grid;align-content:start}
+.pair{display:grid;grid-template-columns:1fr auto 1fr;gap:clamp(14px,4vw,48px);align-items:center;animation:rise .35s cubic-bezier(.2,.7,.2,1) both}
+.pair>span{color:var(--dim);font-weight:700;padding-bottom:70px}
+.pair button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;transition:scale .3s,opacity .3s}
+.pair img{width:100%;aspect-ratio:1;border-radius:10px;box-shadow:0 20px 60px #000a;transition:scale .3s}.pair button:hover img{scale:1.02}
+.pair b,.rank b{display:block;font-weight:750;font-size:clamp(16px,2vw,21px);line-height:1.3;margin-top:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pair small,.rank small{font-size:15px;color:#c9c7c4}
+.pair .won{scale:1.03}.pair .lost{scale:.95;opacity:.35}
+.rank{list-style:none;margin:0 auto;padding:0;width:min(100%,520px);text-align:left}
+.rank li{display:grid;grid-template-columns:28px 64px 1fr auto;gap:18px;align-items:center;padding:9px 0;animation:rise .45s cubic-bezier(.2,.7,.2,1) both}
+.rank img{width:64px;height:64px;border-radius:6px}.rank b{margin:0;font-size:18px}.rank i{font-style:normal;font-weight:700;color:var(--dim);font-variant-numeric:tabular-nums}.rank li:first-child i:first-child{color:var(--ink)}
+.again{justify-self:center;margin-top:22px;font:650 15px Manrope,sans-serif;color:var(--ink);background:#1e1c1b;border:0;border-radius:99px;min-height:44px;padding:0 22px;cursor:pointer}
+h2{font-size:clamp(34px,4.4vw,64px);line-height:1.05;letter-spacing:-.035em;font-weight:800;text-wrap:balance}
+.s p{margin:16px auto clamp(36px,4vw,56px);font-size:18px;max-width:56ch;color:#c9c7c4;text-wrap:balance}
+.s .song{margin:18px auto 0;font-size:14px;color:#c9c7c4}
+.more{max-width:calc(1160px + 2*var(--pad));margin:auto;padding:clamp(130px,15vw,220px) var(--pad) 0}.more h2{text-align:center}
+dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px clamp(28px,4vw,64px);margin:56px 0 0}
+dt{font-weight:750;font-size:19px}dd{margin:4px 0 0;color:#b3afaa}
+.get{text-align:center;padding:clamp(120px,14vw,200px) var(--pad) clamp(100px,12vw,170px)}.get img{width:96px;margin:0 auto 28px}.get p{color:var(--dim);margin:16px auto 28px;max-width:46ch}.get .acts{justify-content:center}
+footer{border-top:1px solid var(--line);display:block!important;padding-block:36px 48px}
+footer .ln{display:flex;flex-wrap:wrap;gap:8px 28px}footer p{color:var(--dim);font-size:14px;margin:18px 0 0;max-width:80ch}
+details{margin-top:18px;color:var(--dim);font-size:14px}summary{cursor:pointer;min-height:32px;color:var(--ink)}details ul{columns:3 320px;column-gap:36px;padding:0;margin:10px 0 0;list-style:none}details li{break-inside:avoid;padding:4px 0}details a{color:var(--ink)}
+@media(max-width:820px){
+.wall{grid-template-columns:repeat(4,1fr)}
+.half.l{transform:translate(-4vw,2vh)}.half.r{transform:translate(4vw,-2vh)}.shade{background:linear-gradient(#000000cc,#000000e4 45%,#000 80%)}
+dl{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs{gap:2px}.tabs button{padding:0 13px}}
+@media(max-width:560px){.shot,.win{aspect-ratio:1.05}.win img{object-position:left}
+.shot .y,.shot .m,.v video{object-position:50%}.l video{object-position:88%}
+.shot.l,.shot.v{aspect-ratio:1.15}.pair>span{display:none}.pair{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){dl{grid-template-columns:1fr;gap:22px}}
+@media(prefers-reduced-motion:reduce){.slash{display:none}}
+html.wait *{animation-play-state:paused!important}
+.tabs.src{padding:28px 0 0;gap:10px}.ar .shot{margin-top:20px}.src button{display:grid;grid-template-columns:auto auto;column-gap:12px;align-items:center;text-align:left;padding:10px 22px 10px 18px;border-radius:16px}.src svg{grid-row:1/3;width:28px;height:28px;fill:currentColor}.src b{font-weight:650}.src small{font-size:13px;font-weight:500;color:var(--dim)}@media(max-width:700px){.ar .shot .m{object-position:0 50%}.ar .shot{aspect-ratio:1.25}.tabs.src{gap:4px}.src button{grid-template-columns:1fr;justify-items:center;text-align:center;padding:10px 9px;row-gap:3px;font-size:14px}.src svg{grid-row:auto}.src small{font-size:12px}}</style><script>document.documentElement.classList.add('wait')</script></head><body>
+<div class="hero" id="top">
+<div class="half l" aria-hidden="true"><div class="wall"></div></div><div class="half r" aria-hidden="true"><div class="wall"></div></div><div class="shade" aria-hidden="true"></div><div class="slash" aria-hidden="true"><div><svg viewBox="{{VB}}"><path d="{{GAP}}"/></svg><svg viewBox="{{VB}}"><path fill="#ece5d3" d="{{CUT}}"/><path fill="#e8507f" d="{{CUT2}}"/></svg></div></div>
+<nav><a class="brand" href="#top"><img src="img/icon.svg" alt="">Murmur</a><a class="hide" href="#features">Features</a><a href="docs/getting-started.html">Docs</a><a href="https://github.com/cvou7/murmur">GitHub</a></nav>
+<div class="in"><h1>Everything you listen to, in one player</h1><p>Your music files, YouTube Music and SoundCloud, together in a free app for Windows.</p><div class="acts"><a class="btn" href="https://github.com/cvou7/murmur/releases/latest">Download for Windows</a><a class="btn quiet" href="#features">See what it does</a></div>
+<div class="win" id="win"><img class="on" src="img/lib.webp" alt="A playlist in Murmur with the playing song beside it"><img src="img/albums.webp" alt="The library sorted into albums, with one open"><img src="img/full.webp" alt="Full screen with the album cover and colours taken from it"><img src="img/stats.webp" alt="The opening of Stats over a wall of album covers"></div>
+<div class="tabs" id="tabs"><button>Library</button><button>Albums</button><button>Full screen</button><button>Stats</button></div></div></div>
+<main id="features">
+<section class="s c" data-set><h2>Paste a playlist, keep the songs</h2><p>Links from Spotify, Apple Music, YouTube and SoundCloud become playlists in Murmur. They play straight away, and you can keep every song as a file of your own.</p><div class="shot"><img class="m" src="img/i-link.webp" alt="A pasted playlist link read by Murmur, with all eight songs matched" width="2000" height="1250"><img class="m" src="img/i-keep.webp" alt="Murmur asking whether to download the eight songs so they can never be lost" width="2000" height="1250"><img class="m" src="img/i-list.webp" alt="The finished playlist in the library" width="2000" height="1250"></div><div class="tabs"><button>Paste a link</button><button>Keep the songs</button><button>Press play</button></div></section>
+<section class="s ar" data-set><h2>Every artist has one page</h2><p>Open one from your library to see the songs you own. The icons under the name show the same artist on YouTube Music and SoundCloud, with no new search.</p><div class="tabs src"><button><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7A1.5 1.5 0 0 1 4.5 5.5h4.4l2 2h8.6A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z"/></svg><b>Local</b><small>Songs you own</small></button><button><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M1 12a11 11 0 1 0 22 0a11 11 0 1 0-22 0ZM5.35 12a6.65 6.65 0 1 0 13.3 0a6.65 6.65 0 1 0-13.3 0ZM6.65 12a5.35 5.35 0 1 0 10.7 0a5.35 5.35 0 1 0-10.7 0ZM10.2 9.4v5.2l4.4-2.6Z"/></svg><b>YouTube Music</b><small>Their releases</small></button><button><svg viewBox="1 5 23.5 14" aria-hidden="true"><path d="M11 8.2a5.6 5.6 0 0 1 9.6 3.4A2.9 2.9 0 0 1 20.2 17.4H11Z"/><path d="M9.2 9v8.4M7.4 10.2v7.2M5.6 11v6.4M3.8 12.2v5.2M2 13.8v2.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><b>SoundCloud</b><small>Their uploads</small></button></div><div class="shot"><img class="m" src="img/ar-local.webp" alt="An artist page in Murmur showing the songs in the library, with three source icons under the name" width="2000" height="1250"><img class="m" src="img/ar-yt.webp" alt="The same artist’s YouTube Music page in Murmur" width="2000" height="1250"><img class="m" src="img/ar-sc.webp" alt="The same artist’s SoundCloud page in Murmur" width="2000" height="1250"></div></section>
+<section class="s a" data-set><h2>Full screen moves with the song</h2><p>The cover and its colours follow the drums, and the waveform shows when the drop is coming. You choose how hard it hits.</p><div class="shot v"><video muted playsinline preload="none" poster="img/fx-subtle.webp" data-src="img/fx-subtle.mp4" aria-label="Heaven and Hell in full screen with subtle effects"></video><video muted playsinline preload="none" poster="img/fx-strong.webp" data-src="img/fx-strong.mp4" aria-label="The same moment with strong effects"></video><video muted playsinline preload="none" poster="img/fx-max.webp" data-src="img/fx-max.mp4" aria-label="The same moment at the strongest setting"></video></div><div class="tabs"><button>Subtle</button><button>Strong</button><button>Feel it</button></div></section>
+<section class="s k" data-set><h2>Lyrics you can read</h2><p>Words follow the song line by line. Japanese, Korean, Chinese and Russian can show in Latin letters, with an English translation underneath.</p><div class="shot l"><video muted playsinline preload="none" poster="img/ly-ja.webp" data-src="img/ly-ja.mp4" aria-label="Kōjō no Tsuki in full screen with Japanese lyrics"></video><video muted playsinline preload="none" poster="img/ly-romaji.webp" data-src="img/ly-romaji.mp4" aria-label="The same lyrics with romaji under each line"></video><video muted playsinline preload="none" poster="img/ly-english.webp" data-src="img/ly-english.mp4" aria-label="The same lyrics with romaji and English under each line"></video></div><div class="tabs"><button>Japanese</button><button>Romaji</button><button>English</button></div></section>
+<section class="s b2" id="battle"><h2>Which one’s better?</h2><p>Battle puts two of your songs side by side until there’s a ranking. Go on, pick one.</p><div class="ring" aria-live="polite"></div></section>
+<section class="s d"><h2>Something new to play</h2><p>Discover keeps up with new releases from the artists you play, makes mixes from your taste, and finds artists close to them.</p><div class="shot"><img class="m" src="img/s-disc.webp" alt="New releases in Discover, from artists in the library" width="2000" height="1250"></div></section>
+<section class="s a"><h2>Your year, played back</h2><p>The song you couldn’t leave alone comes back at number one. Stats cover any week, month or year, and each year ends with a Wrapped.</p><div class="shot"><img class="y" src="img/s-year.webp" alt="Stats showing Heaven and Hell as the number one song of the year" width="2000" height="1250"></div></section>
+</main>
+<div class="more"><h2>And the rest</h2><dl><div><dt>Auto playlists</dt><dd>Give one some rules and it fills itself.</dd></div><div><dt>Sound</dt><dd>A 10-band equalizer, speed, crossfade and even volume.</dd></div><div><dt>Tidy files</dt><dd>Fix tags and sort folders. You see every move first and can undo it.</dd></div><div><dt>Ratings</dt><dd>Score songs from 0.0 to 10.0, and albums work out their own.</dd></div><div><dt>Backups</dt><dd>One a day, made for you.</dd></div><div><dt>Only what you use</dt><dd>Most features can be switched off completely.</dd></div></dl></div>
+<div class="get" id="get"><img src="img/icon.svg" alt=""><h2>Get Murmur</h2><p>For 64-bit Windows 11. Free and open source, with no account and no subscription.</p><div class="acts"><a class="btn" href="https://github.com/cvou7/murmur/releases/latest">Download for Windows</a><a class="btn quiet" href="docs/getting-started.html">Read the docs</a></div></div>
+<footer><div class="ln"><a href="docs/getting-started.html">Docs</a><a href="docs/faq.html">FAQ</a><a href="https://github.com/cvou7/murmur">GitHub</a><a href="https://github.com/cvou7/murmur/blob/main/LICENSE">License</a></div><p>Murmur is designed, directed and tested by cvou7, and built with Claude, Anthropic's AI. It isn't affiliated with YouTube, SoundCloud or any other service named here.</p><details><summary>Music shown on this page</summary><ul>
+{{CREDITS}}
+</ul><p>Covers are cropped and resized to fit.</p></details></footer>
+<script>{const pic=n=>`img/${n}.jpg`;
+const phone=innerWidth<=820,W=(phone?['df0 temma monolit oxen riajuu leoes','ciolkowska uninamise craven zorrio runa iwkc','temma dragons df0 psychouts foglake gendema','monolit leoes ciolkowska futureisfailed craven oxen']:
+['gendema df0 iwkc oxen foglake temma dragons','zorrio craven futureisfailed runa ciolkowska monolit leoes','psychouts foglake uninamise gendema df0 iwkc riajuu','temma ciolkowska monolit df0 runa craven leoes','oxen uninamise riajuu zorrio dragons psychouts iwkc','futureisfailed temma foglake ciolkowska gendema monolit craven','leoes dragons df0 uninamise iwkc runa oxen','riajuu psychouts zorrio craven temma foglake futureisfailed']);
+const wall=W.map((c,i)=>{const a=c.split(' ').map(n=>`<img src="img/${n}.jpg" alt="">`).join('');return `<div class="col" style="animation-delay:-${i%2?37:4+i*2}s">${phone?a+a+a+a:a+a}</div>`}).join('');
+document.querySelectorAll('.wall').forEach(e=>e.innerHTML=wall);
+const go=()=>document.documentElement.classList.remove('wait');Promise.all([...document.querySelectorAll('.wall img')].map(e=>e.decode().catch(()=>{}))).then(go);setTimeout(go,2500);
+const im=[...document.querySelectorAll('#win img')],b=[...document.querySelectorAll('#tabs button')];let k=0,h;
+function show(i,t=7000){k=i;im.forEach((e,j)=>e.classList.toggle('on',i==j));b.forEach((e,j)=>e.setAttribute('aria-pressed',i==j));clearTimeout(h);if(!matchMedia('(prefers-reduced-motion:reduce)').matches)h=setTimeout(()=>show((k+1)%im.length),t)}
+b.forEach((e,i)=>e.onclick=()=>show(i,20000));show(0,9000);
+// sections with buttons: pictures step on a timer, clips play one after the other; picking one keeps it
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+document.querySelectorAll('[data-set]').forEach(sec=>{const v=[...sec.querySelector('.shot').children],t=[...sec.querySelectorAll('.tabs button')],film=v[0].tagName=='VIDEO';let n=0,seen=false,kept=false,timer;
+const load=e=>{if(film&&!e.src){e.preload='auto';e.src=e.dataset.src}};
+const go=(i,at=0)=>{const old=v[n];n=i;t.forEach((e,j)=>e.setAttribute('aria-pressed',i==j));clearTimeout(timer);
+ const put=()=>v.forEach((e,j)=>e.classList.toggle('on',j==n));
+ if(!film){put();if(seen&&!kept&&!still)timer=setTimeout(()=>go((n+1)%v.length),6000);return}
+ if(still){put();return}
+ if(!seen){put();return}
+ const e=v[i];load(e);const start=()=>{if(n!=i)return;e.currentTime=at;put();if(seen)e.play().catch(()=>{});if(old!=e)setTimeout(()=>{if(v[n]!=old)old.pause()},500)};
+ e.readyState>=2?start():(e.onloadeddata=start)};
+if(film)v.forEach((e,i)=>e.onended=()=>n==i&&go(kept?i:(i+1)%v.length));
+t.forEach((e,i)=>e.onclick=()=>{kept=true;go(i,film&&v[n].currentTime<v[n].duration-1?v[n].currentTime:0)});go(0);
+new IntersectionObserver(([x])=>{seen=x.isIntersecting;if(film&&seen&&!still)v.forEach(load);if(seen)go(n,film?v[n].currentTime:0);else{clearTimeout(timer);if(film)v.forEach(e=>e.pause())}},{rootMargin:'100px'}).observe(sec)});
+// battle: puts four songs in order by asking for as few picks as it can
+{const S=[['temma','Heaven and Hell','Temma'],['foglake','California','Fog Lake'],['df0','Ataripr0n','df0:BAD'],['ciolkowska','Zemlya','Ciolkowska']],ring=document.querySelector('.ring');
+const ask=(a,b)=>new Promise(ok=>{const had=ring.contains(document.activeElement);ring.innerHTML='<div class="pair">'+[a,b].map(([n,t,by])=>`<button><img src="${pic(n)}" alt=""><b>${t}</b><small>${by}</small></button>`).join('<span>vs</span>')+'</div>';
+ const f=[...ring.querySelectorAll('button')];if(had)f[0].focus({preventScroll:true});f.forEach((e,i)=>e.onclick=()=>{if(ring.dataset.busy)return;ring.dataset.busy=1;e.classList.add('won');f[1-i].classList.add('lost');setTimeout(()=>{delete ring.dataset.busy;ok(!i)},still?0:480)})});
+const run=async()=>{const q=[...S],W=new Map(S.map(x=>[x,[0,0]]));const beat=async(a,b)=>{const r=await ask(a,b),[w,l]=r?[a,b]:[b,a];W.get(w)[0]++;W.get(l)[1]++;return r};
+ const top=[];for(const x of q){let lo=0,hi=top.length;while(lo<hi){const m=lo+hi>>1;await beat(x,top[m])?hi=m:lo=m+1}top.splice(lo,0,x)}
+ const had=ring.contains(document.activeElement);ring.innerHTML='<ol class="rank">'+top.map((x,i)=>`<li style="animation-delay:${i*70}ms"><i>${i+1}</i><img src="${pic(x[0])}" alt=""><span><b>${x[1]}</b><small>${x[2]}</small></span><i>${W.get(x).join('–')}</i></li>`).join('')+'</ol><button class="again">Go again</button>';
+ const g=ring.querySelector('.again');g.onclick=run;if(had)g.focus({preventScroll:true})};run()}
+}</script></body></html>
