@@ -18,6 +18,8 @@
 <p align="center">
   <a href="https://github.com/cvou7/murmur/releases/latest"><b>Download for Windows</b></a>
   &nbsp;·&nbsp;
+  <a href="https://cvou7.github.io/murmur/"><b>Website</b></a>
+  &nbsp;·&nbsp;
   <a href="#highlights">Highlights</a>
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
