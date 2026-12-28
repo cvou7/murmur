@@ -23,7 +23,7 @@ use tower::ServiceExt;
 use crate::engine::{Change, ItemSpec, PlayError};
 use crate::forget::Which;
 use crate::queue::{Repeat, Uid};
-use crate::waveform::Lookup;
+use crate::waveform::{Lookup, Measure};
 use crate::Playback;
 
 pub fn router(p: Playback) -> Router {
@@ -118,6 +118,7 @@ fn routes(p: Playback) -> Router {
         .route("/shuffle", post(shuffle))
         .route("/repeat", post(repeat))
         .route("/stop-after", post(stop_after))
+        .route("/highlights-only", post(highlights_only))
         .route("/autoplay", get(autoplay).post(set_autoplay))
         .route("/sleep", post(sleep))
         .route("/devices", get(devices))
@@ -136,6 +137,7 @@ fn routes(p: Playback) -> Router {
         .route("/plays/history/delete", post(delete_history))
         .route("/plays/history/restore", post(restore_history))
         .route("/plays/counts", get(play_counts))
+        .route("/plays/elsewhere", post(played_elsewhere))
         .route("/plays/imported", post(import_counts))
         .route("/plays/imported/remove", post(remove_imported))
         .route("/plays/imported/plays", post(import_plays))
@@ -201,6 +203,9 @@ struct PlayBody {
     /// The list is still being read: the number its rest will come under.
     #[serde(default)]
     more: Option<u64>,
+    /// Play only the list's highlights ("Play only highlights" on a playlist).
+    #[serde(default)]
+    highlights: bool,
 }
 
 /// With `items`: replace the queue and play from `start` (at `at` seconds;
@@ -218,6 +223,7 @@ async fn play(State(p): State<Playback>, b: Option<Json<PlayBody>>) -> Response 
                     b.from,
                     b.picked,
                     b.more,
+                    b.highlights,
                 )
                 .await,
         ),
@@ -364,6 +370,23 @@ async fn stop_after(State(p): State<Playback>, b: Result<Json<OnBody>, JsonRejec
         Ok(b) => done(p.engine.set_stop_after(b.on).await),
         Err(r) => *r,
     }
+}
+
+/// `POST /highlights-only {"on": true}`: the queue plays only highlights.
+async fn highlights_only(
+    State(p): State<Playback>,
+    b: Result<Json<Switch>, JsonRejection>,
+) -> Response {
+    match body(b, r#"{"on": true}"#) {
+        Ok(Switch { on }) => done(p.engine.set_highlights_only(on).await),
+        Err(r) => *r,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Switch {
+    on: bool,
 }
 
 /// `GET /autoplay`: whether similar songs play on when a list runs out.
@@ -522,10 +545,22 @@ async fn queue_clear(State(p): State<Playback>) -> Response {
     done(p.engine.clear().await)
 }
 
+#[derive(Deserialize)]
+struct MeasureQuery {
+    #[serde(default)]
+    measure: Measure,
+}
+
 /// `200` with the peaks, or `202` while they're computed (a `waveform` event
-/// follows), or `404`/`503` when there can't be one.
-async fn waveform(State(p): State<Playback>, Path(track_id): Path<i64>) -> Response {
-    match p.engine.waveforms().get(track_id) {
+/// follows), or `404`/`503` when there can't be one. `?measure=tops` or `heard`
+/// gives peaks measured that way; a song that has none yet is measured again,
+/// answering with the usual ones until the `waveform` event.
+async fn waveform(
+    State(p): State<Playback>,
+    Path(track_id): Path<i64>,
+    Query(q): Query<MeasureQuery>,
+) -> Response {
+    match p.engine.waveforms().get_as(track_id, q.measure) {
         Lookup::Ready(w) => Json(w).into_response(),
         Lookup::Computing => {
             (StatusCode::ACCEPTED, Json(json!({ "status": "computing" }))).into_response()
@@ -540,14 +575,22 @@ async fn waveform(State(p): State<Playback>, Path(track_id): Path<i64>) -> Respo
 #[derive(serde::Deserialize)]
 struct StreamQuery {
     url: String,
+    #[serde(default)]
+    measure: Measure,
 }
 
 /// A stream's waveform: `200` once measured, `202` while the engine measures
 /// the playing stream (a `waveform` event with its `url` follows), `409`
 /// when every try failed (`POST .../retry` asks again), `404` otherwise.
-/// Never starts any work itself.
+/// Never starts any work itself, except measuring the playing stream again for
+/// a `measure` it lacks, as for a track.
 async fn stream_waveform(State(p): State<Playback>, Query(q): Query<StreamQuery>) -> Response {
-    match p.engine.waveforms().get_stream(&q.url) {
+    let playing = q.measure != Measure::Level && p.engine.is_current_stream(&q.url).await;
+    match p
+        .engine
+        .waveforms()
+        .get_stream_as(&q.url, q.measure, playing)
+    {
         Lookup::Ready(w) => Json(w).into_response(),
         Lookup::Computing => {
             (StatusCode::ACCEPTED, Json(json!({ "status": "computing" }))).into_response()
@@ -671,6 +714,37 @@ async fn restore_history(
     }
     kept.1.remove(at);
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElsewhereBody {
+    track_id: i64,
+    /// Unix seconds when it started.
+    started: i64,
+}
+
+/// `POST /plays/elsewhere {"track_id": 12, "started": 1766592000}`: a library
+/// song was played on another device (a phone app). It counts and is
+/// scrobbled like any play. `{"logged": false}` when it was sent before, or
+/// is too short to count.
+async fn played_elsewhere(
+    State(p): State<Playback>,
+    body: Result<Json<ElsewhereBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected {{\"track_id\", \"started\"}}: {e}"),
+            )
+        }
+    };
+    match p.engine.played_elsewhere(b.track_id, b.started) {
+        Ok(logged) => Json(json!({ "logged": logged })).into_response(),
+        Err(e) => play_error(e),
+    }
 }
 
 /// `GET /plays/counts`: plays per library song, `{"counts": {"12": 3}}`.

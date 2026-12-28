@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use murmur_core::artist_order::{ArtistOrderSlot, Place};
 use murmur_core::tracks::{self, Track};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -688,6 +689,16 @@ fn days_before(now: i64, days: i64) -> String {
 /// The songs that match, in order. A list with no rules yet (and no limit,
 /// which alone means "the first so many of everything") has no songs.
 pub fn evaluate(conn: &Connection, spec: &Spec, now: i64) -> Result<Vec<Track>> {
+    evaluate_in(conn, spec, now, &ArtistOrderSlot::default())
+}
+
+/// [`evaluate`], sorting by artist in the order `order` says.
+pub fn evaluate_in(
+    conn: &Connection,
+    spec: &Spec,
+    now: i64,
+    order: &ArtistOrderSlot,
+) -> Result<Vec<Track>> {
     let lines = compile_all(spec)?;
     if lines.is_empty() && spec.limit.is_none() {
         return Ok(Vec::new());
@@ -764,19 +775,44 @@ pub fn evaluate(conn: &Connection, spec: &Spec, now: i64) -> Result<Vec<Track>> 
             }
         })
         .collect();
-    sort(&mut out, spec, &data);
+    // Asked only when it's the sort: it reads the whole library.
+    let places = match spec.sort {
+        SortKey::Artist => order.places(conn)?,
+        _ => HashMap::new(),
+    };
+    sort(&mut out, spec, &data, &places);
     if let Some(n) = spec.limit {
         out.truncate(n as usize);
     }
     Ok(out)
 }
 
-fn sort(out: &mut [Track], spec: &Spec, d: &Data) {
+fn sort(out: &mut [Track], spec: &Spec, d: &Data, places: &HashMap<i64, Place>) {
     let text = |s: Option<&str>| fold(s.unwrap_or(""));
+    // With no module saying what's an album: the artist line, then the album.
+    let place = |t: &Track| {
+        places.get(&t.id).cloned().unwrap_or_else(|| Place {
+            artist: t.artist.clone().unwrap_or_default(),
+            album: t.album.clone().unwrap_or_else(|| t.title.clone()),
+            ..Place::default()
+        })
+    };
+    // Within an artist, albums by name and songs in track order, whichever
+    // way the artists run.
+    let in_artist = |a: &Track, b: &Track| match spec.sort {
+        SortKey::Artist => {
+            let (a, b) = (place(a), place(b));
+            text(Some(&a.album))
+                .cmp(&text(Some(&b.album)))
+                .then(a.group.cmp(&b.group))
+                .then(a.at.cmp(&b.at))
+        }
+        _ => Ordering::Equal,
+    };
     let key_cmp = |a: &Track, b: &Track| -> Ordering {
         match spec.sort {
             SortKey::Title => text(Some(&a.title)).cmp(&text(Some(&b.title))),
-            SortKey::Artist => text(a.artist.as_deref()).cmp(&text(b.artist.as_deref())),
+            SortKey::Artist => text(Some(&place(a).artist)).cmp(&text(Some(&place(b).artist))),
             SortKey::Album => text(a.album.as_deref()).cmp(&text(b.album.as_deref())),
             SortKey::Released => d.released.get(&a.id).cmp(&d.released.get(&b.id)),
             SortKey::Added => a.added_at.cmp(&b.added_at),
@@ -809,7 +845,7 @@ fn sort(out: &mut [Track], spec: &Spec, d: &Data) {
         }
         let o = key_cmp(a, b);
         let o = if spec.descending { o.reverse() } else { o };
-        o.then(a.id.cmp(&b.id))
+        o.then_with(|| in_artist(a, b)).then(a.id.cmp(&b.id))
     });
 }
 

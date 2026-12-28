@@ -6,6 +6,7 @@
 
 import { getContext, setContext } from "svelte";
 import { del, get, post, put } from "./api";
+import { Asking, letGo } from "./asking";
 import type { OwnLine } from "./lyricsedit";
 import type { Undo } from "./undo.svelte";
 import type { QueueItem, SearchResults } from "./types";
@@ -64,22 +65,31 @@ export interface LyricsAnswer {
   sources?: LyricsSource[];
   /** The lyrics are in another script than Latin letters. */
   romanized?: Romanized | null;
-  /** The lyrics can be had in English. */
+  /** The lyrics can be had in the user's language. */
   translation?: TranslationOffer | null;
 }
 
+/** A language lyrics can be translated into. */
+export interface Language {
+  code: string;
+  name: string;
+  /** What its speakers call it. */
+  native: string;
+}
+
 export interface TranslationOffer {
-  language: { code: string; name: string };
+  into: Language;
   /** `lyrics`: the file or the user's lyrics hold it. */
   source: "lyrics" | "machine";
   on: boolean;
-  /** For `lyrics`, while on: one per line, and the lines that are the English ones. */
+  /** For `lyrics`, while on: one per line, and the lines that are the translations. */
   lines: string[];
   hide: number[];
 }
 
 export interface TranslationModel {
-  lang: string;
+  id: string;
+  /** "Japanese to English". */
   name: string;
   /** Bytes to download. */
   size: number;
@@ -89,10 +99,47 @@ export interface TranslationModel {
   error: string | null;
 }
 
-export interface Translated {
-  state: "ready" | "needs_model";
+/** How far a translation is. */
+export interface TranslationProgress {
+  id: number;
+  state: "working" | "ready" | "failed";
+  /** One per shown line, empty until it's done. */
   lines: string[];
-  model: TranslationModel;
+  done: number;
+  total: number;
+  error: string | null;
+}
+
+export interface Translated {
+  state: "ready" | "working" | "needs_model";
+  lines: string[];
+  from: Language;
+  into: Language;
+  /** The models it still needs: two when it goes through English. */
+  needs: TranslationModel[];
+  /** While it's `working`. */
+  progress: TranslationProgress | null;
+}
+
+/** A download being asked about: from which language into which, and its models. */
+export interface TranslationAsk {
+  from: Language;
+  into: Language;
+  models: string[];
+}
+
+/** Several models as the one download they are to the user. */
+export function downloadOf(models: TranslationModel[]) {
+  const waiting = models.filter((m) => !m.installed);
+  return {
+    size: models.reduce((n, m) => n + m.size, 0),
+    /** Bytes so far, while any is downloading. */
+    downloaded: waiting.some((m) => m.downloaded != null)
+      ? models.reduce((n, m) => n + (m.installed ? m.size : (m.downloaded ?? 0)), 0)
+      : null,
+    error: waiting.find((m) => m.error)?.error ?? null,
+    installed: waiting.length === 0,
+  };
 }
 
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
@@ -128,6 +175,14 @@ export interface LyricHit {
   typos: number;
 }
 
+/** What the settings page shows. */
+export interface LyricsSettingsAnswer {
+  settings: LyricsSettings;
+  library: LyricsLibrary;
+  /** What lyrics can be translated into. */
+  languages?: Language[];
+}
+
 export interface LyricsLibrary {
   songs: number;
   with_lyrics: number;
@@ -140,8 +195,10 @@ export interface LyricsSettings {
   karaoke: boolean;
   /** Latin letters under Japanese, Russian, Korean and Chinese lines. */
   romanize: boolean;
-  /** English under lines in another language. */
+  /** The user's language under lines in another one. */
   translate: boolean;
+  /** That language's code. */
+  translate_into: string;
 }
 
 /** A switch for something shown under the lines, for full screen's controls. */
@@ -153,6 +210,8 @@ export interface LyricsHelp {
   needs?: boolean;
   /** Being worked on: shows without hovering, with the loading dots. */
   busy?: boolean;
+  /** How much of it is done, once there's some. */
+  percent?: number;
 }
 
 /** What auto-timing needs on this PC. */
@@ -289,7 +348,7 @@ export function nothingToShow(a: LyricsAnswer, big = false): boolean {
 export class LyricsStore {
   /** Search is on: songs with no video of their own can be looked for on YouTube Music. */
   #searchOn: boolean;
-  #asked = new Map<string, Promise<LyricsAnswer>>();
+  #asked = new Map<string, Asking<LyricsAnswer>>();
   /** Answers that have arrived, for layouts that must know before drawing. */
   #answered = new Map<string, LyricsAnswer>();
   /** Bumps when a lyric lookup changed what's known (for search results). */
@@ -326,8 +385,8 @@ export class LyricsStore {
   edited = $state(0);
   /** Bumps when what's shown under the lines was switched on or off. */
   helps = $state(0);
-  /** The language whose translation download is being asked about. */
-  asking = $state<string | null>(null);
+  /** The translation download being asked about. */
+  asking = $state<TranslationAsk | null>(null);
   /** Bumps when a model's download starts, so lyrics waiting for it follow it. */
   fetching = $state(0);
   /** Where edits are remembered for Undo; set by the shell. */
@@ -341,17 +400,17 @@ export class LyricsStore {
    * The song's lyrics. A stream still loading (no title yet) can't be looked
    * up by name; the caller asks again once it has one. `fresh` looks again.
    */
-  lyrics(item: LyricsSong, fresh = false): Promise<LyricsAnswer> {
+  lyrics(item: LyricsSong, fresh = false, leave?: AbortSignal): Promise<LyricsAnswer> {
     const key = itemKey(item);
     const had = this.#asked.get(key);
-    if (had && !fresh) return had;
-    const p = this.#lookUp(item, fresh);
-    this.#asked.set(key, p);
-    p.then(
+    if (had && !had.dropped && !fresh) return had.join(leave);
+    const asking = new Asking((stop) => this.#lookUp(item, fresh, stop), leave);
+    this.#asked.set(key, asking);
+    asking.answer.then(
       (a) => this.#answered.set(key, a),
-      () => this.#asked.delete(key),
+      () => this.#asked.get(key) === asking && this.#asked.delete(key),
     );
-    return p;
+    return asking.join(leave);
   }
 
   /** The answer already in hand for a song, if any. Asks for nothing. */
@@ -359,21 +418,25 @@ export class LyricsStore {
     return this.#answered.get(itemKey(item));
   }
 
-  async #lookUp(item: LyricsSong, fresh: boolean): Promise<LyricsAnswer> {
+  async #lookUp(item: LyricsSong, fresh: boolean, leave?: AbortSignal): Promise<LyricsAnswer> {
     const q = songQuery(item);
     if (fresh) q.set("refresh", "1");
-    let a = await get<LyricsAnswer>(`/api/lyrics/song?${q}`);
+    let a = await get<LyricsAnswer>(`/api/lyrics/song?${q}`, leave);
     if (a.state === "none" && a.want_search && this.#searchOn && item.title) {
-      a = await this.#bySearch(item).catch(() => a);
+      a = await this.#bySearch(item, leave).catch(() => {
+        // Dropped part way isn't the same as nothing found.
+        if (leave?.aborted) throw letGo();
+        return a;
+      });
     }
     this.version++;
     return a;
   }
 
   /** YouTube Music's songs for the title and artist, checked by the backend. */
-  async #bySearch(item: LyricsSong): Promise<LyricsAnswer> {
+  async #bySearch(item: LyricsSong, leave?: AbortSignal): Promise<LyricsAnswer> {
     const words = [item.artist?.split(/[;,]/)[0]?.trim(), item.title].filter(Boolean).join(" ");
-    const found = await get<SearchResults>(`/api/search?q=${encodeURIComponent(words)}&source=songs`);
+    const found = await get<SearchResults>(`/api/search?q=${encodeURIComponent(words)}&source=songs`, leave);
     const results = found.results.slice(0, 10).map((r) => ({
       url: r.url,
       title: r.title,
@@ -382,7 +445,7 @@ export class LyricsStore {
     }));
     const body: Record<string, unknown> = { results };
     for (const [k, v] of songQuery(item)) body[k] = k === "track_id" || k === "duration" ? Number(v) : v;
-    return post<LyricsAnswer>("/api/lyrics/song/candidates", body);
+    return post<LyricsAnswer>("/api/lyrics/song/candidates", body, leave);
   }
 
   /**
@@ -393,7 +456,7 @@ export class LyricsStore {
     const body: Record<string, unknown> = { id };
     for (const [k, v] of songQuery(item)) body[k] = k === "track_id" || k === "duration" ? Number(v) : v;
     const a = await post<LyricsAnswer>("/api/lyrics/song/possible", body);
-    this.#asked.set(itemKey(item), Promise.resolve(a));
+    this.#asked.set(itemKey(item), new Asking(() => Promise.resolve(a)));
     this.#answered.set(itemKey(item), a);
     this.version++;
     return a;
@@ -477,8 +540,8 @@ export class LyricsStore {
     return post("/api/lyrics/search/online", { q, songs: songs.slice(0, 10) });
   }
 
-  async settings(): Promise<{ settings: LyricsSettings; library: LyricsLibrary }> {
-    const r = await get<{ settings: LyricsSettings; library: LyricsLibrary }>("/api/lyrics/settings");
+  async settings(): Promise<LyricsSettingsAnswer> {
+    const r = await get<LyricsSettingsAnswer>("/api/lyrics/settings");
     if (typeof r?.settings?.karaoke === "boolean") this.karaoke = r.settings.karaoke;
     return r;
   }
@@ -490,8 +553,8 @@ export class LyricsStore {
     void this.settings().catch(() => (this.#settingsAsked = false));
   }
 
-  async setSettings(s: LyricsSettings): Promise<{ settings: LyricsSettings; library: LyricsLibrary }> {
-    const r = await put<{ settings: LyricsSettings; library: LyricsLibrary }>("/api/lyrics/settings", s);
+  async setSettings(s: LyricsSettings): Promise<LyricsSettingsAnswer> {
+    const r = await put<LyricsSettingsAnswer>("/api/lyrics/settings", s);
     if (typeof r?.settings?.karaoke === "boolean") this.karaoke = r.settings.karaoke;
     return r;
   }
@@ -509,23 +572,29 @@ export class LyricsStore {
     this.showHelps();
   }
 
-  /** The song's lyrics machine-translated, or which model that needs. */
+  /** The song's lyrics machine-translated, how far that is, or which models it needs. */
   translated(item: LyricsSong): Promise<Translated> {
     return get(`/api/lyrics/song/translation?${songQuery(item)}`);
+  }
+
+  /** How far a translation is. It stops when this isn't asked for a few
+   *  seconds, so a song left behind takes nothing from the next. */
+  translating(id: number): Promise<TranslationProgress> {
+    return get(`/api/lyrics/translation/progress/${id}`);
   }
 
   async models(): Promise<TranslationModel[]> {
     return (await get<{ models: TranslationModel[] }>("/api/lyrics/translation/models")).models;
   }
 
-  async downloadModel(lang: string): Promise<TranslationModel> {
-    const m = await post<TranslationModel>(`/api/lyrics/translation/models/${lang}`);
+  async downloadModel(id: string): Promise<TranslationModel> {
+    const m = await post<TranslationModel>(`/api/lyrics/translation/models/${id}`);
     this.fetching++;
     return m;
   }
 
-  removeModel(lang: string): Promise<TranslationModel> {
-    return del(`/api/lyrics/translation/models/${lang}`);
+  removeModel(id: string): Promise<TranslationModel> {
+    return del(`/api/lyrics/translation/models/${id}`);
   }
 
   /** Lyrics already asked for come again, with or without what's under the lines. */
@@ -539,7 +608,7 @@ export class LyricsStore {
     const body: Record<string, unknown> = { source };
     for (const [k, v] of songQuery(item)) body[k] = k === "track_id" || k === "duration" ? Number(v) : v;
     const a = await post<LyricsAnswer>("/api/lyrics/song/source", body);
-    this.#asked.set(itemKey(item), Promise.resolve(a));
+    this.#asked.set(itemKey(item), new Asking(() => Promise.resolve(a)));
     this.#answered.set(itemKey(item), a);
     this.version++;
     return a;

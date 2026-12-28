@@ -203,7 +203,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
   }
   .row:hover .overlay,

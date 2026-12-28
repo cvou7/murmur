@@ -117,6 +117,9 @@ struct Changes {
     private: Vec<String>,
     rating: Option<Changed<Rating>>,
     totals: Option<Changed<Totals>>,
+    /// The highlights the kept song took over, as saved.
+    #[serde(default)]
+    parts: Option<String>,
     added_at: Option<Changed<String>>,
     source_url: Option<Changed<String>>,
 }
@@ -229,6 +232,21 @@ fn set_rating(conn: &Connection, id: i64, r: Option<&Rating>) -> rusqlite::Resul
     .map(|_| ())
 }
 
+/// Whether the two copies run to the same length, so a time in one is the
+/// same moment in the other (a music video's intro would shift it).
+fn same_length(a: &Track, b: &Track) -> bool {
+    matches!((a.duration, b.duration), (Some(a), Some(b)) if (a - b).abs() <= 2.0)
+}
+
+fn parts(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT parts FROM highlights WHERE track_id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 fn totals(conn: &Connection, id: i64) -> rusqlite::Result<Option<Totals>> {
     conn.query_row(
         "SELECT source, plays, skips, last_played FROM playback_imported_counts WHERE track_id = ?1",
@@ -330,6 +348,15 @@ fn merge_one(tx: &Connection, batch: i64, keep: i64, lose: i64) -> Result<i64, M
                     after: Some(after),
                 });
             }
+        }
+    }
+    if has_table(tx, "highlights")? && same_length(&kept, &copy) && parts(tx, keep)?.is_none() {
+        if let Some(p) = parts(tx, lose)? {
+            tx.execute(
+                "INSERT INTO highlights (track_id, parts) VALUES (?1, ?2)",
+                params![keep, p],
+            )?;
+            ch.parts = Some(p);
         }
     }
     if has_table(tx, "playback_imported_counts")? {
@@ -465,6 +492,14 @@ fn undo_one(
     if let Some(r) = &ch.rating {
         if has_table(tx, "ratings")? && rating(tx, kept)? == r.after {
             set_rating(tx, kept, r.before.as_ref())?;
+        }
+    }
+    if let Some(p) = &ch.parts {
+        if has_table(tx, "highlights")? {
+            tx.execute(
+                "DELETE FROM highlights WHERE track_id = ?1 AND parts = ?2",
+                params![kept, p],
+            )?;
         }
     }
     if let Some(t) = &ch.totals {

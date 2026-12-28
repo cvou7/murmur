@@ -1,15 +1,16 @@
 <script lang="ts">
-  // The one-time download of a language's translation model, asked for in a
+  // The one-time download a translation needs (one model, or two when it goes
+  // through English), asked for in a
   // dialog of its own: it opens when translation is switched on without it,
   // and from "Get … translation" under the lyrics.
   import Said from "./Said.svelte";
   import { onMount } from "svelte";
   import { ApiError } from "../lib/api";
-  import { megabytes, type LyricsStore, type TranslationModel } from "../lib/lyrics.svelte";
+  import { downloadOf, megabytes, type LyricsStore, type TranslationAsk, type TranslationModel } from "../lib/lyrics.svelte";
 
-  let { lyrics, lang }: { lyrics: LyricsStore; lang: string } = $props();
+  let { lyrics, ask }: { lyrics: LyricsStore; ask: TranslationAsk } = $props();
 
-  let model = $state<TranslationModel | null>(null);
+  let models = $state<TranslationModel[]>([]);
   let error = $state<string | null>(null);
   let dialog: HTMLDivElement | undefined = $state();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -18,23 +19,26 @@
 
   const fail = (e: unknown) => (error = e instanceof ApiError ? e.message : String(e));
   const close = () => (lyrics.asking = null);
-  const downloading = $derived(model?.downloaded != null);
+  const download = $derived(downloadOf(models));
+  const downloading = $derived(download.downloaded != null);
+  const through = $derived(ask.from.code !== "en" && ask.into.code !== "en");
 
   async function look() {
-    const m = (await lyrics.models()).find((m) => m.lang === lang) ?? null;
+    const all = await lyrics.models();
     if (gone) return;
-    model = m;
-    // Done: the lyrics have their English, nothing left to ask.
-    if (m?.installed) return close();
-    if (m?.error) error = m.error;
+    models = all.filter((m) => ask.models.includes(m.id));
+    if (!models.length) return;
+    // Done: the lyrics have their translation, nothing left to ask.
+    if (download.installed) return close();
+    if (download.error) error = download.error;
     clearTimeout(timer);
-    if (m?.downloaded != null) timer = setTimeout(() => void look().catch(fail), POLL_MS);
+    if (downloading) timer = setTimeout(() => void look().catch(fail), POLL_MS);
   }
 
-  async function download() {
+  async function start() {
     error = null;
     try {
-      model = await lyrics.downloadModel(lang);
+      for (const m of models) if (!m.installed) await lyrics.downloadModel(m.id);
       await look();
     } catch (e) {
       fail(e);
@@ -68,15 +72,16 @@
 
 <div class="backdrop">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="translation-title" tabindex="-1" bind:this={dialog}>
-    <h2 id="translation-title">{model ? `Get ${model.name} translation` : "Get the translation"}</h2>
-    {#if model}
+    <h2 id="translation-title">Get {ask.from.name} to {ask.into.name} translation</h2>
+    {#if models.length}
       <p>
-        {model.name} lyrics are translated into English on this PC, by machine. No lyrics are sent anywhere. It needs a
-        one-time download of {megabytes(model.size)}.
+        {ask.from.name} lyrics are translated into {ask.into.name} on this computer, by machine{through
+          ? ", by way of English, so expect it to be rougher"
+          : ""}. No lyrics are sent anywhere. It needs a one-time download of {megabytes(download.size)}.
       </p>
       {#if downloading}
-        <progress max={model.size} value={model.downloaded ?? 0} aria-label="Downloading"></progress>
-        <p>Downloading, {megabytes(model.downloaded ?? 0)} of {megabytes(model.size)}.</p>
+        <progress max={download.size} value={download.downloaded ?? 0} aria-label="Downloading"></progress>
+        <p>Downloading, {megabytes(download.downloaded ?? 0)} of {megabytes(download.size)}.</p>
       {/if}
     {/if}
     {#if error}<p class="error" role="alert"><Said text={error} /></p>{/if}
@@ -86,7 +91,7 @@
       {:else}
         <button class="ghost other" onclick={() => void turnOff()}>Turn translation off</button>
         <button class="ghost" onclick={close}>Not now</button>
-        <button class="primary" disabled={!model} onclick={() => void download()}>{error ? "Try again" : "Download"}</button>
+        <button class="primary" disabled={!models.length} onclick={() => void start()}>{error ? "Try again" : "Download"}</button>
       {/if}
     </div>
   </div>
@@ -100,12 +105,13 @@
     display: grid;
     place-items: center;
     background: var(--color-overlay);
+    backdrop-filter: var(--overlay-filter);
   }
   .dialog {
     width: var(--dialog-width);
     max-width: calc(100% - var(--space-8));
     padding: var(--space-6);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-float);

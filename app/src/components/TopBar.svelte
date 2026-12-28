@@ -3,6 +3,9 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import type { Snippet } from "svelte";
   import Icon from "./Icon.svelte";
+  import type { PieceId, ZoneId } from "../lib/layout";
+  import { useLayout } from "../lib/layout.svelte";
+  import LayoutPiece from "./LayoutPiece.svelte";
 
   let {
     canBack = false,
@@ -44,15 +47,32 @@
     onTogglePanel?: () => void;
     /** The screens, drawn after Back and Forward. */
     tabs?: Snippet;
-    /** Every view has its own button, so the sides need more room. */
+    /** Many screens have an icon, so the sides need more room. */
     wideTabs?: boolean;
   } = $props();
 
+  // Where each button sits, and which are hidden.
+  const layout = useLayout();
+  function exists(id: PieceId): boolean {
+    if (id === "top.panel") return !!onTogglePanel;
+    if (id === "top.nav") return !!(onBack || onForward);
+    return !!onSettings;
+  }
+
   /** How long typing pauses before the search runs. */
   const TYPING_PAUSE = 450;
-  /* The box narrows with the window; below this the long hint would be cut off. */
-  const SHORT_HINT_BELOW = 1000;
-  let windowWidth = $state(1280);
+  /* The box narrows with the window, and with more icons beside it; below this
+     the long hint would be cut off. 0 is before it's been measured. */
+  const SHORT_HINT_BELOW = 350;
+  const SHORTEST_HINT_BELOW = 240;
+  let boxWidth = $state(0);
+  const hint = $derived(
+    !boxWidth || boxWidth >= SHORT_HINT_BELOW
+      ? "Search songs and artists, or paste a link"
+      : boxWidth >= SHORTEST_HINT_BELOW
+        ? "Search or paste a link"
+        : "Search",
+  );
   let text = $state("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
@@ -74,13 +94,9 @@
   const win = desktop ? getCurrentWindow() : null;
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} />
-
-<!-- The window's title bar: every bit of it that isn't a button or the search
-     drags the window, and a double-click there maximizes it. -->
-<header class="bar" class:wide-tabs={wideTabs} data-tauri-drag-region="deep">
-  <div class="side">
-  {#if onTogglePanel}
+<!-- The buttons on either side, each on its own so the user can move and hide them. -->
+{#snippet control(id: PieceId)}
+  {#if id === "top.panel"}
     <button
       class="bar-button"
       data-tour="library-toggle"
@@ -91,8 +107,7 @@
     >
       <Icon name="sidebar" size="sm" />
     </button>
-  {/if}
-  {#if onBack || onForward}
+  {:else if id === "top.nav"}
     <nav class="nav">
       <button class="bar-button" title="Back" aria-label="Back" disabled={!canBack} onclick={onBack}>
         <Icon name="back" size="sm" />
@@ -101,18 +116,37 @@
         <Icon name="forward" size="sm" />
       </button>
     </nav>
+  {:else if id === "top.settings"}
+    <button class="bar-button" class:active={settingsActive} title="Settings" aria-label="Settings" onclick={onSettings}>
+      <Icon name="settings" size="sm" />
+    </button>
   {/if}
+{/snippet}
+{#snippet pieces(zone: ZoneId)}
+  <div class="zone" class:editing={layout.editing} data-zone={zone} data-dir="x" data-tauri-drag-region={layout.editing ? "false" : undefined}>
+    {#each layout.show(zone, exists) as id (id)}
+      <LayoutPiece {id} {zone}>{@render control(id)}</LayoutPiece>
+    {/each}
+  </div>
+{/snippet}
+
+<!-- The window's title bar: every bit of it that isn't a button or the search
+     drags the window, and a double-click there maximizes it. -->
+<header class="bar" class:wide-tabs={wideTabs} data-tauri-drag-region="deep">
+  <div class="side">
+  {@render pieces("topLeft")}
   {@render tabs?.()}
   </div>
-  {#if onSearch}
-    <!-- A click in the box, or in what drops down from it, never drags. -->
-    <div class="search-wrap" data-tour="search" data-tauri-drag-region="false">
-    <form class="search" role="search" onsubmit={(e) => (e.preventDefault(), run())}>
+  <!-- A click in the box, or in what drops down from it, never drags. -->
+  {#if onSearch && layout.show("search", () => true).length}
+    <div class="search-wrap" data-tour="search" class:editing={layout.editing} data-zone="search" data-dir="x" data-tauri-drag-region="false">
+    <LayoutPiece id="top.search" zone="search">
+    <form class="search" role="search" bind:clientWidth={boxWidth} onsubmit={(e) => (e.preventDefault(), run())}>
       <Icon name="search" size="sm" />
       <input
         id="search-input"
         type="search"
-        placeholder={windowWidth < SHORT_HINT_BELOW ? "Search or paste a link" : "Search songs and artists, or paste a link"}
+        placeholder={hint}
         aria-label="Search"
         autocomplete="off"
         spellcheck="false"
@@ -138,15 +172,12 @@
         </button>
       {/if}
     </form>
+    </LayoutPiece>
     {#if specificActive && advanced}{@render advanced()}{/if}
     </div>
   {/if}
   <div class="side end">
-  {#if onSettings}
-    <button class="bar-button" class:active={settingsActive} title="Settings" aria-label="Settings" onclick={onSettings}>
-      <Icon name="settings" size="sm" />
-    </button>
-  {/if}
+  {@render pieces("topRight")}
   {#if win}
     <div class="window">
       <button title="Minimise" aria-label="Minimise" onclick={() => win.minimize()}>
@@ -171,13 +202,15 @@
        buttons, so it narrows before it would have to move over. */
     grid-template-columns:
       minmax(max-content, 1fr)
-      min(var(--search-width), max(var(--search-min), 100% - 2 * var(--topbar-side)))
+      min(var(--search-width), max(var(--search-least, var(--search-min)), 100% - 2 * var(--topbar-side)))
       minmax(max-content, 1fr);
     align-items: center;
     flex: none;
   }
+  /* In a small window the search gives up the exact middle before it gets tiny. */
   .wide-tabs {
     --topbar-side: var(--topbar-side-all);
+    --search-least: max(var(--search-min), min(var(--search-small), 100% - var(--topbar-side-all) - var(--topbar-end)));
   }
   .side {
     display: flex;
@@ -189,6 +222,18 @@
   .end {
     grid-column: 3;
     justify-content: flex-end;
+  }
+  /* Nothing of its own: the buttons sit in the bar as if it weren't there. */
+  .zone {
+    display: contents;
+  }
+  .zone.editing {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .search-wrap.editing :global(.piece) {
+    flex: 1;
+    min-width: 0;
   }
   .nav {
     display: flex;

@@ -6,9 +6,13 @@
 //! - a request that carries an `Origin` header must come from an allowed origin
 //!   (blocks cross-site requests from any website);
 //! - every request must carry the key the app and the backend share
-//!   ([`AppKey`]). A browser extension can fake the two above, not this.
+//!   ([`AppKey`]). A browser extension can fake the two above, not this;
+//! - the one exception is Murmur's own browser extension, which never gets that
+//!   key. A request from an extension's origin, or with [`EXTENSION_KEY`], goes
+//!   to the [`Gate`], which lets through the few things a connected extension
+//!   may do. With no gate it's refused.
 //!
-//! The key comes in one of three ways, and is taken off the request here, so
+//! The app's key comes in one of three ways, and is taken off the request here, so
 //! no route, log line or saved address ever has it:
 //! - the [`KEY_HEADER`] header, with the whole key: any request;
 //! - [`KEY_PARAM`] in the address, with the half that may only read: a GET, for
@@ -42,6 +46,30 @@ pub const KEY_PROTOCOL: &str = "murmur-key.";
 /// can tell that it has to read the key again.
 pub const NO_KEY: &str = "app_key";
 
+/// The header a connected browser extension sends its own key in. Never the
+/// app's: this one only opens what the [`Gate`] allows.
+pub const EXTENSION_KEY: &str = "x-murmur-extension";
+
+/// Whether an origin is a browser extension's.
+pub fn is_extension_origin(origin: &str) -> bool {
+    origin.starts_with("chrome-extension://")
+}
+
+/// Decides what a browser extension may do (the extension module).
+pub trait Gate: Send + Sync {
+    /// Whether this request may go through. `origin` is missing on GETs.
+    fn admit(
+        &self,
+        origin: Option<&str>,
+        key: Option<&str>,
+        method: &Method,
+        path: &str,
+    ) -> Result<(), &'static str>;
+
+    /// A request it let through, other than a GET, has succeeded.
+    fn done(&self, path: &str);
+}
+
 /// Origins of the Murmur desktop app's web view: `http://tauri.localhost` on
 /// Windows, `tauri://localhost` on macOS and Linux. Always allowed.
 pub const APP_ORIGINS: &[&str] = &[
@@ -55,12 +83,14 @@ pub struct Guard {
     hosts: Arc<Vec<String>>,
     origins: Arc<Vec<String>>,
     key: AppKey,
+    gate: Option<Arc<dyn Gate>>,
 }
 
 impl Guard {
     pub fn new(port: u16, allowed_origins: &[String], key: AppKey) -> Guard {
         Guard {
             key,
+            gate: None,
             hosts: Arc::new(vec![
                 format!("127.0.0.1:{port}"),
                 format!("localhost:{port}"),
@@ -79,7 +109,14 @@ impl Guard {
         }
     }
 
-    fn check(&self, req: &Request) -> Result<(), &'static str> {
+    pub fn with_gate(mut self, gate: Option<Arc<dyn Gate>>) -> Guard {
+        self.gate = gate;
+        self
+    }
+
+    /// Whether the request is addressed here and comes from somewhere that may
+    /// ask at all. `Extension` is only a claim: the gate decides.
+    fn check(&self, req: &Request) -> Result<Caller, &'static str> {
         let host = req
             .headers()
             .get(header::HOST)
@@ -91,18 +128,56 @@ impl Guard {
                 return Err("this server only answers requests addressed to 127.0.0.1 or localhost")
             }
         }
-        if let Some(origin) = req.headers().get(header::ORIGIN) {
-            let origin = origin
-                .to_str()
-                .unwrap_or("")
-                .trim_end_matches('/')
-                .to_ascii_lowercase();
-            if !self.origins.contains(&origin) {
-                return Err("requests from this origin are not allowed");
-            }
+        match origin_of(req) {
+            Some(o) if self.origins.contains(&o) => Ok(Caller::App),
+            Some(o) if is_extension_origin(&o) => Ok(Caller::Extension),
+            Some(_) => Err("requests from this origin are not allowed"),
+            // Chrome leaves the origin off an extension's GETs.
+            None if req.headers().contains_key(EXTENSION_KEY) => Ok(Caller::Extension),
+            None => Ok(Caller::App),
         }
-        Ok(())
     }
+
+    /// Runs a browser extension's request, if the gate lets it through. The
+    /// answer has no CORS headers: an extension with access to this address
+    /// needs none, and nothing else should be able to read it.
+    async fn extension(&self, req: Request, next: Next) -> Response {
+        let allowed = match &self.gate {
+            Some(gate) => {
+                let key = req.headers().get(EXTENSION_KEY);
+                gate.admit(
+                    origin_of(&req).as_deref(),
+                    key.map(|k| k.to_str().unwrap_or("")),
+                    req.method(),
+                    req.uri().path(),
+                )
+                .map(|()| gate)
+            }
+            None => Err("browser extensions are not allowed"),
+        };
+        let gate = match allowed {
+            Ok(gate) => gate,
+            Err(msg) => return refused(StatusCode::FORBIDDEN, &req, msg, None),
+        };
+        let changed = (req.method() != Method::GET).then(|| req.uri().path().to_string());
+        let res = next.run(req).await;
+        if let Some(path) = changed.filter(|_| res.status().is_success()) {
+            gate.done(&path);
+        }
+        res
+    }
+}
+
+/// Who a request says it comes from.
+enum Caller {
+    /// The desktop app or a program on this computer: it has to show the key.
+    App,
+    Extension,
+}
+
+fn origin_of(req: &Request) -> Option<String> {
+    let origin = req.headers().get(header::ORIGIN)?.to_str().unwrap_or("");
+    Some(origin.trim_end_matches('/').to_ascii_lowercase())
 }
 
 /// What a request brought to show it's from the app.
@@ -228,8 +303,10 @@ fn preflight() -> Response {
 
 pub async fn guard(State(g): State<Guard>, mut req: Request, next: Next) -> Response {
     let shown = take_key(&mut req);
-    if let Err(msg) = g.check(&req) {
-        return refused(StatusCode::FORBIDDEN, &req, msg, None);
+    match g.check(&req) {
+        Err(msg) => return refused(StatusCode::FORBIDDEN, &req, msg, None),
+        Ok(Caller::Extension) => return g.extension(req, next).await,
+        Ok(Caller::App) => {}
     }
     // Past the check, any Origin present is an allowed one.
     let origin = req.headers().get(header::ORIGIN).cloned();
@@ -288,6 +365,10 @@ mod tests {
     }
 
     fn app() -> axum::Router {
+        app_with(None)
+    }
+
+    fn app_with(gate: Option<Arc<dyn Gate>>) -> axum::Router {
         axum::Router::new()
             .route(
                 "/x",
@@ -302,7 +383,7 @@ mod tests {
                 get(|| async { axum::response::Redirect::temporary("https://i.ytimg.com/x.jpg") }),
             )
             .layer(axum::middleware::from_fn_with_state(
-                Guard::new(8643, &["http://localhost:1420/".into()], key()),
+                Guard::new(8643, &["http://localhost:1420/".into()], key()).with_gate(gate),
                 guard,
             ))
     }
@@ -413,6 +494,72 @@ mod tests {
         let wrong = (KEY_HEADER, "0".repeat(64));
         let r = ask(Method::GET, "/x", &[wrong]).await;
         assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+
+    /// Lets a request with the key "mine" read /x and nothing else.
+    struct ReadX;
+    impl Gate for ReadX {
+        fn admit(
+            &self,
+            _: Option<&str>,
+            key: Option<&str>,
+            method: &Method,
+            path: &str,
+        ) -> Result<(), &'static str> {
+            let ok = key == Some("mine") && method == Method::GET && path == "/x";
+            ok.then_some(()).ok_or("no")
+        }
+        fn done(&self, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn an_extension_is_refused_without_a_gate_even_with_the_key() {
+        for method in [Method::GET, Method::POST] {
+            let r = app().oneshot(req(method, Some(EXTENSION))).await.unwrap();
+            assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        }
+        let r = ask(Method::GET, "/x", &[(EXTENSION_KEY, "mine".into())]).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn an_extension_only_gets_what_the_gate_allows() {
+        let ask = |method: Method, path: &str, headers: &[(&str, &str)]| {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "127.0.0.1:8643");
+            for (k, v) in headers {
+                b = b.header(*k, *v);
+            }
+            app_with(Some(Arc::new(ReadX))).oneshot(b.body(Body::empty()).unwrap())
+        };
+        let mine = (EXTENSION_KEY, "mine");
+        let from = ("origin", EXTENSION);
+        // Its own key is enough: it's never asked for the app's.
+        for headers in [vec![mine], vec![mine, from]] {
+            let r = ask(Method::GET, "/x", &headers).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            assert!(!r
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        }
+        for (method, path, headers) in [
+            (Method::POST, "/x", vec![mine, from]),
+            (Method::GET, "/moved", vec![mine]),
+            (Method::GET, "/x", vec![(EXTENSION_KEY, "other")]),
+            (Method::GET, "/x", vec![from]),
+        ] {
+            let r = ask(method, path, &headers).await.unwrap();
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{path} {headers:?}");
+        }
+        // Passing for the app or a program takes the app's key.
+        for headers in [vec![], vec![mine, ("origin", "http://tauri.localhost")]] {
+            let r = ask(Method::GET, "/x", &headers).await.unwrap();
+            assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        }
     }
 
     #[tokio::test]

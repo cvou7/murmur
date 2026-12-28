@@ -398,8 +398,8 @@
     display: grid;
     place-items: center;
     border-radius: var(--radius-art);
-    background: var(--color-overlay);
-    color: var(--color-text);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

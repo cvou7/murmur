@@ -12,11 +12,14 @@
   import SongDescription from "./SongDescription.svelte";
 
   let {
+    part,
     player,
     item,
     onArtist,
     view,
   }: {
+    /** Which of the two: the user can place them apart. */
+    part: "about" | "comments";
     view: View;
     player: Player;
     item: QueueItem;
@@ -27,16 +30,18 @@
   const songId = $derived(playing.id);
   let info = $state<{ id: string; description: string; stats: string | null } | null>(null);
   $effect(() => {
-    const id = songId;
+    const id = part === "about" ? songId : null;
     if (!id) {
       info = null;
       return;
     }
-    get<Release>(`/api/search/release?site=soundcloud&id=${encodeURIComponent(id)}`)
+    const leave = new AbortController();
+    get<Release>(`/api/search/release?site=soundcloud&id=${encodeURIComponent(id)}`, leave.signal)
       .then((r) => {
         if (songId === id) info = { id, description: r.description ?? "", stats: r.stats ?? null };
       })
       .catch(() => {});
+    return () => leave.abort();
   });
   // Only what was read for this very song is shown.
   const here = $derived(info && info.id === songId ? info : null);
@@ -48,8 +53,10 @@
       <SongDescription card text={here.description} stats={here.stats} hidden={view.descriptionHidden} onHide={(h) => view.setDescriptionHidden(h)} />
     {/key}
   {/if}
+  {#if part === "comments"}
   {#key songId}
   <SongComments card {player} id={songId} {onArtist} onSeek={(at) => void player.seek(at)} hidden={view.commentsHidden} onHide={(h) => view.setCommentsHidden(h)}
     onWaveform={view.wideWaveform ? (on) => view.setWaveComments(on) : undefined} waveform={view.waveComments} />
   {/key}
+  {/if}
 {/if}

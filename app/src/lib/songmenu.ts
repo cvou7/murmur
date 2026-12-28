@@ -42,6 +42,8 @@ export interface MenuSong {
   /** Its page on YouTube or SoundCloud. */
   url: string | null;
   cover: string | null;
+  /** Removed at its source, with no file: it needs another copy. */
+  gone?: boolean;
   /** Its library entry has a file (with its own embedded cover). */
   hasFile: boolean;
   /** Whether "Download" would do something now. */
@@ -68,6 +70,7 @@ export function trackSong(t: Track, library: Library): MenuSong {
     song: null,
     url: t.source_url,
     cover: t.cover_url,
+    gone: library.isGone(t),
     hasFile: hasFile(t),
     canDownload: !!t.source_url && st.kind !== "local" && downloadable(st.kind),
     // A song with a link can be saved for later like one from search.
@@ -99,6 +102,7 @@ export function resultSong(r: SearchResult, library: Library, release?: ArtistKe
     song: r,
     url: siteLink(r),
     cover: songArt(r),
+    gone: library.isGone({ source_gone: r.gone }),
     hasFile: r.library?.downloaded ?? false,
     canDownload: downloadable(st.kind),
     save: siteLink(r) ? r : null,
@@ -147,6 +151,9 @@ async function trackIds(songs: MenuSong[], parts: SongMenuParts): Promise<number
   return songs.map((s, i) => s.trackId ?? ids.get(i)).filter((id): id is number => id != null);
 }
 
+/** The queued song's library id, when it has one. */
+export const queueIds = (item: QueueItem) => [item.kind === "track" ? item.track_id : null];
+
 /** Adds a queued song (the playing one) to a playlist. A stream goes into the
  * library first (a streaming entry), the way adding it from search does; one
  * whose title hasn't arrived yet can't be added. */
@@ -171,10 +178,13 @@ export function playlistItems(
   playlists: Playlists,
   add: (p: PlaylistRef) => Promise<unknown>,
   notIn?: number,
+  /** The library ids of what would be added, to mark who has them already. */
+  songs: readonly (number | null | undefined)[] = [],
 ): MenuItem[] {
+  const holds = playlists.holding(songs);
   return [
     { label: "New playlist", run: () => void playlists.addToNew(add) },
-    ...playlists.list.filter((p) => p.id !== notIn).map((p) => ({ label: p.name, icon: "playlist" as const, run: () => void add(p) })),
+    ...playlists.list.filter((p) => p.id !== notIn).map((p) => ({ label: p.name, icon: "playlist" as const, already: () => holds(p.id), run: () => void add(p) })),
   ];
 }
 
@@ -182,6 +192,14 @@ export function songMenu(songs: MenuSong[], parts: SongMenuParts): MenuEntry[] {
   const { player, library, playlists, later } = parts;
   const one = songs.length === 1 ? songs[0] : null;
   const out: MenuEntry[] = [];
+
+  // A removed song: what it needs comes first.
+  const findCopy = library.findCopy;
+  if (findCopy && one?.gone && one.trackId != null) {
+    const { trackId: track_id, title, artist, duration } = one;
+    out.push({ label: "Find another copy…", run: () => findCopy({ track_id, title, artist, duration }) });
+    out.push(divider);
+  }
 
   // Play and queue.
   const specs = songs.map((s) => s.spec).filter((s): s is ItemSpec => s != null);
@@ -200,7 +218,7 @@ export function songMenu(songs: MenuSong[], parts: SongMenuParts): MenuEntry[] {
       const ids = await trackIds(songs, parts);
       await playlists.addTracks(p, ids);
     };
-    out.push({ label: "Add to playlist", items: playlistItems(playlists, add, parts.notIn) });
+    out.push({ label: "Add to playlist", items: playlistItems(playlists, add, parts.notIn, songs.map((s) => s.trackId)) });
   }
   if (later) {
     const savable = songs.filter((s) => s.save);

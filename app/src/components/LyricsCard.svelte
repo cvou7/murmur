@@ -20,8 +20,9 @@
     type LyricsAnswer,
     type LyricsHelp,
     type LyricsStore,
-    type TranslationModel,
-    megabytes,
+    type Translated,
+    type TranslationProgress,
+    downloadOf,
     nothingToShow,
   } from "../lib/lyrics.svelte";
   import FoldHead from "./FoldHead.svelte";
@@ -29,8 +30,9 @@
   import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
   import { formatTime } from "../lib/player.svelte";
   import { ApiError } from "../lib/api";
+  import { urgent } from "../lib/asking";
   import { openLink } from "../lib/open";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
 
   let {
     player,
@@ -61,12 +63,20 @@
   let st = $state<State>({ state: "loading" });
   let asked = "";
 
+  // Leaving a song drops its lookup, if nothing else wants it.
+  let leave = urgent();
+  onDestroy(() => leave.abort());
+
   async function ask(it: QueueItem, fresh = false) {
     const key = itemKey(it);
     asked = key;
     st = { state: "loading" };
     try {
-      const answer = await lyrics.lyrics(it, fresh);
+      const before = leave;
+      leave = urgent();
+      const asking = lyrics.lyrics(it, fresh, leave.signal);
+      before.abort();
+      const answer = await asking;
       if (asked === key) st = { state: "done", answer };
     } catch (e) {
       if (asked === key) st = { state: "error", message: e instanceof ApiError ? e.message : String(e) };
@@ -82,7 +92,7 @@
     untrack(() => {
       const it = item;
       const key = itemKey(it);
-      void lyrics.lyrics(it).then(
+      void lyrics.lyrics(it, false, leave.signal).then(
         (answer) => asked === key && (st = { state: "done", answer }),
         () => {},
       );
@@ -191,38 +201,74 @@
   const offer = $derived(st.state === "done" && found ? (st.answer.translation ?? null) : null);
 
   /** The machine translation of the shown lyrics, once asked for. */
-  let machine = $state<{ lines: string[]; model: TranslationModel | null; error: string | null }>({
+  let machine = $state<{ lines: string[]; needs: Translated | null; error: string | null }>({
     lines: [],
-    model: null,
+    needs: null,
     error: null,
   });
-  const wanted = $derived(!folded && offer?.on && offer.source === "machine" ? `${itemKey(item)}|${found?.source}|${found?.plain}` : "");
+  const wanted = $derived(
+    !folded && offer?.on && offer.source === "machine" ? `${offer.into.code}|${itemKey(item)}|${found?.source}|${found?.plain}` : "",
+  );
   let translating = 0;
   /** A translation is on its way: the first one also loads the model. */
   let busy = $state(false);
+  /** How much of it is there, in percent; shown once there's some. */
+  let translatedSoFar = $state(0);
   async function translate() {
     const run = ++translating;
     busy = true;
+    translatedSoFar = 0;
     try {
       const t = await lyrics.translated(item);
       if (run !== translating) return;
-      machine = { lines: t.lines, model: t.state === "needs_model" ? t.model : null, error: t.model.error };
-      if (t.model.downloaded != null) void follow(run, t.model.lang);
+      show(run, t);
+      if (t.progress && t.state === "working") await watch(run, t.progress);
     } catch (e) {
-      if (run === translating) machine = { lines: [], model: null, error: e instanceof ApiError ? e.message : String(e) };
+      if (run === translating) machine = { lines: [], needs: null, error: e instanceof ApiError ? e.message : String(e) };
     } finally {
       if (run === translating) busy = false;
     }
   }
-  /** Follows a model's download, then translates. */
-  async function follow(run: number, lang: string) {
+  /** Fills the lines in as they're done. Leaving the song ends the asking,
+   *  and with it the work. */
+  async function watch(run: number, p: TranslationProgress) {
+    while (p.state === "working") {
+      await new Promise((r) => setTimeout(r, 250));
+      if (run !== translating) return;
+      try {
+        p = await lyrics.translating(p.id);
+      } catch (e) {
+        if (run !== translating) return;
+        if (!(e instanceof ApiError) || e.status !== 404) throw e;
+        // Let go meanwhile (the PC slept, say): on from where it was.
+        const t = await lyrics.translated(item);
+        if (run !== translating) return;
+        if (!t.progress) return show(run, t);
+        p = t.progress;
+      }
+      if (run !== translating) return;
+      if (p.state === "failed") throw new ApiError(500, p.error ?? "Couldn't translate the lyrics.");
+      machine = { lines: p.lines, needs: null, error: null };
+      translatedSoFar = Math.floor((100 * p.done) / p.total);
+    }
+  }
+  /** Shows a translation, or follows the download it still needs. */
+  function show(run: number, t: Translated) {
+    const needs = t.state === "needs_model" ? t : null;
+    const download = downloadOf(t.needs);
+    machine = { lines: t.lines, needs, error: download.error };
+    if (needs && download.downloaded != null) void follow(run, needs);
+  }
+  /** Follows the models' download, then translates. */
+  async function follow(run: number, t: Translated) {
     await new Promise((r) => setTimeout(r, 500));
     if (run !== translating) return;
-    const model = (await lyrics.models().catch(() => [])).find((m) => m.lang === lang);
+    const all = await lyrics.models().catch(() => []);
     if (run !== translating) return;
-    if (model?.installed) return void translate();
-    if (model) machine = { lines: [], model, error: model.error };
-    if (!model || model.downloaded != null) void follow(run, lang);
+    const needs = all.filter((m) => t.needs.some((n) => n.id === m.id));
+    if (!needs.length) return void follow(run, t);
+    if (downloadOf(needs).installed) return void translate();
+    show(run, { ...t, needs });
   }
   // A download was started: follow it, and translate once it's here.
   let seenFetching = untrack(() => lyrics.fetching);
@@ -233,30 +279,33 @@
       if (wanted) void translate();
     });
   });
+  function askFor(t: Translated) {
+    lyrics.asking = { from: t.from, into: t.into, models: t.needs.map((m) => m.id) };
+  }
   /** Switches translation on or off; on without the model asks for it. */
   async function setTranslate(on: boolean) {
     await lyrics.setTranslate(on);
     if (!on || offer?.source !== "machine") return;
     const t = await lyrics.translated(item).catch(() => null);
-    if (t?.state === "needs_model" && t.model.downloaded == null) lyrics.asking = t.model.lang;
+    if (t?.state === "needs_model" && downloadOf(t.needs).downloaded == null) askFor(t);
   }
   $effect(() => {
     const key = wanted;
     untrack(() => {
       translating++;
       busy = false;
-      machine = { lines: [], model: null, error: null };
+      machine = { lines: [], needs: null, error: null };
       if (key) void translate();
     });
   });
   $effect(() => () => void translating++);
 
-  /** English, line by line; empty while off or not ready. */
-  const english = $derived(!offer?.on ? [] : offer.source === "lyrics" ? offer.lines : machine.lines);
-  const englishTitle = $derived(offer?.source === "machine" ? "Machine translation" : "Translation");
-  /** Lines that are the English of the one above, shown under it instead. */
+  /** The translation, line by line; empty while off or not ready. */
+  const translated = $derived(!offer?.on ? [] : offer.source === "lyrics" ? offer.lines : machine.lines);
+  const translatedTitle = $derived(offer?.source === "machine" ? "Machine translation" : "Translation");
+  /** Lines that are the translation of the one above, shown under it instead. */
   const hidden = $derived(new Set(offer?.on ? offer.hide : []));
-  const plainLines = $derived((under.length || english.length) && found && !lines ? found.plain.split("\n") : null);
+  const plainLines = $derived((under.length || translated.length) && found && !lines ? found.plain.split("\n") : null);
 
   const busyLabel = "Translating";
   let switching = $state(false);
@@ -278,17 +327,18 @@
     }
     if (offer) {
       const on = offer.on;
-      // A machine's English always says so.
+      // A machine's translation always says so.
       const label = offer.source === "machine" ? "Machine translation" : "Translation";
-      const model = on && offer.source === "machine" ? machine.model : null;
-      if (model) {
+      const needs = on && offer.source === "machine" ? machine.needs : null;
+      if (needs) {
         // On, but nothing to show yet: the way to it is always in sight.
+        const { size, downloaded } = downloadOf(needs.needs);
         const label =
-          model.downloaded != null
-            ? `Downloading translation, ${Math.floor((100 * model.downloaded) / model.size)}%`
-            : `Get ${model.name} translation`;
-        out.push({ label, on: false, needs: true, toggle: async () => void (lyrics.asking = model.lang) });
-      } else if (on && busy && offer.source === "machine") out.push({ label: busyLabel, on, busy: true, toggle: () => switchHelp(() => setTranslate(false)) });
+          downloaded != null
+            ? `Downloading translation, ${Math.floor((100 * downloaded) / size)}%`
+            : `Get ${needs.from.name} to ${needs.into.name} translation`;
+        out.push({ label, on: false, needs: true, toggle: async () => askFor(needs) });
+      } else if (on && busy && offer.source === "machine") out.push({ label: busyLabel, on, busy: true, percent: translatedSoFar, toggle: () => switchHelp(() => setTranslate(false)) });
       else out.push({ label, on, toggle: () => switchHelp(() => setTranslate(!on)) });
     }
     return out;
@@ -323,7 +373,7 @@
   const at = $derived.by(() => {
     if (!lines || !isThisSong) return -1;
     let i = currentLine(lines, now);
-    // An English line shares its original's time: the original is the sung one.
+    // A translated line shares its original's time: the original is the sung one.
     while (i > 0 && hidden.has(i)) i--;
     return i;
   });
@@ -403,7 +453,8 @@
     requestAnimationFrame(edges);
   });
   // A column that changes width (a video coming up behind it) wraps its lines
-  // anew, so the sung one is put back in its place.
+  // anew, and translated lines come in above it: the sung one is put back in
+  // its place.
   let boxWidth = $state(0);
   $effect(() => {
     if (!box || typeof ResizeObserver === "undefined") return;
@@ -414,6 +465,7 @@
   $effect(() => {
     const i = at;
     boxWidth;
+    translated;
     if (!box || !isThisSong || detached) return;
     const el =
       box.querySelector<HTMLElement>(`[data-line="${i}"]`) ?? box.querySelector<HTMLElement>(`[data-line="0"]`);
@@ -491,11 +543,11 @@
   {#if helps.length && !big}
     <div class="helps">
       {#each helps as h (h.label)}
-        <button class="help" class:on={h.on} class:needs={h.needs} class:busy={h.busy} aria-pressed={h.on} disabled={switching} onclick={() => void h.toggle()}>{h.label}{#if h.busy} <Loading label="Translating the lyrics" />{/if}</button>
+        <button class="help" class:on={h.on} class:needs={h.needs} class:busy={h.busy} aria-pressed={h.on} disabled={switching} onclick={() => void h.toggle()}>{h.label}{#if h.percent}, {h.percent}%{/if}{#if h.busy} <Loading label="Translating the lyrics" />{/if}</button>
       {/each}
     </div>
   {/if}
-  {#if offer?.on && offer.source === "machine" && machine.error && !machine.model}
+  {#if offer?.on && offer.source === "machine" && machine.error && !machine.needs}
     <div class="model" role="status">
       <p><Said text={machine.error} /></p>
       <button class="use" onclick={() => void translate()}>Try again</button>
@@ -557,7 +609,7 @@
             aria-label={karaoke && l.words?.length ? l.text : undefined}
             onclick={() => l.untimed || clickLine(l.time)}
             onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), l.untimed || seek(l.time))}
-          ><span class="bump">{#if karaoke && i === at && l.words?.length}{#each l.words as w, k (k)}<span class="word" class:lit={now >= w.time}>{w.text}</span>{/each}{:else}{l.text}{/if}{#if under[i]}<span class="under">{under[i]}</span>{/if}{#if english[i]}<span class="under english" title={englishTitle}>{english[i]}</span>{/if}</span></div>
+          ><span class="bump">{#if karaoke && i === at && l.words?.length}{#each l.words as w, k (k)}<span class="word" class:lit={now >= w.time}>{w.text}</span>{/each}{:else}{l.text}{/if}{#if under[i]}<span class="under">{under[i]}</span>{/if}{#if translated[i]}<span class="under translated" dir="auto" title={translatedTitle}>{translated[i]}</span>{/if}</span></div>
         {:else}
           <span class="gap" data-line={i} aria-hidden="true"></span>
         {/if}
@@ -570,7 +622,7 @@
     {/if}
     </div>
   {:else if plainLines}
-    <div class="lines plain">{#if big}<div class="pad" aria-hidden="true"></div>{/if}{#each plainLines as line, i (i)}{#if !hidden.has(i)}<div class="pair">{line}{#if under[i]}<span class="under">{under[i]}</span>{/if}{#if english[i]}<span class="under english" title={englishTitle}>{english[i]}</span>{/if}</div>{/if}{/each}{#if big}<div class="pad" aria-hidden="true"></div>{/if}</div>
+    <div class="lines plain">{#if big}<div class="pad" aria-hidden="true"></div>{/if}{#each plainLines as line, i (i)}{#if !hidden.has(i)}<div class="pair">{line}{#if under[i]}<span class="under">{under[i]}</span>{/if}{#if translated[i]}<span class="under translated" dir="auto" title={translatedTitle}>{translated[i]}</span>{/if}</div>{/if}{/each}{#if big}<div class="pad" aria-hidden="true"></div>{/if}</div>
     {@render genius()}
   {:else if found}
     <div class="lines plain">{#if big}<div class="pad" aria-hidden="true"></div>{/if}{found.plain}{#if big}<div class="pad" aria-hidden="true"></div>{/if}</div>
@@ -612,6 +664,7 @@
     padding: var(--space-4) var(--space-4) var(--space-3);
     border-radius: var(--radius-md);
     background: var(--color-surface-raised);
+    box-shadow: var(--card-ring);
     margin-bottom: var(--space-5);
   }
   .folded .head {
@@ -747,7 +800,7 @@
   .model p {
     margin: 0 0 var(--space-2);
   }
-  .under.english {
+  .under.translated {
     font-style: italic;
   }
   .help {

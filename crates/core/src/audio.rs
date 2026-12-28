@@ -11,6 +11,8 @@ use tokio::io::AsyncReadExt;
 
 use crate::process::hide_window;
 
+pub use crate::meter::{Analysis, Meter, BASS_CUTOFF, BASS_STEP_MS, MID_BAND, TREBLE_CUTOFF};
+
 const TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The first `seconds` of a file's sound as mono samples at `rate`.
@@ -183,8 +185,8 @@ fn regroup(mean_squares: &[f32], n: usize) -> Vec<u8> {
         .collect()
 }
 
-/// A file's waveform, all of it, decoded the way a song's is.
-pub async fn waveform(ffmpeg: &Path, path: &Path) -> Result<Vec<u8>> {
+/// Everything about a file's sound, all of it, measured the way a song's is.
+pub async fn measure(ffmpeg: &Path, path: &Path) -> Result<Analysis> {
     let mut input = OsString::from("file:");
     input.push(path);
     let mut cmd = tokio::process::Command::new(ffmpeg);
@@ -201,7 +203,7 @@ pub async fn waveform(ffmpeg: &Path, path: &Path) -> Result<Vec<u8>> {
     let mut child = cmd.spawn().context("starting ffmpeg")?;
     let mut out = child.stdout.take().context("ffmpeg output")?;
     let status = tokio::time::timeout(TIMEOUT, async {
-        let mut shape = Shape::new(WAVE_RATE);
+        let mut meter = Meter::new(WAVE_RATE);
         let mut buf = vec![0u8; 64 * 1024];
         let mut held = 0;
         loop {
@@ -214,20 +216,20 @@ pub async fn waveform(ffmpeg: &Path, path: &Path) -> Result<Vec<u8>> {
             for f in buf[..whole].as_chunks::<8>().0 {
                 let l = f32::from_le_bytes([f[0], f[1], f[2], f[3]]);
                 let r = f32::from_le_bytes([f[4], f[5], f[6], f[7]]);
-                shape.push(l as f64, r as f64);
+                meter.push(l as f64, r as f64);
             }
             buf.copy_within(whole..held, 0);
             held -= whole;
         }
-        Ok::<_, std::io::Error>((child.wait().await?, shape))
+        Ok::<_, std::io::Error>((child.wait().await?, meter))
     })
     .await
     .context("ffmpeg took too long")??;
-    let (status, shape) = status;
+    let (status, meter) = status;
     if !status.success() {
         bail!("ffmpeg couldn't read the file's sound");
     }
-    Ok(shape.finish())
+    Ok(meter.finish())
 }
 
 #[cfg(test)]

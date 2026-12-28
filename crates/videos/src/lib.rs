@@ -94,12 +94,12 @@ pub struct Videos {
     listening: Arc<tokio::sync::Mutex<()>>,
     /// Songs' addresses being read ahead of lining them up, by video id.
     ahead: Arc<Mutex<VecDeque<Ahead>>>,
-    /// Waveforms of videos heard lately, by video id.
+    /// What was measured of the videos heard lately, by video id.
     waveforms: Arc<Mutex<Kept>>,
 }
 
-/// Video ids and their waveforms, newest first.
-type Kept = VecDeque<(String, Vec<u8>)>;
+/// Video ids and their measures, newest first.
+type Kept = VecDeque<(String, audio::Analysis)>;
 
 /// How many videos' waveforms are kept in memory.
 const WAVEFORMS: usize = 10;
@@ -446,8 +446,8 @@ impl Videos {
             let video = audio::decode(&ffmpeg, &fetched.0, align::RATE, LISTEN).await?;
             // The same download draws the waveform; failing that only costs
             // the shape, and it's asked for again on its own.
-            if let Ok(shape) = audio::waveform(&ffmpeg, &fetched.0).await {
-                self.keep_waveform(&video_id, shape);
+            if let Ok(measured) = audio::measure(&ffmpeg, &fetched.0).await {
+                self.keep_waveform(&video_id, measured);
             }
             anyhow::Ok(video)
         };
@@ -482,9 +482,9 @@ impl Videos {
         Ok(Some(segments))
     }
 
-    /// The open video's own waveform, or None when it's closed. Lining it up
+    /// The open video's own sound, measured, or None when it's closed. Lining it up
     /// already hears it; otherwise it's heard now.
-    pub async fn waveform(&self, token: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    pub async fn waveform(&self, token: &str) -> anyhow::Result<Option<audio::Analysis>> {
         let opened = lock(&self.open)
             .iter()
             .find(|o| o.token == token)
@@ -507,12 +507,12 @@ impl Videos {
             .path;
         let stream = streams.audio.unwrap_or(streams.video);
         let fetched = self.fetch_again(&video_id, &stream).await?;
-        let heard = audio::waveform(&ffmpeg, &fetched.0).await?;
+        let heard = audio::measure(&ffmpeg, &fetched.0).await?;
         self.keep_waveform(&video_id, heard.clone());
         Ok(Some(heard))
     }
 
-    fn keep_waveform(&self, video_id: &str, peaks: Vec<u8>) {
+    fn keep_waveform(&self, video_id: &str, peaks: audio::Analysis) {
         let mut kept = lock(&self.waveforms);
         kept.retain(|(id, _)| id != video_id);
         kept.push_front((video_id.to_owned(), peaks));

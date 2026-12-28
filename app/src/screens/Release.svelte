@@ -169,9 +169,10 @@
   const spec = (t: SearchResult): ItemSpec => rowSpec(t, r && !fromLibrary ? { site: r.site, id: r.id } : undefined);
 
   function playAll(shuffle: boolean) {
-    if (!player || !tracks.length) return;
+    const list = tracks.filter((t) => !library.isGone({ source_gone: t.gone }));
+    if (!player || !list.length) return;
     player.setShuffle(shuffle);
-    player.playItems(tracks.map(spec), shuffle ? Math.floor(Math.random() * tracks.length) : 0);
+    player.playItems(list.map(spec), shuffle ? Math.floor(Math.random() * list.length) : 0);
   }
 
   async function addAll() {
@@ -203,7 +204,7 @@
   function playlistMenu(e: MouseEvent) {
     if (!playlists) return;
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    menu = { x: box.left, y: box.bottom, items: playlists.addMenu(addAllTo).items ?? [] };
+    menu = { x: box.left, y: box.bottom, items: playlists.addMenu(addAllTo, tracks.map((t) => t.library?.track_id)).items ?? [] };
   }
 
   /** A library album's own songs, for Look up metadata. */
@@ -358,7 +359,7 @@
           {r.track_count - tracks.length} of the {r.track_count} songs couldn't be read from {(r.whole?.[0]?.site ?? r.site) === "soundcloud" ? "SoundCloud" : "YouTube Music"} and aren't shown.
         </p>
       {/if}
-      <TrackList {tracks} numbered dimMissing={fromLibrary} showSite={fromLibrary} label={`${title} songs`} onArtist={openArtist} onRelease={openRel} release={r && !fromLibrary ? { site: r.site, id: r.id } : undefined} onPlaylist={(p) => view.openPlaylist(p)} />
+      <TrackList {tracks} numbered dimMissing={fromLibrary} showSite={fromLibrary} label={`${title} songs`} onArtist={openArtist} onRelease={openRel} release={r && !fromLibrary ? { site: r.site, id: r.id } : undefined} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
       {#if rest === q}
         <Skeleton count={3} label={`Loading the rest of ${title}`} />
       {/if}
@@ -394,11 +395,13 @@
     filter: blur(var(--page-blur));
     transform: scale(1.3);
     opacity: 0.45;
+    mask-image: var(--page-mask);
   }
   .fade {
     position: absolute;
     inset: 0;
     background: var(--page-fade);
+    mask-image: var(--page-mask);
   }
   .cover {
     position: relative;

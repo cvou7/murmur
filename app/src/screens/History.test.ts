@@ -62,23 +62,19 @@ function onHistory() {
   return v;
 }
 
-/** A screen listed in the top bar's ⋯ menu, opening the menu to find it. */
-async function otherView(name: RegExp) {
-  // No ⋯ at all when every screen has its own icon.
-  await screen.findByRole("navigation", { name: "Views" });
-  const more = screen.queryByRole("button", { name: "Other views" });
-  if (more) await fireEvent.click(more);
-  return screen.queryByRole("menuitem", { name });
+/** A screen's icon in the top bar, or null. */
+async function topIcon(name: RegExp) {
+  return within(await screen.findByRole("navigation", { name: "Views" })).queryByRole("button", { name });
 }
 
 describe("history screen", () => {
   it("is in the panel only with the playback module", async () => {
     render(Shell, { view: new View(), modules: ["playback"] });
-    expect(await otherView(/History/)).toBeTruthy();
+    expect(await topIcon(/History/)).toBeTruthy();
     cleanup();
     render(Shell, { view: new View(), modules: ["later"] });
     await screen.findByRole("button", { name: /Listen later/ });
-    expect(await otherView(/History/)).toBeNull();
+    expect(await topIcon(/History/)).toBeNull();
     expect(urls.some((u) => u.includes("plays/history"))).toBe(false);
   });
 

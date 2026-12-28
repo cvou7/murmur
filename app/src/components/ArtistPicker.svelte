@@ -321,7 +321,8 @@
     min-width: calc(var(--menu-width) * 1.5);
     max-width: var(--dialog-width);
     padding: var(--space-2);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-float);

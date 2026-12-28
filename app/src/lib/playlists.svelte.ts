@@ -8,7 +8,7 @@ import { getContext, setContext } from "svelte";
 import { del, get, getBlob, patch, post, putBytes } from "./api";
 import { preparePicture } from "./picture";
 import type { Library, SongToAdd } from "./library.svelte";
-import type { MenuItem } from "../components/RowMenu.svelte";
+import type { Already, MenuItem } from "../components/RowMenu.svelte";
 import type { Undo } from "./undo.svelte";
 import type {
   Added,
@@ -686,7 +686,11 @@ export class Playlists {
           const gone = now.entries.filter((e) => added.includes(e.track.id)).map((e) => e.entry_id);
           if (gone.length) await post(`/api/playlists/${p.id}/entries/remove`, { entry_ids: gone });
         });
-      else this.library.notice = text;
+      else {
+        // An earlier add's Undo toast would sit on top of this and hide it.
+        this.undo?.dismiss();
+        this.library.notice = text;
+      }
       return r;
     } catch (e) {
       this.library.say(e);
@@ -857,19 +861,56 @@ export class Playlists {
     return r.tracks as unknown as Record<number, PlaylistRef[]>;
   }
 
-  /** The "Add to playlist" menu entry: every playlist, then a new one. */
-  addMenu(add: (p: PlaylistRef) => Promise<unknown>): MenuItem {
+  /**
+   * Which of these songs each playlist already has, for "Add to playlist".
+   * `ids` holds one per song, null for one that isn't in the library (and so
+   * is in no playlist). Asked only once a list is on screen.
+   */
+  holding(ids: readonly (number | null | undefined)[]): (playlistId: number) => Already | null {
+    const known = [...new Set(ids.filter((id): id is number => id != null))];
+    const total = known.length + ids.filter((id) => id == null).length;
+    let counts = $state.raw<Map<number, number> | null>(null);
+    let asked = false;
+    const ask = async () => {
+      const found = new Map<number, number>();
+      try {
+        // In parts: the songs go in the address.
+        for (let i = 0; i < known.length; i += 500) {
+          const m = await this.membership(known.slice(i, i + 500));
+          for (const lists of Object.values(m)) for (const p of lists) found.set(p.id, (found.get(p.id) ?? 0) + 1);
+        }
+        counts = found;
+      } catch {
+        /* the list just has no marks */
+      }
+    };
+    return (playlistId) => {
+      if (!asked && known.length) {
+        asked = true;
+        void ask();
+      }
+      const n = counts?.get(playlistId) ?? 0;
+      if (!n) return null;
+      if (n < total) return { all: false, text: `${n} of ${total}` };
+      return { all: true, text: total === 1 ? "Already has this song" : "Already has these songs" };
+    };
+  }
+
+  /** The "Add to playlist" menu entry: every playlist, then a new one.
+   *  `songs`: the library ids of what would be added, to mark who has them. */
+  addMenu(add: (p: PlaylistRef) => Promise<unknown>, songs: readonly (number | null | undefined)[] = []): MenuItem {
+    const holds = this.holding(songs);
     return {
       label: "Add to playlist",
       items: [
         { label: "New playlist", run: () => this.addToNew(add) },
-        ...this.list.map((p) => ({ label: p.name, icon: "playlist" as const, run: () => add(p) })),
+        ...this.list.map((p) => ({ label: p.name, icon: "playlist" as const, already: () => holds(p.id), run: () => add(p) })),
       ],
     };
   }
 
   /** The "In playlists" menu entry, or null when the song is in none. */
-  async inMenu(trackId: number | null | undefined, open: (p: PlaylistRef) => void): Promise<MenuItem | null> {
+  async inMenu(trackId: number | null | undefined, open: (p: PlaylistRef, at: number) => void): Promise<MenuItem | null> {
     if (trackId == null) return null;
     try {
       const m = await this.membership([trackId]);
@@ -877,7 +918,7 @@ export class Playlists {
       if (!lists.length) return null;
       return {
         label: `In playlists (${lists.length})`,
-        items: lists.map((p) => ({ label: p.name, icon: "playlist" as const, run: () => open(p) })),
+        items: lists.map((p) => ({ label: p.name, icon: "playlist" as const, run: () => open(p, trackId) })),
       };
     } catch {
       return null;

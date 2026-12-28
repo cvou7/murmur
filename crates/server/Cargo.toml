@@ -23,6 +23,7 @@ murmur-search = { path = "../search" }
 murmur-playlists = { path = "../playlists" }
 murmur-library = { path = "../library" }
 murmur-later = { path = "../later" }
+murmur-extension = { path = "../extension" }
 murmur-ratings = { path = "../ratings" }
 murmur-battle = { path = "../battle" }
 murmur-credits = { path = "../credits" }
@@ -37,13 +38,16 @@ murmur-lyrics = { path = "../lyrics" }
 murmur-discord = { path = "../discord" }
 murmur-react = { path = "../react" }
 murmur-sound = { path = "../sound" }
+murmur-highlights = { path = "../highlights" }
 murmur-backup = { path = "../backup" }
 murmur-autoplaylists = { path = "../autoplaylists" }
 murmur-videos = { path = "../videos" }
 murmur-stats = { path = "../stats" }
 murmur-duplicates = { path = "../duplicates" }
 murmur-palette = { path = "../palette" }
+murmur-layout = { path = "../layout" }
 murmur-song-credits = { path = "../song-credits" }
+murmur-subsonic = { path = "../subsonic" }
 anyhow.workspace = true
 axum.workspace = true
 serde.workspace = true
@@ -57,4 +61,6 @@ url.workspace = true
 lofty.workspace = true
 tempfile.workspace = true
 tower.workspace = true
+reqwest.workspace = true
+md5 = "0.7"
 rusqlite.workspace = true

@@ -8,8 +8,9 @@ use std::collections::{HashMap, HashSet};
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::romanize::{self, japanese};
-use crate::translate;
+use crate::language;
+use crate::romanize::japanese;
+use crate::translate::ENGLISH;
 
 /// How much blank is held back when reading back what was heard: sung letters
 /// are drawn out, and the models are shy about them.
@@ -38,20 +39,19 @@ pub enum Hearing {
 impl Hearing {
     /// Its own model when most of the lines are in that language.
     pub fn of(lines: &[&str]) -> Hearing {
-        let Some(language) = romanize::language(lines) else {
+        let Some(source) = language::source(lines, ENGLISH) else {
             return Hearing::General;
         };
-        let hearing = match language {
-            l if l == translate::JAPANESE => Hearing::Japanese,
-            l if l == translate::RUSSIAN => Hearing::Russian,
+        let hearing = match source.language.code {
+            "ja" => Hearing::Japanese,
+            "ru" => Hearing::Russian,
             _ => return Hearing::General,
         };
-        let inside = romanize::lines_in(lines, language);
         let with_words = lines
             .iter()
             .filter(|l| l.chars().any(char::is_alphabetic))
             .count();
-        if 2 * inside.into_iter().filter(|i| *i).count() >= with_words {
+        if 2 * source.lines.len() >= with_words {
             hearing
         } else {
             Hearing::General

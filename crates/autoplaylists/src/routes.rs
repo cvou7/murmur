@@ -150,7 +150,7 @@ async fn list(State(a): State<AutoPlaylists>) -> Response {
         .map(|s| {
             // One that can't be worked out (a module it needs is off) still
             // shows, with the reason, so it can be fixed or deleted.
-            let found = rules::evaluate(&conn, &s.spec, t);
+            let found = rules::evaluate_in(&conn, &s.spec, t, &a.order);
             let (count, problem) = match &found {
                 Ok(v) => (Some(v.len()), None),
                 Err(
@@ -184,7 +184,7 @@ async fn one(State(a): State<AutoPlaylists>, Path(id): Path<i64>) -> Response {
         Ok(s) => s,
         Err(e) => return fail(e),
     };
-    let (tracks, problem) = match rules::evaluate(&conn, &s.spec, now()) {
+    let (tracks, problem) = match rules::evaluate_in(&conn, &s.spec, now(), &a.order) {
         Ok(t) => (t, None),
         Err(Error::Unavailable(m) | Error::Invalid(m) | Error::NotFound(m) | Error::Db(m)) => {
             (vec![], Some(m))
@@ -230,7 +230,7 @@ async fn preview(State(a): State<AutoPlaylists>, b: Result<Json<Spec>, JsonRejec
     if let Err(e) = rules::check(&spec) {
         return fail(e);
     }
-    match rules::evaluate(&a.db.conn(), &spec, now()) {
+    match rules::evaluate_in(&a.db.conn(), &spec, now(), &a.order) {
         Ok(t) => {
             let (duration, count) = songs(&t);
             let first: Vec<&Track> = t.iter().take(PREVIEW).collect();

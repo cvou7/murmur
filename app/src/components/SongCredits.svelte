@@ -4,7 +4,7 @@
   // that person: one of the song's own artists, or someone MusicBrainz
   // identifies. Otherwise it's plain text.
   import Said from "./Said.svelte";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import Loading from "./Loading.svelte";
   import { ApiError } from "../lib/api";
   import { nameKey, useArtists } from "../lib/artists.svelte";
@@ -33,11 +33,20 @@
   let loading = $state(false);
   let asking = 0;
 
+  let leave = new AbortController();
+  onDestroy(() => leave.abort());
+
   function load(fresh = false) {
     const mine = ++asking;
     loading = true;
     error = null;
-    store.credits(song, fresh).then(
+    // The last song's lookup is left only after this one has joined, so asking
+    // again for the same song doesn't drop it.
+    const before = leave;
+    leave = new AbortController();
+    const asked = store.credits(song, fresh, leave.signal);
+    before.abort();
+    asked.then(
       (a) => {
         if (mine !== asking) return;
         answer = a;

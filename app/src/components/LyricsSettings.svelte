@@ -7,11 +7,21 @@
   import Switch from "./Switch.svelte";
   import Loading from "./Loading.svelte";
   import { ApiError } from "../lib/api";
-  import { useLyrics, megabytes, type LyricsLibrary, type LyricsSettings, type TranslationModel, type AutoFiles } from "../lib/lyrics.svelte";
+  import RowMenu from "./RowMenu.svelte";
+  import { useLyrics, megabytes, type Language, type LyricsLibrary, type LyricsSettings, type TranslationModel, type AutoFiles } from "../lib/lyrics.svelte";
 
   const lyrics = useLyrics();
   let settings = $state<LyricsSettings | null>(null);
   let progress = $state<LyricsLibrary | null>(null);
+  /** What lyrics can be translated into, English first. */
+  let languages = $state<Language[]>([]);
+  let menu = $state<{ x: number; y: number } | null>(null);
+  const into = $derived(languages.find((l) => l.code === settings?.translate_into));
+  const named = (l: Language) => (l.native === l.name ? l.name : `${l.name} (${l.native})`);
+  function pickLanguage(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = { x: r.left, y: r.bottom };
+  }
   let error = $state<string | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -21,6 +31,7 @@
       const r = await lyrics.settings();
       settings = r.settings;
       progress = r.library;
+      languages = r.languages ?? [];
       error = null;
     } catch (e) {
       error = e instanceof ApiError ? e.message : String(e);
@@ -48,9 +59,9 @@
     }
     await loadAuto();
   }
-  async function removeModel(lang: string) {
+  async function removeModel(id: string) {
     try {
-      await lyrics?.removeModel(lang);
+      await lyrics?.removeModel(id);
       lyrics?.showHelps();
     } catch (e) {
       error = e instanceof ApiError ? e.message : String(e);
@@ -66,7 +77,7 @@
       settings = r.settings;
       progress = r.library;
       error = null;
-      if (change.romanize !== undefined || change.translate !== undefined) lyrics.showHelps();
+      if (change.romanize !== undefined || change.translate !== undefined || change.translate_into !== undefined) lyrics.showHelps();
       clearTimeout(timer);
       if (on) timer = setTimeout(load, 3000);
     } catch (e) {
@@ -84,7 +95,7 @@
 
 {#if lyrics}
   <section aria-labelledby="lyrics-heading">
-    <h3 id="lyrics-heading">Lyrics</h3>
+    <h3 id="lyrics-heading" class="twin">Lyrics</h3>
     <p class="hint">
       Lyrics come from your files first, then YouTube Music, LRCLIB and NetEase Cloud Music. Only sure matches are shown.
     </p>
@@ -93,29 +104,30 @@
         <Switch checked={settings.romanize} onchange={(on) => void set({ romanize: on })}>
           <span class="label">Latin letters under lyrics</span>
           <span class="detail">
-            Romaji for Japanese, and the same for Russian, Korean and Chinese. Worked out on this PC.
+            Romaji for Japanese, and the same for Russian, Korean and Chinese. Worked out on this computer.
           </span>
         </Switch>
       </div>
       <div class="toggle-row">
         <Switch checked={settings.translate} onchange={(on) => void set({ translate: on })}>
-          <span class="label">English under lyrics</span>
+          <span class="label">Translation under lyrics</span>
           <span class="detail">
-            A translation in the lyrics comes first, else a machine translation made on this PC. Each language asks before
+            A translation in the lyrics comes first, else a machine translation made on this computer. Each language asks before
             its one-time download.
           </span>
         </Switch>
       </div>
-      {#each models as m (m.lang)}
-        <div class="model">
-          <span>{m.name} translation model, {megabytes(m.size)}</span>
-          <button onclick={() => void removeModel(m.lang)}>Remove</button>
-        </div>
-      {/each}
-      {#if auto?.installed}
-        <div class="model">
-          <span>Automatic lyric timing (voice model from Ultimate Vocal Remover, Meta's Omnilingual ASR), {megabytes(auto.size)}</span>
-          <button onclick={() => void removeAuto()}>Remove</button>
+      {#if settings.translate && into}
+        <div class="setting">
+          <span class="label">Translate into</span>
+          <span class="detail">
+            Songs already in this language, or whose language isn't clear, show none.
+            {into.code === "en" ? "" : "From any language but English it's translated twice, so expect it to be rougher."}
+          </span>
+          <button class="pick" aria-haspopup="menu" aria-label={`Translate into: ${into.name}`} onclick={pickLanguage}>
+            <span>{named(into)}</span>
+            <span class="chev" aria-hidden="true">⌄</span>
+          </button>
         </div>
       {/if}
       <div class="toggle-row">
@@ -126,6 +138,8 @@
           </span>
         </Switch>
       </div>
+      <details class="advanced">
+        <summary>Advanced</summary>
       <div class="toggle-row">
         <Switch checked={settings.background} onchange={(on) => void set({ background: on })}>
           <span class="label">Find lyrics for library songs in the background</span>
@@ -137,11 +151,37 @@
           </span>
         </Switch>
       </div>
+      {#each models as m (m.id)}
+        <div class="model">
+          <span>{m.name} translation, {megabytes(m.size)}</span>
+          <button onclick={() => void removeModel(m.id)}>Remove</button>
+        </div>
+      {/each}
+      {#if auto?.installed}
+        <div class="model">
+          <span>Automatic lyric timing (voice model from Ultimate Vocal Remover, Meta's Omnilingual ASR), {megabytes(auto.size)}</span>
+          <button onclick={() => void removeAuto()}>Remove</button>
+        </div>
+      {/if}
+      </details>
     {:else if !error}
       <Loading label="Loading lyrics settings" />
     {/if}
     {#if error}<p class="error" role="alert"><Said text={error} /></p>{/if}
   </section>
+{/if}
+
+{#if menu}
+  <RowMenu
+    x={menu.x}
+    y={menu.y}
+    items={languages.map((l) => ({
+      label: named(l),
+      checked: l.code === into?.code,
+      run: () => void set({ translate_into: l.code }),
+    }))}
+    onClose={() => (menu = null)}
+  />
 {/if}
 
 <style>
@@ -151,6 +191,9 @@
     gap: var(--space-3);
     font-size: var(--font-size-sm);
     color: var(--color-text-secondary);
+  }
+  .model + .model {
+    margin-top: var(--space-2);
   }
   .model button {
     border: var(--border-width) solid var(--color-border-strong);

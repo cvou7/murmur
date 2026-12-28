@@ -1,6 +1,6 @@
 <script lang="ts">
   import { rawOf } from "../lib/plainerror";
-  import { speedLabel } from "../lib/sound.svelte";
+  import { speedLabel, useSound } from "../lib/sound.svelte";
   import Loading from "./Loading.svelte";
   // The player bar across the bottom: what's playing, the
   // controls, the waveform seek bar, volume, and the queue and now-playing
@@ -12,13 +12,14 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import VolumeSlider from "./VolumeSlider.svelte";
+  import SoundPopup from "./SoundPopup.svelte";
   import Waveform from "./Waveform.svelte";
   import { useArtists } from "../lib/artists.svelte";
   import { soundcloudSong } from "../lib/pages";
   import ArtistLine from "./ArtistLine.svelte";
   import { usePlaylists } from "../lib/playlists.svelte";
   import { endSongDrag, selectText, startItemDrag } from "../lib/drag.svelte";
-  import { addQueueItem, playlistItems } from "../lib/songmenu";
+  import { addQueueItem, playlistItems, queueIds } from "../lib/songmenu";
   import RowMenu, { divider, isDivider, type MenuEntry } from "./RowMenu.svelte";
   import type { ArtistKey } from "../lib/types";
   import { get } from "../lib/api";
@@ -29,6 +30,9 @@
   import type { Track } from "../lib/types";
   import RatingBox from "./RatingBox.svelte";
   import { useLater } from "../lib/later.svelte";
+  import { useLayout } from "../lib/layout.svelte";
+  import type { PieceId, ZoneId } from "../lib/layout";
+  import LayoutPiece from "./LayoutPiece.svelte";
   import type { Release } from "../lib/types";
 
   let {
@@ -47,6 +51,7 @@
     onTitle,
     onLocate,
     onSound,
+    onSoundPopup,
     fullScreen = false,
     onToggleFullScreen,
   }: {
@@ -75,9 +80,20 @@
     onLocate?: () => void;
     /** Opens the sound settings; absent with the Sound module off. */
     onSound?: () => void;
+    /** The Sound popup opened or closed (full screen holds still while it's up). */
+    onSoundPopup?: (open: boolean) => void;
   } = $props();
 
   const v = $derived(player.view);
+  // Null when the Sound module is off.
+  const sound = useSound();
+  /** What the Sound popup opened from, while it's up. */
+  let soundFrom = $state<HTMLElement | null>(null);
+  let moreButton: HTMLElement | null = null;
+  $effect(() => onSoundPopup?.(!!soundFrom));
+  function toggleSound(from: HTMLElement | null) {
+    soundFrom = soundFrom ? null : from;
+  }
   const cur = $derived(player.current);
   const mixing = $derived(!!(v?.shuffle && v.similar && v.can_similar));
   /** A video in the song's place is what the play button plays and pauses. */
@@ -245,6 +261,7 @@
     if (!cur) return;
     if (!moreItems.some((i) => !isDivider(i))) return;
     e.preventDefault();
+    moreButton = e.currentTarget as HTMLElement;
     menu = { x: e.clientX, y: e.clientY };
   }
 
@@ -281,7 +298,7 @@
     // Add to playlist (it used to be its own "+" here): every song can go
     // in one, so the menu is always there with the playlists module on.
     if (playlists && (c.kind === "track" || c.title))
-      items.push({ label: "Add to playlist", items: playlistItems(playlists, (p) => addQueueItem(playlists, c, p)) });
+      items.push({ label: "Add to playlist", items: playlistItems(playlists, (p) => addQueueItem(playlists, c, p), undefined, queueIds(c)) });
     items.push(...laterItems, divider);
     if (c.kind === "stream" && downloadsOn) items.push({ label: "Download", run: download });
     items.push(divider);
@@ -298,7 +315,8 @@
     items.push(divider);
     const stopAfter = v?.stop_after ?? false;
     items.push({ label: "Stop after this song", on: stopAfter, run: () => void player.setStopAfter(!stopAfter) });
-    if (onSound) items.push({ label: "Sound…", run: onSound });
+    // With its button hidden (Edit layout), the popup is still reached from here.
+    if (sound && layout.isHidden("bar.sound")) items.push({ label: "Sound…", run: () => (soundFrom = moreButton) });
     const off: MenuEntry[] = v?.sleep_ends_at ? [{ label: "Sleep timer off", run: () => void player.setSleep(null) }, divider] : [];
     const times: MenuEntry[] = SLEEP_MINUTES.map((m) => ({ label: `In ${m} minutes`, run: () => void player.setSleep(m) }));
     items.push({ label: "Sleep timer", items: [...off, ...times] });
@@ -307,12 +325,41 @@
 
   function openMore(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    moreButton = e.currentTarget as HTMLElement;
     menu = { x: r.left, y: r.top };
   }
 
   const repeatLabel = $derived(
     v?.repeat === "one" ? "Repeat: this song" : v?.repeat === "all" ? "Repeat: all" : "Repeat: off",
   );
+
+  // Where each control sits, and which are hidden. A control whose
+  // module is off, or that has nothing to do now, isn't there at all; while
+  // the layout is edited the ones that come and go are all there to place.
+  const layout = useLayout();
+  function exists(id: PieceId): boolean {
+    const editing = layout.editing;
+    switch (id) {
+      case "bar.rating":
+        return !!ratings && (!!cur || editing);
+      case "bar.more":
+        return editing || moreItems.some((e) => !isDivider(e));
+      case "bar.scrobble":
+        return !!scrobbling && scrobbling.connected.length > 0;
+      case "bar.discord":
+        return !!discord && discord.hasId;
+      case "bar.bass":
+        return !!onToggleBass;
+      case "bar.waveform":
+        return !!onToggleWaveform;
+      case "bar.sound":
+        return !!sound;
+      case "bar.fullscreen":
+        return editing || !!onToggleFullScreen;
+      default:
+        return true;
+    }
+  }
 
   const SLEEP_MINUTES = [15, 30, 45, 60, 90];
   // Minutes left on the sleep timer, re-read while it runs.
@@ -328,13 +375,176 @@
   );
 </script>
 
-<footer class="bar" aria-label="Player">
+<!-- Each control on its own, so the user can put it anywhere in the bar. -->
+{#snippet control(id: PieceId)}
+  {#if id === "bar.rating" && ratings}
+    <span class="rating">
+      <RatingBox
+        value={ratings.rating(trackId)}
+        label={cur?.title ?? "the playing song"}
+        wheel
+        bind:editing={rating}
+        quiet
+        onSave={(r) => void rate(r)}
+      />
+    </span>
+  {:else if id === "bar.more"}
+    <button class="ctl" title="More" aria-label="More for the playing song" aria-haspopup="menu" onclick={openMore}>
+      <Icon name="more" size="sm" filled />
+    </button>
+  {:else if id === "bar.shuffle"}
+    <button
+      class="ctl"
+      class:on={v?.shuffle}
+      title={!v?.shuffle ? "Shuffle: off" : mixing ? "Shuffle: on, with similar songs" : "Shuffle: on"}
+      aria-label="Shuffle"
+      aria-pressed={v?.shuffle ?? false}
+      onclick={() => player.cycleShuffle()}
+    >
+      <Icon name={mixing ? "shuffle-similar" : "shuffle"} size="sm" />
+    </button>
+  {:else if id === "bar.previous"}
+    <button class="ctl" title="Previous" aria-label="Previous" disabled={!cur} onclick={() => player.previous()}>
+      <Icon name="previous" size="sm" filled />
+    </button>
+  {:else if id === "bar.play"}
+    <button
+      class="main"
+      class:loading={v?.loading && v?.playing}
+      title={playing ? "Pause" : "Play"}
+      aria-label={playing ? "Pause" : "Play"}
+      disabled={!cur}
+      onclick={() => (player.screen ? player.screen.toggle() : player.toggle())}
+    >
+      <Icon name={playing ? "pause" : "play"} filled />
+    </button>
+  {:else if id === "bar.next"}
+    <button class="ctl" title="Next" aria-label="Next" disabled={!cur} onclick={() => player.next()}>
+      <Icon name="next" size="sm" filled />
+    </button>
+  {:else if id === "bar.repeat"}
+    <button
+      class="ctl repeat"
+      class:on={v?.repeat !== "off"}
+      title={repeatLabel}
+      aria-label={repeatLabel}
+      onclick={() => player.cycleRepeat()}
+    >
+      <Icon name="repeat" size="sm" />
+      {#if v?.repeat === "one"}<span class="one">1</span>{/if}
+    </button>
+  {:else if id === "bar.scrobble" && scrobbling}
+    <button
+      class="ctl"
+      class:on={scrobbling.on}
+      title={scrobbling.on ? "Scrobbling is on. Click to pause it" : "Scrobbling is paused. Click to turn it on"}
+      aria-label="Scrobbling"
+      aria-pressed={scrobbling.on}
+      onclick={() => void scrobbling.toggle()}
+    >
+      <Icon name={scrobbling.on ? "scrobble" : "scrobble-off"} size="sm" />
+    </button>
+  {:else if id === "bar.discord" && discord}
+    <button
+      class="ctl"
+      class:on={discord.enabled && !discord.hidden}
+      class:dim={discord.enabled && !!discord.hidden}
+      title={discordTip}
+      aria-label="Show on Discord"
+      aria-pressed={discord.enabled}
+      onclick={() => void discord.toggle()}
+    >
+      <Icon name={discord.enabled && !discord.hidden ? "discord" : "discord-off"} size="sm" />
+    </button>
+  {:else if id === "bar.bass"}
+    <button
+      class="ctl"
+      class:on={bassStrip}
+      title="Bass visualizer"
+      aria-label="Bass visualizer"
+      aria-pressed={bassStrip}
+      onclick={onToggleBass}
+    >
+      <Icon name="bass" size="sm" />
+    </button>
+  {:else if id === "bar.waveform"}
+    <button
+      class="ctl"
+      class:on={wideWaveform}
+      title="Full-width waveform"
+      aria-label="Full-width waveform"
+      aria-pressed={wideWaveform}
+      onclick={onToggleWaveform}
+    >
+      <Icon name="waveform" size="sm" />
+    </button>
+  {:else if id === "bar.sound"}
+    <!-- At another speed the button says which, small under its icon: the icon
+         stays, and nothing beside it moves. -->
+    {@const speed = v?.speed ?? 1}
+    <button
+      class="ctl"
+      class:on={!!soundFrom || speed !== 1}
+      title={speed === 1 ? "Equalizer, speed and crossfade" : `Playing at ${speedLabel(speed)}. Equalizer, speed and crossfade`}
+      aria-label="Sound"
+      data-sound-button
+      aria-haspopup="dialog"
+      aria-expanded={!!soundFrom}
+      onclick={(e) => toggleSound(e.currentTarget)}
+    >
+      <Icon name="equalizer" size="sm" />
+      {#if speed !== 1}<span class="rate tabular">{speedLabel(speed)}</span>{/if}
+    </button>
+  {:else if id === "bar.nowplaying"}
+    <button class="ctl" data-tour="nowplaying-button" class:on={nowPlayingOpen} title="Now playing" aria-label="Now playing panel" aria-pressed={nowPlayingOpen} onclick={onToggleNowPlaying}>
+      <Icon name="panel" size="sm" />
+    </button>
+  {:else if id === "bar.queue"}
+    <button class="ctl" class:on={queueOpen} title="Queue" aria-label="Queue" aria-pressed={queueOpen} onclick={onToggleQueue}>
+      <Icon name="queue" size="sm" />
+    </button>
+  {:else if id === "bar.volume"}
+    {@render loudness()}
+  {:else if id === "bar.fullscreen"}
+    <button
+      class="ctl"
+      data-tour="fullscreen-button"
+      title={fullScreen ? "Exit full screen" : "Full screen"}
+      aria-label="Full screen"
+      aria-pressed={fullScreen}
+      disabled={!cur && !fullScreen}
+      onclick={onToggleFullScreen}
+    >
+      <Icon name={fullScreen ? "fullscreen-exit" : "fullscreen"} size="sm" />
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet loudness()}
+  <button
+    class="ctl"
+    title={v?.muted ? "Unmute" : "Mute"}
+    aria-label={v?.muted ? "Unmute" : "Mute"}
+    onclick={() => player.setMuted(!v?.muted)}
+  >
+    <Icon name={v?.muted || v?.volume === 0 ? "mute" : "volume"} size="sm" />
+  </button>
+  <VolumeSlider volume={v?.volume ?? 80} muted={v?.muted ?? false} onSet={(to) => player.setVolume(to)} />
+{/snippet}
+
+{#snippet pieces(zone: ZoneId)}
+  {#each layout.show(zone, exists, rating ? "bar.rating" : null) as id (id)}
+    <LayoutPiece {id} {zone}>{@render control(id)}</LayoutPiece>
+  {/each}
+{/snippet}
+
+<footer class="bar {layout.current.bar}" aria-label="Player">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="now" data-tour={cur ? "now-song" : undefined} oncontextmenu={openContext}>
     {#if cur}
       <!-- The cover and title drag the song onto a playlist, like a row. -->
       <span class="grab" draggable={playlists ? "true" : undefined} ondragstart={(e) => startItemDrag(e, cur)} ondragend={endSongDrag} aria-hidden="true">
-        <Cover src={itemCover(cur)} size="md" blend={player.fade} />
+        <Cover src={itemCover(cur)} size="md" blend={player.fade} look={player.coverLook()} />
       </span>
       {#key cur.uid}
         <div class="text" class:blend-in={player.fade > 0} style:--blend={`${player.fade / 2}s`}>
@@ -352,164 +562,33 @@
         </div>
       {/key}
 
+    {/if}
+    {#if cur || layout.editing}
       <!-- The song's actions as one quiet group right after its title and artist. -->
-      <div class="actions">
-      {#if ratings}
-        <span class="rating">
-          <RatingBox
-            value={ratings.rating(trackId)}
-            label={cur.title ?? "the playing song"}
-            wheel
-            bind:editing={rating}
-            quiet
-            onSave={(r) => void rate(r)}
-          />
-        </span>
-      {/if}
-      {#if moreItems.some((e) => !isDivider(e))}
-        <button class="ctl" title="More" aria-label="More for the playing song" aria-haspopup="menu" onclick={openMore}>
-          <Icon name="more" size="sm" filled />
-        </button>
-      {/if}
-      </div>
+      <div class="actions" data-zone="barLeft" data-dir="x">{@render pieces("barLeft")}</div>
     {/if}
   </div>
 
   <div class="middle">
-    <div class="controls">
-      <button
-        class="ctl"
-        class:on={v?.shuffle}
-        title={!v?.shuffle ? "Shuffle: off" : mixing ? "Shuffle: on, with similar songs" : "Shuffle: on"}
-        aria-label="Shuffle"
-        aria-pressed={v?.shuffle ?? false}
-        onclick={() => player.cycleShuffle()}
-      >
-        <Icon name={mixing ? "shuffle-similar" : "shuffle"} size="sm" />
-      </button>
-      <button class="ctl" title="Previous" aria-label="Previous" disabled={!cur} onclick={() => player.previous()}>
-        <Icon name="previous" size="sm" filled />
-      </button>
-      <button
-        class="main"
-        class:loading={v?.loading && v?.playing}
-        title={playing ? "Pause" : "Play"}
-        aria-label={playing ? "Pause" : "Play"}
-        disabled={!cur}
-        onclick={() => (player.screen ? player.screen.toggle() : player.toggle())}
-      >
-        <Icon name={playing ? "pause" : "play"} filled />
-      </button>
-      <button class="ctl" title="Next" aria-label="Next" disabled={!cur} onclick={() => player.next()}>
-        <Icon name="next" size="sm" filled />
-      </button>
-      <button
-        class="ctl repeat"
-        class:on={v?.repeat !== "off"}
-        title={repeatLabel}
-        aria-label={repeatLabel}
-        onclick={() => player.cycleRepeat()}
-      >
-        <Icon name="repeat" size="sm" />
-        {#if v?.repeat === "one"}<span class="one">1</span>{/if}
-      </button>
-    </div>
+    <div class="controls" data-zone="barCenter" data-dir="x">{@render pieces("barCenter")}</div>
     <Waveform {player} variant="plain" />
   </div>
+
+  <!-- What comes and goes floats above the bar, so it never pushes an icon. -->
+  {#if player.notice && !rawOf(player.notice)}
+    <p class="above notice" role="status" title={player.notice}>{player.notice}</p>
+  {:else if v?.stop_after && cur}
+    <button class="above stop-after" title="Turn off: keep playing after this song" onclick={() => player.setStopAfter(false)}>Stops after this song</button>
+  {:else if sleepLeft != null}
+    <button class="above stop-after" title="Turn off the sleep timer" onclick={() => player.setSleep(null)}>Pauses in {sleepLeft} min</button>
+  {/if}
 
   <div class="right">
     <!-- Two groups, so a narrow window stacks them instead of running into the seek bar. -->
     <div class="group extras">
-    {#if player.notice && !rawOf(player.notice)}
-      <p class="notice" role="status" title={player.notice}>{player.notice}</p>
-    {:else if v?.stop_after && cur}
-      <button class="stop-after" title="Turn off: keep playing after this song" onclick={() => player.setStopAfter(false)}>Stops after this song</button>
-    {:else if sleepLeft != null}
-      <button class="stop-after" title="Turn off the sleep timer" onclick={() => player.setSleep(null)}>Pauses in {sleepLeft} min</button>
-    {/if}
-    {#if onSound && (v?.speed ?? 1) !== 1}
-      <button class="speed tabular" title="Playing at another speed. Click to change it" onclick={onSound}>{speedLabel(v?.speed ?? 1)}</button>
-    {/if}
-    {#if scrobbling && scrobbling.connected.length}
-      <button
-        class="ctl"
-        class:on={scrobbling.on}
-        title={scrobbling.on ? "Scrobbling is on. Click to pause it" : "Scrobbling is paused. Click to turn it on"}
-        aria-label="Scrobbling"
-        aria-pressed={scrobbling.on}
-        onclick={() => void scrobbling.toggle()}
-      >
-        <Icon name={scrobbling.on ? "scrobble" : "scrobble-off"} size="sm" />
-      </button>
-    {/if}
-    {#if discord && discord.hasId}
-      <button
-        class="ctl"
-        class:on={discord.enabled && !discord.hidden}
-        class:dim={discord.enabled && !!discord.hidden}
-        title={discordTip}
-        aria-label="Show on Discord"
-        aria-pressed={discord.enabled}
-        onclick={() => void discord.toggle()}
-      >
-        <Icon name={discord.enabled && !discord.hidden ? "discord" : "discord-off"} size="sm" />
-      </button>
-    {/if}
-    {#if onToggleBass}
-      <button
-        class="ctl"
-        class:on={bassStrip}
-        title="Bass visualizer"
-        aria-label="Bass visualizer"
-        aria-pressed={bassStrip}
-        onclick={onToggleBass}
-      >
-        <Icon name="bass" size="sm" />
-      </button>
-    {/if}
-    {#if onToggleWaveform}
-      <button
-        class="ctl"
-        class:on={wideWaveform}
-        title="Full-width waveform"
-        aria-label="Full-width waveform"
-        aria-pressed={wideWaveform}
-        onclick={onToggleWaveform}
-      >
-        <Icon name="waveform" size="sm" />
-      </button>
-    {/if}
+    <div class="group" data-zone="barExtras" data-dir="x">{@render pieces("barExtras")}</div>
     </div>
-    <div class="group">
-    <button class="ctl" data-tour="nowplaying-button" class:on={nowPlayingOpen} title="Now playing" aria-label="Now playing panel" aria-pressed={nowPlayingOpen} onclick={onToggleNowPlaying}>
-      <Icon name="panel" size="sm" />
-    </button>
-    <button class="ctl" class:on={queueOpen} title="Queue" aria-label="Queue" aria-pressed={queueOpen} onclick={onToggleQueue}>
-      <Icon name="queue" size="sm" />
-    </button>
-    <button
-      class="ctl"
-      title={v?.muted ? "Unmute" : "Mute"}
-      aria-label={v?.muted ? "Unmute" : "Mute"}
-      onclick={() => player.setMuted(!v?.muted)}
-    >
-      <Icon name={v?.muted || v?.volume === 0 ? "mute" : "volume"} size="sm" />
-    </button>
-    <VolumeSlider volume={v?.volume ?? 80} muted={v?.muted ?? false} onSet={(to) => player.setVolume(to)} />
-    {#if onToggleFullScreen}
-      <button
-        class="ctl"
-        data-tour="fullscreen-button"
-        title={fullScreen ? "Exit full screen" : "Full screen"}
-        aria-label="Full screen"
-        aria-pressed={fullScreen}
-        disabled={!cur && !fullScreen}
-        onclick={onToggleFullScreen}
-      >
-        <Icon name={fullScreen ? "fullscreen-exit" : "fullscreen"} size="sm" />
-      </button>
-    {/if}
-    </div>
+    <div class="group" data-zone="barRight" data-dir="x">{@render pieces("barRight")}</div>
   </div>
 </footer>
 
@@ -517,8 +596,18 @@
   <RowMenu x={menu.x} y={menu.y} items={moreItems} onClose={() => (menu = null)} />
 {/if}
 
+{#if sound && soundFrom}
+  <SoundPopup
+    {sound}
+    anchor={soundFrom}
+    onAll={() => ((soundFrom = null), onSound?.())}
+    onClose={() => (soundFrom = null)}
+  />
+{/if}
+
 <style>
   .bar {
+    position: relative;
     flex: none;
     height: var(--player-height);
     display: grid;
@@ -526,6 +615,26 @@
     align-items: center;
     gap: var(--space-5);
     padding: 0 var(--space-5) var(--panel-gap);
+  }
+  /* The bar's height, from Edit layout. Slim has the controls and the seek bar on one line. */
+  .bar.slim {
+    --player-height: var(--player-height-slim);
+    --art-md: var(--art-sm);
+  }
+  .bar.slim .middle {
+    flex-direction: row;
+    gap: var(--space-4);
+  }
+  .bar.tall {
+    --player-height: var(--player-height-tall);
+    --art-md: var(--art-tall);
+    --control-main: var(--control-main-tall);
+  }
+  .bar.tall .title {
+    font-size: var(--font-size-lg);
+  }
+  .bar.tall .middle {
+    gap: var(--space-3);
   }
   .now {
     display: flex;
@@ -666,6 +775,12 @@
     flex-wrap: wrap;
     align-content: center;
     min-width: 0;
+    container-type: inline-size;
+  }
+  /* A tight column gives up some of the volume slider before it stacks: with
+     every optional button (nine of them) still one line in a 1280px window. */
+  .right :global(.volume) {
+    width: clamp(var(--volume-width-narrow), calc(100cqw - var(--control-size) * 9), var(--volume-width));
   }
   .group {
     display: flex;
@@ -673,50 +788,51 @@
     justify-content: flex-end;
     min-width: 0;
   }
-  /* The extras take what room the line has; a long note gets cut, never a button. */
-  .extras {
-    max-width: 100%;
-  }
-  .notice {
-    flex: 1;
-    min-width: 0;
-    margin: 0 var(--space-3) 0 0;
-    font-size: var(--font-size-xs);
-    color: var(--color-warning);
-    text-align: right;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    user-select: text;
-  }
-  /* A quiet reminder that playback stops after this song; a click turns it off. */
-  .stop-after {
-    flex: 1;
-    min-width: 0;
-    margin: 0 var(--space-3) 0 0;
-    padding: 0;
-    border: none;
-    background: none;
-    font-size: var(--font-size-xs);
-    color: var(--color-text-tertiary);
-    text-align: right;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .speed {
+  .extras .group {
     flex: none;
-    padding: 0 var(--space-2);
+  }
+  /* A short message or a reminder: a small chip just above the bar's right
+     end, out of the row so nothing beside it moves. */
+  .above {
+    position: absolute;
+    z-index: 3;
+    right: var(--space-5);
+    bottom: calc(100% + var(--space-2));
+    max-width: min(var(--dialog-width), calc(100% - var(--space-5) * 2));
+    margin: 0;
+    padding: var(--space-2) var(--space-4);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-xs);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-pill);
-    background: none;
-    font-size: var(--font-size-xs);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
+    box-shadow: var(--shadow-float);
+  }
+  .notice {
+    color: var(--color-warning);
+    user-select: text;
+  }
+  /* A quiet reminder that playback stops after this song, or of the sleep
+     timer; a click turns it off. */
+  .stop-after {
     color: var(--color-text-secondary);
   }
-  .speed:hover {
-    color: var(--color-text);
+  /* Out of the row, under the icon, so neither the icon nor its neighbours move. */
+  .rate {
+    position: absolute;
+    left: 50%;
+    top: calc(50% + var(--icon-sm) / 2);
+    transform: translateX(-50%);
+    white-space: nowrap;
+    pointer-events: none;
+    font-size: var(--font-size-badge);
+    font-weight: var(--font-weight-heavy);
+    line-height: 1;
   }
   .stop-after:hover {
-    color: var(--color-text-secondary);
+    color: var(--color-text);
   }
 </style>

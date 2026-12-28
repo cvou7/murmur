@@ -670,3 +670,122 @@ async fn names_read_from_titles_go_together_only_as_they_were_read() {
     assert_eq!(names(ids[0]), ("bleood - pain".into(), "archive".into()));
     assert_eq!(names(ids[1]), ("m4ri - hollow".into(), "archive".into()));
 }
+
+/// A song that's been taken down, and nothing the catalogs are sure of.
+fn taken_down(fake: Fake) -> (Setup, i64) {
+    let s = setup(fake);
+    let t = tracks::insert_or_get(&s.db.conn(), &song("pain", Some("bleood"), None))
+        .unwrap()
+        .0;
+    track_sources::save(
+        &s.db.conn(),
+        t.id,
+        &track_sources::Known {
+            source_url: URL.into(),
+            gone_since: Some("2026-12-01T00:00:00Z".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    (s, t.id)
+}
+
+fn found() -> Value {
+    json!({"entries": [
+        {"id": "zzzzzzzzzzz", "url": "https://www.youtube.com/watch?v=zzzzzzzzzzz",
+         "title": "Bleood - Pain (Full Album)", "duration": 1642, "channel": "Necromuffin"},
+        {"id": "yyyyyyyyyyy", "url": "https://www.youtube.com/watch?v=yyyyyyyyyyy",
+         "title": "pain", "duration": 141, "channel": "bleood",
+         "thumbnails": [{"url": "https://i.ytimg.com/vi/yyyyyyyyyyy/hq720.jpg"}]},
+        // The one that's gone, and a link to somewhere else.
+        {"id": "abcdefghijk", "url": URL, "title": "pain", "duration": 142},
+        {"id": "x", "url": "https://example.com/pain", "title": "pain"}
+    ]})
+}
+
+#[tokio::test]
+async fn another_copy_can_be_searched_for_and_is_only_taken_when_picked() {
+    let fake = Fake {
+        listing: Some(found()),
+        ..Default::default()
+    };
+    let asked = fake.asked.clone();
+    let (s, id) = taken_down(fake);
+    let path = format!("/resolve/{id}/search");
+    let (st, v) = call(&s.m, "POST", &path, Some(json!({}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["query"], "bleood pain");
+    let results = v["results"].as_array().unwrap();
+    // The nearest length first; the dead link and the other site left out.
+    // (The fake gives SoundCloud nothing: these rows have no page link.)
+    let titles: Vec<&str> = results
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["pain", "Bleood - Pain (Full Album)"]);
+    let asked = asked.lock().unwrap().join("\n");
+    assert!(asked.contains("listing ytsearch5:bleood pain"), "{asked}");
+    assert!(asked.contains("listing scsearch5:bleood pain"), "{asked}");
+    // Nothing moved by searching.
+    let t = tracks::get(&s.db.conn(), id).unwrap().unwrap();
+    assert_eq!(t.source_url.as_deref(), Some(URL));
+
+    let pick = json!({"lookup_id": v["lookup_id"], "candidate": results[0]["id"]});
+    let (st, v) = call(&s.m, "POST", &format!("/resolve/{id}/pick"), Some(pick)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let t = tracks::get(&s.db.conn(), id).unwrap().unwrap();
+    assert_eq!(t.source_id.as_deref(), Some("yyyyyyyyyyy"));
+    assert_eq!((t.id, t.title.as_str()), (id, "pain"));
+    assert!(!t.source_gone);
+    let changed = page(&s.m).await["changed"].clone();
+    assert_eq!(changed[0]["what"], "copy");
+
+    let (st, _) = call(&s.m, "POST", &format!("/resolve/{id}/copy/undo"), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let t = tracks::get(&s.db.conn(), id).unwrap().unwrap();
+    assert_eq!(t.source_url.as_deref(), Some(URL));
+    assert!(t.source_gone, "it's still gone there");
+}
+
+#[tokio::test]
+async fn a_pasted_link_is_shown_before_its_used_and_bad_ones_are_refused() {
+    let (s, id) = taken_down(Fake {
+        page: Some(json!({"title": "pain", "channel": "bleood", "duration": 140})),
+        ..Default::default()
+    });
+    let path = format!("/resolve/{id}/search");
+    let link = "https://soundcloud.com/bleood/pain?si=abc";
+    let (st, v) = call(&s.m, "POST", &path, Some(json!({"query": link}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["results"][0]["link"],
+        "https://soundcloud.com/bleood/pain"
+    );
+    assert_eq!(v["results"][0]["source_label"], "SoundCloud");
+
+    for bad in ["https://example.com/pain", "   "] {
+        let (st, v) = call(&s.m, "POST", &path, Some(json!({"query": bad}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
+    let (st, _) = call(
+        &s.m,
+        "POST",
+        &format!("/resolve/{id}/pick"),
+        Some(json!({"lookup_id": 999, "candidate": "link"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::GONE);
+
+    // Back online: there's nothing to replace.
+    track_sources::save(
+        &s.db.conn(),
+        id,
+        &track_sources::Known {
+            source_url: URL.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (st, v) = call(&s.m, "POST", &path, Some(json!({}))).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+}

@@ -74,7 +74,7 @@ export const SCREENS: readonly ScreenDef[] = [
   // Organize files, opened from Settings and the song menu.
   { id: "organize", label: "Organize files", icon: "folder", modules: ["organize"], inPanel: false },
   // Only modules with settings of their own give the Settings screen a reason to exist.
-  { id: "settings", label: "Settings", icon: "settings", modules: ["downloads", "playback", "library", "musicbee", "lastfm", "listenbrainz", "lyrics", "discord", "backup", "react", "duplicates"], inPanel: false },
+  { id: "settings", label: "Settings", icon: "settings", modules: ["downloads", "playback", "library", "musicbee", "lastfm", "listenbrainz", "lyrics", "discord", "backup", "react", "duplicates", "extension", "subsonic"], inPanel: false },
 ];
 
 export function availableScreens(modulesOn: readonly string[]): ScreenDef[] {

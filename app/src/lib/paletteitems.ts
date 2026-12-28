@@ -12,6 +12,8 @@ import type { AutoPlaylists } from "./autoplaylists.svelte";
 import type { Battles } from "./battle.svelte";
 import type { DiscordPresence } from "./discordpresence.svelte";
 import { libraryGo } from "./goto";
+import { isCard, PIECE_NAMES, READY_LAYOUTS, stacks } from "./layout";
+import type { LayoutStore } from "./layout.svelte";
 import type { Later } from "./later.svelte";
 import type { Library } from "./library.svelte";
 import { linkIntent } from "./linkintent.svelte";
@@ -25,7 +27,7 @@ import type { Privacy } from "./privacy.svelte";
 import type { Ratings } from "./ratings.svelte";
 import type { Reactor } from "./react.svelte";
 import type { Scrobbling } from "./scrobbling.svelte";
-import { addQueueItem, playlistItems, songMenu, trackSong } from "./songmenu";
+import { addQueueItem, playlistItems, queueIds, songMenu, trackSong } from "./songmenu";
 import { hasFile } from "./track";
 import type { ItemSpec, OnAdd, PlaylistRef, QueueItem, SitePlaylist, Track } from "./types";
 import type { Undo } from "./undo.svelte";
@@ -45,6 +47,10 @@ export interface PaletteContext {
   privacy: Privacy | null;
   battles: Battles | null;
   artists: Artists | null;
+  /** Null with the layout module off. */
+  layout?: LayoutStore | null;
+  /** The queue, wherever the layout has it. */
+  queue?: { open: boolean; toggle: () => void };
   reactor: Reactor | null;
   scrobbling: Scrobbling | null;
   discordPresence: DiscordPresence | null;
@@ -140,7 +146,12 @@ async function openSettings(c: PaletteContext, heading: string) {
   window.addEventListener("pointerdown", stop, { once: true });
   for (let i = 0; i < 16 && !touched && c.view.screen === "settings"; i++) {
     await tick();
-    document.getElementById(heading)?.scrollIntoView?.({ block: "start" });
+    const found = document.getElementById(heading);
+    const section = found?.closest<HTMLElement>("[data-section]")?.dataset.section;
+    if (section) c.view.settingsSection = section;
+    for (let fold = found?.closest("details"); fold; fold = fold.parentElement?.closest("details") ?? null) fold.open = true;
+    await tick();
+    found?.scrollIntoView?.({ block: "start" });
     await new Promise((r) => setTimeout(r, 50));
   }
   window.removeEventListener("wheel", stop);
@@ -156,7 +167,7 @@ function currentCommands(c: PaletteContext, out: PaletteItem[]) {
   const add = (id: string, title: string, icon: PaletteItem["icon"], run: () => void, more: Partial<PaletteItem> = {}) =>
     out.push({ id: `now:${id}`, kind: "command", title, sub, icon, run, ...more });
   if (playlists) {
-    const items = async () => playlistItems(playlists, (p: PlaylistRef) => addQueueItem(playlists, now, p));
+    const items = async () => playlistItems(playlists, (p: PlaylistRef) => addQueueItem(playlists, now, p), undefined, queueIds(now));
     add("playlist", "Add playing song to a playlist", "playlist-add", () => {}, { menu: items, verb: "Choose", menuTitle: "Add to playlist" });
   }
   const sleeper = player as unknown as NewerPlayer;
@@ -209,6 +220,12 @@ function commands(c: PaletteContext): PaletteItem[] {
       add("previous", "Previous song", "previous", () => void player.previous(), { keywords: "back last", keys: "Ctrl+←" });
       add("stopafter", "Stop after this song", "stop", () => void player.setStopAfter(!v?.stop_after), { on: !!v?.stop_after });
     }
+    if (player.current && on("highlights")) {
+      add("highlights", "Highlights only", "waveform", () => void player.setHighlightsOnly(!v?.highlights_only), {
+        on: !!v?.highlights_only,
+        keywords: "favorite parts skip",
+      });
+    }
     add("shuffle", "Shuffle", "shuffle", () => void player.setShuffle(!v?.shuffle), { on: !!v?.shuffle, keywords: "random order" });
     const repeat = v?.repeat ?? "off";
     const names = { off: "off", all: "all", one: "one song" };
@@ -217,7 +234,7 @@ function commands(c: PaletteContext): PaletteItem[] {
     const step = (by: number) => void player.setVolume(Math.min(100, Math.max(0, (player.view?.volume ?? 0) + by)));
     add("louder", "Volume up", "volume", () => step(10), { keywords: "louder" });
     add("quieter", "Volume down", "volume", () => step(-10), { keywords: "quieter softer" });
-    add("queue", "Queue", "queue", () => view.toggleQueue(), { on: view.queueOpen, keywords: "up next show hide" });
+    add("queue", "Queue", "queue", c.queue?.toggle ?? (() => view.toggleQueue()), { on: c.queue?.open ?? view.queueOpen, keywords: "up next show hide" });
     // The mini full view takes the panel's place, as the player bar's button knows.
     const mini = !!newer(view).miniFull;
     const panel = view.nowPlaying && !view.queueOpen && !mini;
@@ -268,6 +285,23 @@ function commands(c: PaletteContext): PaletteItem[] {
   }
   add("tour", "Show the tour", "info", shows(c, startTour), { keywords: "guide help walkthrough how to start" });
   add("panel", "Your library panel", "sidebar", shows(c, () => view.setPanelHidden(!view.panelHidden)), { on: !view.panelHidden, keywords: "sidebar show hide left" });
+  const layout = c.layout;
+  if (layout) {
+    add("layout", "Edit layout", "layout", () => layout.start(), { keywords: "customize arrange move hide panels buttons float dock top bar views icons" });
+    // Switching between layouts matters once there's one to switch to.
+    if (layout.saved.length || !layout.isCurrent(null)) add("layout:default", "Layout: Default", "layout", () => layout.use(null), { keywords: "reset switch" });
+    for (const s of READY_LAYOUTS) add(`layout:${s.name}`, `Layout: ${s.name}`, "layout", () => layout.use(s), { keywords: "switch ready-made" });
+    // The way back for a part of Now Playing whose panel was closed.
+    if (player) {
+      for (const p of stacks(layout.current).flat()) {
+        // "Queue" does it for the queue.
+        if (isCard(p) && p !== "card.next") add(`own:${p}`, `${PIECE_NAMES[p]} panel`, "panel", shows(c, () => layout.showOwn(p, layout.isHidden(p))), { on: !layout.isHidden(p), keywords: "show hide" });
+      }
+    }
+    if (layout.saved.length) {
+      for (const s of layout.saved) add(`layout:${s.id}`, `Layout: ${s.name}`, "layout", () => layout.use(s), { keywords: "switch" });
+    }
+  }
   if (view.canBack) add("back", "Back", "back", shows(c, () => view.back()), { keywords: "previous page" });
   if (view.canForward) add("forward", "Forward", "forward", shows(c, () => view.forward()), { keywords: "next page" });
   if (c.undo.canUndo) add("undo", "Undo last change", "undo", () => void c.undo.undo(), { keys: "Ctrl+Z" });
@@ -319,11 +353,14 @@ function commands(c: PaletteContext): PaletteItem[] {
 const SECTIONS: [heading: string, name: string, module: string, keywords: string][] = [
   ["player-heading", "Player", "playback", "output device speakers headphones normalize volume autoplay similar songs"],
   ["sound-heading", "Sound", "sound", "equalizer eq speed loudness crossfade normalize bass treble"],
+  ["parts-heading", "Highlights", "highlights", "favorite parts jump skip mark"],
   ["song-credits-heading", "Song credits", "song_credits", "producer writer"],
   ["library-heading", "Library folders", "library", "add folder music scan"],
   ["duplicates-heading", "Duplicates", "duplicates", "copies"],
   ["downloads-heading", "Downloads", "downloads", "ask always never"],
-  ["lyrics-heading", "Lyrics", "lyrics", "word by word karaoke"],
+  ["lyrics-heading", "Lyrics", "lyrics", "word by word karaoke translate translation language romaji latin letters"],
+  ["extension-heading", "Browser extension", "extension", "connect chrome firefox youtube soundcloud code"],
+  ["phone-heading", "Phone apps", "subsonic", "subsonic android iphone mobile server password"],
   ["react-heading", "React to music", "react", "effects strength rumble shake"],
   ["lastfm-heading", "Last.fm", "lastfm", "scrobble account connect"],
   ["listenbrainz-heading", "ListenBrainz", "listenbrainz", "scrobble account connect token"],
@@ -360,7 +397,16 @@ function pages(c: PaletteContext): PaletteItem[] {
       out.push({ id: `page:${heading}`, kind: "page", title: `${name} settings`, icon: "settings", keywords, run: () => void openSettings(c, heading) });
     }
     if (newer(c.view).setCorners) {
-      const sections = [["corners-heading", "Corners", "appearance rounded sharp look"]];
+      const sections = [
+        ["theme-heading", "Theme", "appearance color colour light dark cocoa slate custom accent"],
+        ["surface-heading", "Surface", "appearance glass blur transparency frosted liquid seamless outline"],
+        ["corners-heading", "Corners", "appearance rounded sharp look"],
+      ];
+      if (c.player) {
+        sections.push(["measure-heading", "Waveform", "appearance height average peaks loudness full-width"]);
+        // It only shows during a crossfade.
+        if (c.modules.includes("sound")) sections.push(["look-heading", "Cover change", "appearance crossfade fade onion skin pixels mosaic"]);
+      }
       // Only the desktop app knows its version, so a browser has no About.
       if (isTauri()) sections.push(["about-heading", "About and updates", "version check update"]);
       for (const [heading, title, keywords] of sections) {
@@ -527,7 +573,7 @@ function songEntries(c: PaletteContext, tracks: readonly Track[]): PaletteItem[]
           battles: c.battles,
           play: can ? play : undefined,
           ...libraryGo(t, view, c.artists),
-          inPlaylists: playlists ? await playlists.inMenu(t.id, (p) => (view.setFullScreen(false), view.openPlaylist(p))) : null,
+          inPlaylists: playlists ? await playlists.inMenu(t.id, (p, at) => (view.setFullScreen(false), view.openPlaylist(p, at))) : null,
           end: [],
         }),
     };

@@ -169,7 +169,7 @@
       items.push({ label: "Play next", run: () => void player.playNext(specs) });
       items.push({ label: "Add to queue", run: () => void player.addToQueue(specs) });
     }
-    if (playlists) items.push(playlists.addMenu((p) => playlists.addTracks(p, row.ids)));
+    if (playlists) items.push(playlists.addMenu((p) => playlists.addTracks(p, row.ids), row.ids));
     if (items.length) menu = { x: e.clientX, y: e.clientY, items };
   }
 
@@ -375,6 +375,8 @@
     position: fixed;
     z-index: 30;
     width: var(--library-panel-min);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     box-shadow: var(--shadow-float);
   }
   ul.grid {

@@ -56,7 +56,7 @@
 
 <div class="wrap">
 {@render bar?.()}
-<section class="expanded" aria-label="Your library" bind:clientWidth={width}>
+<section class="expanded sheet" aria-label="Your library" bind:clientWidth={width}>
   <div class="main">
     <header>
       <h2>Your library</h2>
@@ -132,9 +132,6 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    background: var(--color-surface);
-    border: var(--border-width) solid var(--color-border);
-    border-radius: var(--radius-lg);
     overflow: hidden;
   }
   .shrink {
@@ -186,7 +183,7 @@
   }
   .tab.on {
     background: var(--color-text);
-    color: var(--color-surface);
+    color: var(--color-primary-text);
   }
   .split {
     flex: 1;

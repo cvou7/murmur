@@ -23,8 +23,9 @@ use crate::Metadata;
 /// After starting, so it's out of the way of everything else.
 const FIRST: Duration = Duration::from_secs(90);
 const GAP: Duration = Duration::from_secs(20);
-/// Nothing is due.
-const IDLE: Duration = Duration::from_secs(15 * 60);
+/// Nothing is due. Short, so a song that just failed to play is looked at
+/// soon; finding that out reads the database only.
+const IDLE: Duration = Duration::from_secs(60);
 /// The sites haven't answered a few times in a row.
 const TROUBLE: Duration = Duration::from_secs(10 * 60);
 const MAX_SILENT: u32 = 3;

@@ -31,6 +31,7 @@
     | "artist"
     | "external"
     | "waveform"
+    | "highlight"
     | "bass"
     | "tune"
     | "equalizer"
@@ -78,11 +79,15 @@
     | "autoplaylist"
     | "video"
     | "discover"
-    | "pin";
+    | "pin"
+    | "grip"
+    | "eye"
+    | "eye-off"
+    | "layout";
   let { name, size = "md", filled = false }: { name: Name; size?: "sm" | "md"; filled?: boolean } = $props();
 
   /** The crossed-out icons: another icon with a slash cut through it. */
-  const OFF = { "scrobble-off": "scrobble", "later-off": "later", "discord-off": "discord" } as const;
+  const OFF = { "scrobble-off": "scrobble", "later-off": "later", "discord-off": "discord", "eye-off": "eye" } as const;
   type Off = keyof typeof OFF;
   const isOff = (n: Name): n is Off => n in OFF;
 
@@ -124,10 +129,12 @@
     // Two sparkles: the effects panel in full screen .
     effects: "M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8-5.2L3 11l5.2-1.8L10 4ZM18 3v5M15.5 5.5h5M18 17v4M16 19h4",
     sidebar: "M4 4h16v16H4zM10 4v16",
+    // Brackets around a stretch of waveform: a part of the song.
+    highlight: "M7 4H4v16h3M17 4h3v16h-3M9 10v4M12 8v8M15 10v4",
     // Three round dots, drawn solid so they read at small sizes.
     more: "M4.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M16.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
     plus: "M12 5v14M5 12h14",
-    check: "M5 12.5l4.5 4.5L19 7",
+    check: "M4.5 12.5l5 5L19.5 7",
     artist: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20a7.5 7.5 0 0 1 15 0",
     external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
     // Sliders: search with more than words (Advanced search; Settings' old icon).
@@ -193,6 +200,10 @@
     later: "M6.5 3.5h11v17L12 16l-5.5 4.5v-17Z",
     // A compass: somewhere new (Discover).
     discover: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM15.8 8.2l-2.2 5.4-5.4 2.2 2.2-5.4 5.4-2.2Z",
+    // Edit layout: a handle to drag by, shown or hidden, and a window's panels.
+    grip: "M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01",
+    eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+    layout: "M4 4h16v16H4zM4 15h16M10 4v11",
     pin: "M8 4h8M9.5 4v6l-3 4h11l-3-4V4M12 14v6",
     playlist: "M3 6h12M3 11h12M3 16h7M20 5v11a2.5 2.5 0 1 1-2.5-2.5H20",
     // The playlist lines with a bolt: it fills itself.
@@ -209,7 +220,7 @@
   const cut = $props.id();
 </script>
 
-<svg class="icon {size}" class:filled={filled || name === "more"} class:solid viewBox="0 0 24 24" aria-hidden="true">
+<svg class="icon {size}" class:bold={name === "check"} class:filled={filled || name === "more"} class:solid viewBox="0 0 24 24" aria-hidden="true">
   {#if isOff(name)}
     <!-- Lines need a wider gap than a solid shape for it to show. -->
     <mask id={cut} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
@@ -231,6 +242,10 @@
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  /* A tick is two short lines: at the usual width it looks broken. */
+  .bold {
+    stroke-width: 3;
   }
   .filled {
     fill: currentColor;

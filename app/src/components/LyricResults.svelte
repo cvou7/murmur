@@ -2,7 +2,9 @@
   // The Lyrics pill on the Search screen: songs whose words hold
   // what was typed, with the line it was found on. Forgiving about case,
   // punctuation and small typos (the backend decides). Covers the library
-  // and every song whose lyrics Murmur has fetched.
+  // and every song whose lyrics Murmur has fetched. A timed line plays from
+  // where it's sung. The Library pill shows the library's own matches too
+  // (`libraryOnly`), so they're at hand offline.
   import Said from "./Said.svelte";
   import { untrack } from "svelte";
   import Loading from "./Loading.svelte";
@@ -21,7 +23,7 @@
   import { useLater } from "../lib/later.svelte";
   import { songMenu, trackSong, type MenuSong } from "../lib/songmenu";
   import type { LyricHit, LyricsStore } from "../lib/lyrics.svelte";
-  import type { ArtistKey, ItemSpec, SearchResult, Track } from "../lib/types";
+  import type { ArtistKey, ItemSpec, PlaylistRef, SearchResult, Track } from "../lib/types";
   import type { PagedList } from "../lib/paged.svelte";
 
   let {
@@ -31,6 +33,9 @@
     onArtist,
     onCount,
     limit = null,
+    libraryOnly = false,
+    onMine,
+    onOpenPlaylist,
   }: {
     query: string;
     lyrics: LyricsStore;
@@ -43,6 +48,12 @@
     onCount?: (n: number | null) => void;
     /** Show only this many, and nothing at all when there are none (the Top pill). */
     limit?: number | null;
+    /** Only songs in the library, under a heading; nothing when there are none. */
+    libraryOnly?: boolean;
+    /** How many of them are library songs. */
+    onMine?: (n: number) => void;
+    /** Opens a playlist from a result's "In playlists" menu, at that song. */
+    onOpenPlaylist?: (p: PlaylistRef, at?: number) => void;
   } = $props();
 
   const player = usePlayer();
@@ -70,6 +81,7 @@
         if (id !== seq) return;
         slot = { state: "done", results: r.results };
         onCount?.(r.results.length);
+        onMine?.(r.results.filter((h) => h.track_id != null).length);
       },
       (e) => {
         if (id !== seq) return;
@@ -124,10 +136,15 @@
         ? { url: h.url, title: h.title, artist: h.artist, duration: h.duration, cover_url: h.cover_url }
         : null;
 
+  /** From where the line is sung, when its time is known. */
   function play(h: LyricHit) {
     const s = spec(h);
-    if (s) player?.playItems([s]);
+    if (!s) return;
+    if (h.time != null) player?.playItemAt(s, h.time);
+    else player?.playItems([s]);
   }
+
+  const mine = $derived(slot.state === "done" ? slot.results.filter((h) => h.track_id != null) : []);
 
   const art = (h: LyricHit) => (h.track_id != null ? coverUrl(h.track_id) : h.cover_url);
 
@@ -155,7 +172,8 @@
         save: null,
       };
     }
-    const items = songMenu([song], { player, library, ratings, privacy, battles, playlists, later, play: () => play(h) });
+    const inPlaylists = onOpenPlaylist && playlists ? await playlists.inMenu(h.track_id, onOpenPlaylist) : null;
+    const items = songMenu([song], { player, library, ratings, privacy, battles, playlists, later, play: () => play(h), inPlaylists });
     menu = { x, y, items };
   }
 </script>
@@ -165,7 +183,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <li class="row" class:current aria-current={current ? "true" : undefined} ondblclick={() => play(h)} oncontextmenu={(e) => openMenu(e, h)}>
     {#if player}
-      <button class="cover-play" title="Play" aria-label={`Play ${h.title}`} onclick={() => play(h)}>
+      <button class="cover-play" title={h.time != null ? `Play from ${formatTime(h.time)}` : "Play"} aria-label={`Play ${h.title}`} onclick={() => play(h)}>
         <Cover src={art(h)} size="xs" />
         <span class="overlay"><Icon name="play" size="sm" filled /></span>
       </button>
@@ -176,7 +194,14 @@
       <span class="title">{h.title}</span>
       <span class="dim"><ArtistLine artist={h.artist} credits={h.track_id != null && artists ? artists.creditsOf({ id: h.track_id, artist: h.artist }) : []} {onArtist} /></span>
     </span>
-    <span class="line" title={h.next_line ? `${h.line}\n${h.next_line}` : h.line}>“{h.line}{#if h.next_line} / {h.next_line}{/if}”</span>
+    <span class="found">
+      {#if h.time != null && player}
+        <button class="at tabular" title={`Play from ${formatTime(h.time)}`} aria-label={`Play ${h.title} from ${formatTime(h.time)}`} onclick={() => play(h)} ondblclick={(e) => e.stopPropagation()}>{formatTime(h.time)}</button>
+      {:else}
+        <span class="at"></span>
+      {/if}
+      <span class="line" title={h.next_line ? `${h.line}\n${h.next_line}` : h.line}>“{h.line}{#if h.next_line} / {h.next_line}{/if}”</span>
+    </span>
     <span class="dim tabular right">{h.duration != null ? formatTime(h.duration) : ""}</span>
     <button class="icon-button" title="More" aria-label={`More for ${h.title}`} onclick={(e) => openMenu(e, h)}>
       <Icon name="more" size="sm" />
@@ -184,7 +209,18 @@
   </li>
 {/snippet}
 
-{#if limit != null}
+{#if libraryOnly}
+  {#if mine.length}
+    <section class="mine">
+      <h2>In the lyrics</h2>
+      <ul class="list" aria-label="Library lyrics results">
+        {#each mine as h, i (`${h.track_id}-${i}`)}
+          {@render hitRow(h)}
+        {/each}
+      </ul>
+    </section>
+  {/if}
+{:else if limit != null}
   {#if slot.state === "done" && slot.results.length}
     <ul class="list" aria-label="Lyrics results">
       {#each slot.results.slice(0, limit) as h, i (`${h.track_id ?? h.url}-${i}`)}
@@ -234,10 +270,12 @@
 {/if}
 
 <style>
-  .online {
+  .online,
+  .mine {
     margin-top: var(--space-6);
   }
-  .online h2 {
+  .online h2,
+  .mine h2 {
     margin: 0 0 var(--space-3);
     font-size: var(--font-size-lg);
     font-weight: var(--font-weight-bold);
@@ -295,6 +333,27 @@
     font-size: var(--font-size-sm);
     color: var(--color-text-secondary);
   }
+  .found {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+  /* The time's room is kept without one, so the lines stay in a column. */
+  .at {
+    flex: none;
+    min-width: var(--space-8);
+    padding: 0;
+    border: none;
+    background: none;
+    text-align: right;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-tertiary);
+  }
+  button.at:hover {
+    color: var(--color-text);
+    text-decoration: underline;
+  }
   .line {
     font-size: var(--font-size-sm);
     color: var(--color-text-secondary);
@@ -316,7 +375,8 @@
     display: grid;
     place-items: center;
     border-radius: var(--radius-art);
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

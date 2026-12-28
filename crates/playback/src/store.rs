@@ -162,12 +162,26 @@ const SHAPE_MIGRATIONS: &[Migration] = &[Migration {
 ",
 }];
 
+/// And again. Nothing is deleted: a song measured before is measured again only
+/// when it plays with one of these picked.
+const MEASURE_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "waveforms measured other ways too",
+    sql: "
+    ALTER TABLE playback_waveforms ADD COLUMN tops BLOB;
+    ALTER TABLE playback_waveforms ADD COLUMN heard BLOB;
+    ALTER TABLE playback_stream_waveforms ADD COLUMN tops BLOB;
+    ALTER TABLE playback_stream_waveforms ADD COLUMN heard BLOB;
+",
+}];
+
 /// Brings playback's tables up to date.
 pub fn migrate(db: &murmur_core::Database) -> anyhow::Result<()> {
     db.migrate(crate::NAME, MIGRATIONS)?;
     db.migrate("playback.autoplay", AUTOPLAY_MIGRATIONS)?;
     db.migrate("playback.mids", MID_MIGRATIONS)?;
-    db.migrate("playback.shape", SHAPE_MIGRATIONS)
+    db.migrate("playback.shape", SHAPE_MIGRATIONS)?;
+    db.migrate("playback.measures", MEASURE_MIGRATIONS)
 }
 
 /// Player settings saved next to the queue.

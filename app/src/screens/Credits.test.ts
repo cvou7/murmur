@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import Shell from "../components/Shell.svelte";
 import { View } from "../lib/view.svelte";
 import { diffArtists, fromText, reason } from "../lib/credits.svelte";
@@ -95,13 +95,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A screen listed in the top bar's ⋯ menu, opening the menu to find it. */
-async function otherView(name: RegExp) {
-  // No ⋯ at all when every screen has its own icon.
-  await screen.findByRole("navigation", { name: "Views" });
-  const more = screen.queryByRole("button", { name: "Other views" });
-  if (more) await fireEvent.click(more);
-  return screen.queryByRole("menuitem", { name });
+/** A screen's icon in the top bar, or null. */
+async function topIcon(name: RegExp) {
+  return within(await screen.findByRole("navigation", { name: "Views" })).queryByRole("button", { name });
 }
 
 describe("credits on the Resolve metadata page", () => {
@@ -115,10 +111,13 @@ describe("credits on the Resolve metadata page", () => {
 
   it("is listed in the panel only while songs wait, and marks their rows", async () => {
     render(Shell, { view: new View(), modules: ["credits"] });
-    // Its ⋯ says something is waiting, and the menu says how much.
-    await screen.findByTitle("More (something is waiting)");
-    expect((await otherView(/Resolve metadata/))?.textContent).toContain("2");
+    await waitFor(async () => expect((await topIcon(/Resolve metadata/))?.textContent).toContain("2"));
     expect(await screen.findByText("Check artists")).toBeTruthy();
+    cleanup();
+    // Put away in the ⋯ menu, that says something is waiting.
+    localStorage.setItem("murmur.layout", JSON.stringify({ current: { zones: { morePages: ["page.resolve"] } } }));
+    render(Shell, { view: new View(), modules: ["credits", "layout"] });
+    await screen.findByTitle("More (something is waiting)");
   });
 
   it("is not listed when nothing waits", async () => {
@@ -126,7 +125,7 @@ describe("credits on the Resolve metadata page", () => {
     render(Shell, { view: new View(), modules: ["credits"] });
     await screen.findByText("Song (w/ B & C)");
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/credits"))).toBe(true));
-    expect(await otherView(/Resolve metadata/)).toBeNull();
+    expect(await topIcon(/Resolve metadata/)).toBeNull();
   });
 
   it("opens where the old Credits screen was left", () => {

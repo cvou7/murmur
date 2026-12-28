@@ -1089,3 +1089,45 @@ async fn own_lyrics_say_whether_they_were_written_or_edited() {
     let (_, v) = put_own(&s, me(), theirs).await;
     assert_eq!(v["answer"]["lyrics"]["note"], Value::Null);
 }
+
+#[tokio::test]
+async fn search_reads_new_files_and_lists_a_saved_stream_once() {
+    let s = setup().await;
+    let file = s.dir.path().join("new.mp3");
+    std::fs::write(&file, b"not really audio").unwrap();
+    std::fs::write(
+        file.with_extension("lrc"),
+        "[00:07.00]only in the file\n[00:09.00]and no other\n",
+    )
+    .unwrap();
+    let mut t = song("Fresh", "A", 100.0);
+    t.file_path = Some(file.display().to_string());
+    let id = add(&s, t);
+    // Added a moment ago: nothing has read it yet, and no site is asked.
+    let (status, body) = call(&s.router, "GET", "/api/lyrics/search?q=only+in+the", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"][0]["track_id"], id);
+    assert_eq!(body["results"][0]["time"], 7.0);
+
+    // Lyrics found while streaming, then the song saved to the library.
+    let url = "https://www.youtube.com/watch?v=abcdefghijk";
+    s.db.conn()
+        .execute(
+            "INSERT INTO lyrics (key, url, title, found, plain, source)
+             VALUES ('u:' || ?1, ?1, 'Saved later', 1, 'words from the stream', 'lrclib')",
+            [url],
+        )
+        .unwrap();
+    let mut t = song("Saved later", "B", 100.0);
+    t.source_url = Some(url.into());
+    let saved = add(&s, t);
+    let (_, body) = call(
+        &s.router,
+        "GET",
+        "/api/lyrics/search?q=words+from+the",
+        None,
+    )
+    .await;
+    assert_eq!(body["results"].as_array().unwrap().len(), 1);
+    assert_eq!(body["results"][0]["track_id"], saved);
+}

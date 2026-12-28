@@ -3,6 +3,7 @@
 // puts the steps together: add the song through the core, then, when the
 // downloads module is on, ask (or don't) and send it to downloads.
 
+import type { Missing } from "./resolve.svelte";
 import type { MixSeed } from "./discovery.svelte";
 import { years } from "./years.svelte";
 import { hasFile } from "./track";
@@ -245,6 +246,9 @@ export class Library {
   changed() {
     this.version++;
   }
+
+  /** Opens "Find another copy" for a removed song; null with metadata off. */
+  findCopy: ((song: Missing) => void) | null = null;
 
   /** The song can't play: its source removed it and there's no file. Lists
    * show it dimmed. Never while sources aren't looked at (module off). */

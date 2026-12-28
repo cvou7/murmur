@@ -8,13 +8,18 @@
   // player bar's seek bar shows a sliding bar instead of a position.
   // `wide` is the tall, full-width strip above the player bar; `plain` is the
   // player bar's own seek bar, a normal progress bar.
+  import { useAppearance } from "../lib/appearance.svelte";
   import { onMount, untrack } from "svelte";
   import { ApiError, get, post } from "../lib/api";
+  import { useHighlights } from "../lib/highlights.svelte";
+  import { edgeAt, partAt, SHORTEST, withEdge, withoutPart, withPart, type Part } from "../lib/parts";
   import { formatTime, type Player } from "../lib/player.svelte";
   import type { QueueItem, Waveform } from "../lib/types";
-  import { barHeights } from "../lib/waveform";
+  import { barHeights, waveformPath } from "../lib/waveform";
   import Icon from "./Icon.svelte";
   import Loading from "./Loading.svelte";
+  import HighlightsButton from "./HighlightsButton.svelte";
+  import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
   import WaveComments from "./WaveComments.svelte";
 
   let {
@@ -27,6 +32,7 @@
     /** Show a SoundCloud song's timed comments along the waveform. */
     comments?: boolean;
   } = $props();
+  const appearance = useAppearance();
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let width = $state(0);
@@ -42,6 +48,18 @@
   let preview = $state<number | null>(null);
   let now = $state(0);
 
+  // Highlights (null when that module is off). While they're being edited a
+  // drag marks one and the ends can be pulled; otherwise every click seeks
+  // (Shift+drag still marks), and a right click offers to remove one. The
+  // player bar's seek bar carries the button.
+  const highlights = useHighlights();
+  // The wide waveform is given a little room below its bars for the line, so
+  // the line takes nothing from them.
+  const room = $derived(!!highlights && variant !== "plain");
+  /** Being marked or resized: how it will look, and whose it is. */
+  let draft = $state<{ anchor: number; to: number; edge: { index: number; edge: 0 | 1 } | null } | null>(null);
+  let overEdge = $state(false);
+  let menu = $state<{ x: number; y: number; items: MenuEntry[] } | null>(null);
   // A video in the song's place: its time, length and shape are shown instead.
   const screen = $derived(player.screen);
   let videoPeaks = $state<number[] | null>(null);
@@ -50,8 +68,8 @@
     videoPeaks = null;
     if (!on || variant === "plain") return;
     let cancelled = false;
-    on.peaks().then(
-      (p) => !cancelled && (videoPeaks = p),
+    on.measured().then(
+      (m) => !cancelled && (videoPeaks = m.peaks),
       () => !cancelled && (videoPeaks = []),
     );
     return () => (cancelled = true);
@@ -64,9 +82,7 @@
   const path = $derived.by(() => {
     const c = song;
     if (variant === "plain" || !c || screen) return null;
-    return c.kind === "track"
-      ? `/api/playback/waveform/${c.track_id}`
-      : `/api/playback/waveform/stream?url=${encodeURIComponent(c.url)}`;
+    return waveformPath(c, player.waveMeasure());
   });
   const readyKey = $derived.by(() => {
     const c = song;
@@ -87,13 +103,33 @@
   const shape = $derived(screen ? (videoPeaks?.length ? videoPeaks : null) : peaks);
   /** Nothing drawn: still waiting, or the retry is offered instead. */
   const blank = $derived(waiting || (!screen && variant !== "plain" && (failed || locked) && !peaks));
+  /** The loading dots are showing: there's nothing to click on yet. */
+  const unready = $derived(waiting || (!screen && variant !== "plain" && starting && !peaks && !failed && !locked));
   const shown = $derived(
     preview != null && duration != null ? preview * duration : screen ? screen.time : player.seekPosition(now),
   );
   const fraction = $derived(duration ? Math.min(1, shown / duration) : 0);
 
-  const pathOf = (c: QueueItem) =>
-    c.kind === "track" ? `/api/playback/waveform/${c.track_id}` : `/api/playback/waveform/stream?url=${encodeURIComponent(c.url)}`;
+  const key = $derived(song ? (song.kind === "track" ? `t${song.track_id}` : song.url) : "");
+  $effect(() => {
+    void key;
+    draft = null;
+    menu = null;
+    untrack(() => {
+      if (song && highlights) void highlights.load(song);
+    });
+  });
+  // While a video stands in for the song, the bar is the video's: no marks.
+  const saved = $derived(screen ? [] : (highlights?.of(song) ?? []));
+  const marking = $derived(!screen && !!highlights?.isMarking(song));
+  /** The parts as drawn: with the one being dragged. */
+  const marks = $derived.by<Part[]>(() => {
+    if (!draft) return saved;
+    if (draft.edge) return withEdge(saved, draft.edge.index, draft.edge.edge, draft.to);
+    return withPart(saved, draft.anchor, draft.to);
+  });
+
+  const pathOf = (c: QueueItem) => waveformPath(c, player.waveMeasure());
 
   // While one song fades into the next, the next one's shape, to blend into.
   // The bar is still the ending song's: clicks and times are its own.
@@ -211,6 +247,7 @@
   $effect(() => {
     if (!canvas || width <= 0) return;
     void player.accent;
+    void appearance?.painted;
     const dpr = window.devicePixelRatio || 1;
     const height = canvas.clientHeight;
     canvas.width = Math.round(width * dpr);
@@ -243,14 +280,45 @@
     const hoverX = hover != null ? hover * width : -1;
 
     if (blank) return;
+    // Highlights: a thin line under the bars (`floor` is its lower edge), with
+    // its ends marked only while they're being edited.
+    const marked = duration ? marks : [];
+    const below = room ? cssPx("--highlight-room") : 0;
+    const mark = cssPx("--highlight-mark");
+    const line = cssPx("--highlight-line");
+    // While editing, a handle on each end.
+    const grips = (from: number, to: number) => {
+      const grip = cssPx("--highlight-grip");
+      const tall = bars ? height - below : grip * 4;
+      const top = (height - below - tall) / 2;
+      for (const x of [from + line / 2, to - line / 2]) {
+        ctx.fillRect(x - line / 2, top, line, tall);
+        ctx.beginPath();
+        ctx.arc(x, top + grip, grip, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    const drawMarks = (floor: number) => {
+      ctx.fillStyle = cssVar("--color-text");
+      for (const [a, b] of marked) {
+        const from = (a / duration!) * width;
+        const to = (b / duration!) * width;
+        ctx.fillRect(from, floor - line, to - from, line);
+        if (!marking) continue;
+        ctx.fillRect(from, floor - mark, line, mark);
+        ctx.fillRect(to - line, floor - mark, line, mark);
+        grips(from, to);
+      }
+    };
     if (!bars) {
       // Plain bar.
       const h = cssPx("--progress-height");
-      const y = (height - h) / 2;
+      const y = (height - below - h) / 2;
       ctx.fillStyle = unplayed;
       ctx.fillRect(0, y, width, h);
       ctx.fillStyle = played;
       ctx.fillRect(0, y, playedX, h);
+      drawMarks(Math.min(height, y + h + mark));
       return;
     }
     const bar = cssPx("--waveform-bar");
@@ -259,18 +327,20 @@
     const heights = barHeights(bars, n);
     if (into && t > 0) barHeights(into, n).forEach((h, i) => (heights[i] += (h - heights[i]) * t));
     const step = width / n;
+    const tall = height - below;
     for (let i = 0; i < n; i++) {
       const x = i * step;
-      const h = Math.max(bar, heights[i] * height);
+      const h = Math.max(bar, heights[i] * tall);
       ctx.fillStyle = x < playedX ? played : x < hoverX ? hovered : unplayed;
-      ctx.fillRect(x, (height - h) / 2, bar, h);
+      ctx.fillRect(x, (tall - h) / 2, bar, h);
       if (x >= playedX && x < oldX && t < 1) {
         ctx.globalAlpha = 1 - t;
         ctx.fillStyle = played;
-        ctx.fillRect(x, (height - h) / 2, bar, h);
+        ctx.fillRect(x, (tall - h) / 2, bar, h);
         ctx.globalAlpha = 1;
       }
     }
+    drawMarks(height - below + line * 2);
   });
 
   function at(e: PointerEvent): number {
@@ -278,8 +348,23 @@
     return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
   }
 
+  /** The part end under the pointer, within a few pixels. */
+  function edgeUnder(e: PointerEvent) {
+    if (!marking || !duration || !saved.length) return null;
+    const r = canvas!.getBoundingClientRect();
+    return edgeAt(saved, at(e) * duration, (5 / r.width) * duration);
+  }
+
   function down(e: PointerEvent) {
-    if (!duration) return;
+    if (!duration || unready || e.button > 0) return;
+    const edge = edgeUnder(e);
+    if (highlights && !screen && (marking || e.shiftKey || edge)) {
+      e.preventDefault();
+      canvas!.setPointerCapture(e.pointerId);
+      const t = at(e) * duration;
+      draft = { anchor: t, to: t, edge };
+      return;
+    }
     dragging = true;
     canvas!.setPointerCapture(e.pointerId);
     preview = at(e);
@@ -287,10 +372,39 @@
 
   function move(e: PointerEvent) {
     hover = at(e);
-    if (dragging) preview = hover;
+    if (draft && duration) draft = { ...draft, to: hover * duration };
+    else if (dragging) preview = hover;
+    else overEdge = edgeUnder(e) != null;
+  }
+
+  function mark(e: PointerEvent) {
+    const d = draft;
+    draft = null;
+    if (!d || !highlights || !song || !duration) return;
+    const to = at(e) * duration;
+    if (d.edge) {
+      if (to !== d.anchor) void highlights.save(song, withEdge(saved, d.edge.index, d.edge.edge, to), "Changed a highlight");
+    } else if (Math.abs(to - d.anchor) >= SHORTEST) {
+      void highlights.save(song, withPart(saved, d.anchor, to), "Marked a highlight");
+    }
+  }
+
+  function context(e: MouseEvent) {
+    if (!highlights || screen || unready || !duration || !song) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = canvas!.getBoundingClientRect();
+    const index = partAt(saved, ((e.clientX - r.left) / r.width) * duration);
+    // The items keep their own song and part: the menu is gone by the time one runs.
+    const [h, s, parts] = [highlights, song, saved];
+    const items: MenuEntry[] = [{ label: parts.length ? "Edit highlights" : "Mark a highlight", run: () => h.mark(s) }];
+    if (index >= 0)
+      items.unshift({ label: "Remove highlight", run: () => void h.save(s, withoutPart(parts, index), "Removed a highlight") });
+    menu = { x: e.clientX, y: e.clientY, items };
   }
 
   function up(e: PointerEvent) {
+    if (draft) return mark(e);
     if (!dragging) return;
     dragging = false;
     const f = at(e);
@@ -301,13 +415,16 @@
   }
 </script>
 
-<div class="seek" class:wide={variant === "wide"}>
+<div class="seek" class:wide={variant === "wide"} class:room>
   <span class="time tabular">{formatTime(shown)}</span>
   <div class="track">
     <canvas
       bind:this={canvas}
       bind:clientWidth={width}
-      class:disabled={!duration}
+      class:disabled={!duration || unready}
+      class:resize={(marking && overEdge) || !!draft?.edge}
+      class:room
+      class:marking
       data-shape={waiting ? "waiting" : blank ? "none" : shape ? "peaks" : "plain"}
       role="slider"
       tabindex="-1"
@@ -319,10 +436,18 @@
       onpointerdown={down}
       onpointermove={move}
       onpointerup={up}
+      onpointercancel={() => (draft = null)}
       onpointerleave={() => (hover = null)}
+      oncontextmenu={context}
     ></canvas>
     {#if comments && !blank && !player.leaving && !screen}<WaveComments {player} />{/if}
-    {#if hover != null && duration && !dragging && !blank}
+    {#if draft && duration && !blank}
+      <!-- While marking: where the part starts and ends. -->
+      {@const shownPart = draft.edge ? [draft.to, draft.to] : [Math.min(draft.anchor, draft.to), Math.max(draft.anchor, draft.to)]}
+      <span class="tip tabular" style:left="{Math.min(Math.max((draft.to / duration) * width, 40), Math.max(40, width - 40))}px" aria-hidden="true">
+        {draft.edge ? formatTime(draft.to) : `${formatTime(shownPart[0])} – ${formatTime(shownPart[1])}`}
+      </span>
+    {:else if hover != null && duration && !dragging && !blank && !unready}
       <!-- The time under the pointer; while dragging, the time on the left already follows. -->
       <span class="tip tabular" style:left="{Math.min(Math.max(hover * width, 20), Math.max(20, width - 20))}px" aria-hidden="true">
         {formatTime(hover * duration)}
@@ -344,7 +469,13 @@
     {/if}
   </div>
   <span class="time tabular end">{formatTime(duration)}</span>
+  {#if variant === "plain" && highlights && song && duration && !screen}
+    <HighlightsButton {player} {song} parts={saved} />
+  {/if}
 </div>
+{#if menu}
+  <RowMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+{/if}
 
 <style>
   .seek {
@@ -369,6 +500,17 @@
     min-width: 0;
     height: var(--waveform-height);
     cursor: pointer;
+  }
+  /* Real room for that line, so it can't sit against whatever is next. */
+  .seek.room {
+    padding-bottom: var(--highlight-room);
+  }
+  .wide canvas.room {
+    height: calc(var(--waveform-wide-height) + var(--highlight-room));
+    margin-bottom: calc(-1 * var(--highlight-room));
+  }
+  canvas.marking {
+    cursor: crosshair;
   }
   .wide canvas {
     height: var(--waveform-wide-height);
@@ -403,7 +545,8 @@
     transform: translateX(-50%);
     padding: var(--border-width) var(--space-2);
     border-radius: var(--radius-sm);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     box-shadow: var(--shadow-float);
     font-size: var(--font-size-xs);
     color: var(--color-text-secondary);
@@ -429,6 +572,9 @@
   }
   .retry:hover {
     color: var(--color-text);
+  }
+  canvas.resize {
+    cursor: ew-resize;
   }
   canvas.disabled {
     cursor: default;

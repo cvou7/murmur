@@ -366,7 +366,7 @@
 
 <svelte:window onkeydowncapture={leaveFull} />
 
-<div class="outer" class:full style:--accent={sounding ? colors[sounding.index] : colors[sum.songs[0]?.index ?? -1]}>
+<div class="outer night" class:full style:--accent={sounding ? colors[sounding.index] : colors[sum.songs[0]?.index ?? -1]}>
   <div class="backdrop" aria-hidden="true">
     {#if under}
       <div class="glow one" style:background-image={`url("${under}")`}></div>

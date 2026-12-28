@@ -2,6 +2,7 @@
 // screen asks the backend.
 
 import { holding, settled } from "./albumsongs";
+import { letGo, turn } from "./asking";
 import { plainError } from "./plainerror";
 
 let baseUrl = "";
@@ -64,12 +65,14 @@ function call(path: string, init?: RequestInit): Promise<Response> {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
+  let text: string;
   try {
     res = await call(path, init);
+    text = await res.text();
   } catch {
+    if (init?.signal?.aborted) throw letGo();
     throw new ApiError(0, "Murmur's backend isn't answering.");
   }
-  const text = await res.text();
   let body: unknown = undefined;
   try {
     body = text ? JSON.parse(text) : undefined;
@@ -92,20 +95,33 @@ export function toApiError(status: number, body: unknown): ApiError {
   return error;
 }
 
-export function get<T>(path: string): Promise<T> {
-  return request<T>(path);
+/** A request that waits its turn and can be dropped (see `lib/asking.ts`). */
+async function inTurn<T>(path: string, leave: AbortSignal, init?: RequestInit): Promise<T> {
+  const done = await turn(leave);
+  try {
+    return await request<T>(path, { ...init, signal: leave });
+  } finally {
+    done();
+  }
 }
 
-function send<T>(method: "POST" | "PUT", path: string, body: unknown): Promise<T> {
-  const go = (b: unknown) =>
-    request<T>(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+/** `leave` is for a lookup on sites outside, made for what's on screen now. */
+export function get<T>(path: string, leave?: AbortSignal): Promise<T> {
+  return leave ? inTurn<T>(path, leave) : request<T>(path);
+}
+
+function send<T>(method: "POST" | "PUT", path: string, body: unknown, leave?: AbortSignal): Promise<T> {
+  const go = (b: unknown) => {
+    const init = { method, headers: { "content-type": "application/json" }, body: JSON.stringify(b) };
+    return leave ? inTurn<T>(path, leave, init) : request<T>(path, init);
+  };
   // Playing doesn't wait; anything that keeps a song does.
   return holding() && !path.startsWith("/api/playback") ? settled(body).then(go) : go(body);
 }
 
-export function post<T>(path: string, body?: unknown): Promise<T> {
+export function post<T>(path: string, body?: unknown, leave?: AbortSignal): Promise<T> {
   if (body === undefined) return request<T>(path, { method: "POST" });
-  return send<T>("POST", path, body);
+  return send<T>("POST", path, body, leave);
 }
 
 export function put<T>(path: string, body: unknown): Promise<T> {

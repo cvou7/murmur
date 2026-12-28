@@ -565,7 +565,10 @@ impl Search {
             Site::Youtube => self.yt_discography(&id).await?,
             Site::Soundcloud => self.sc_discography(&id).await?,
         };
-        self.caches().discographies.put(key, d.clone());
+        // A short SoundCloud list is asked for again next time.
+        if site == Site::Youtube || d.notice.is_none() {
+            self.caches().discographies.put(key, d.clone());
+        }
         Ok(d)
     }
 
@@ -615,7 +618,7 @@ impl Search {
             }
             self.inner
                 .backend
-                .yt_dlp(ytdlp::listing_args(
+                .sc_listing(ytdlp::listing_args(
                     &sc_page(&format!("{id}/albums")),
                     MAX_SETS,
                 ))
@@ -623,11 +626,12 @@ impl Search {
         };
         let (html, listing) = tokio::join!(self.web(sc_page(&format!("{id}/albums"))), listing);
         let shown: Vec<scpages::Entry> = match (&html, &listing) {
-            (Err(e), Err(_)) => {
-                return Err(failed(
-                    "SoundCloud didn't load the albums",
-                    format!("{e:#}"),
-                ))
+            (Err(e), Err(listed)) => {
+                tracing::warn!("SoundCloud albums failed: {e:#}; listing: {listed:#}");
+                return Err(SearchError::Failed(
+                    "SoundCloud didn't load the albums. Check your connection or VPN, then try again."
+                        .into(),
+                ));
             }
             (Ok(h), _) => scpages::entries(h),
             _ => Vec::new(),
@@ -690,7 +694,9 @@ impl Search {
         newest_first(&mut releases);
         Ok(Discography {
             releases,
-            notice: None,
+            notice: listing
+                .is_err()
+                .then(|| "Only some albums could be loaded from SoundCloud.".to_string()),
         })
     }
 
@@ -903,12 +909,19 @@ impl Search {
             return Err(SearchError::ToolMissing(p));
         }
         let v = backend
-            .yt_dlp(ytdlp::listing_args(
+            .sc_listing(ytdlp::listing_args(
                 &sc_page(&format!("{id}/tracks")),
                 MAX_UPLOADS,
             ))
             .await
-            .map_err(|e| failed("SoundCloud's track list failed", format!("{e:#}")))?;
+            .map_err(|e| {
+                // yt-dlp's words are for the log, not the page.
+                tracing::warn!("SoundCloud track listing failed: {e:#}");
+                SearchError::Failed(
+                    "SoundCloud's track list didn't load. Check your connection or VPN, then try again."
+                        .into(),
+                )
+            })?;
         let name = self.caches().profiles.get(id).map(|p| p.name);
         let mut list = scpages::flat_tracks(&v);
         for (_, t) in &mut list {

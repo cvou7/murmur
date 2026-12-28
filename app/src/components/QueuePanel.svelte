@@ -5,11 +5,10 @@
   // The queue: the song playing, then everything up next. Drag a row to
   // reorder, × to remove, click a song to play it. Long queues (a whole
   // library) are drawn a screenful at a time.
-  import { onMount } from "svelte";
   import { formatTime, itemCover, type Player } from "../lib/player.svelte";
   import type { QueueItem } from "../lib/types";
   import { visibleRange } from "../lib/virtual";
-  import { RowReorder } from "../lib/reorder.svelte";
+  import { rowHeight as measureRow, RowReorder, rows as sizes } from "../lib/reorder.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -52,8 +51,9 @@
     scroller ? { scroller, top: scroller.getBoundingClientRect().top - scroller.scrollTop, count: lines.length } : null,
   );
 
-  onMount(() => {
-    rowHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 52;
+  $effect(() => {
+    void sizes.sized;
+    rowHeight = measureRow();
   });
 
   function rowDragStart(e: DragEvent, uid: number, label: string) {
@@ -83,7 +83,7 @@
   const menus = useMenus();
 </script>
 
-<aside class="panel" aria-label="Queue">
+<aside class="panel sheet" aria-label="Queue">
   <header>
     {#if onBack}
       <button class="icon back" title="Back to Now playing" aria-label="Back to Now playing" onclick={onBack}>
@@ -185,9 +185,6 @@
     display: flex;
     flex-direction: column;
     padding: var(--space-5) var(--space-3) 0;
-    background: var(--color-surface);
-    border: var(--border-width) solid var(--color-border);
-    border-radius: var(--radius-lg);
   }
   header {
     display: flex;

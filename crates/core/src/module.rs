@@ -23,8 +23,12 @@ pub struct CoreContext {
     pub related: crate::related::RelatedSlot,
     /// How playback should sound (the sound module says, playback applies).
     pub sound: crate::sound::SoundBus,
+    /// Songs' highlights (that module provides them, playback jumps).
+    pub parts: crate::parts::PartsSlot,
     /// Where artists and their releases are looked up (search provides it).
     pub catalog: crate::catalog::CatalogSlot,
+    /// The order of a list sorted by artist (the artists module says).
+    pub artist_order: crate::artist_order::ArtistOrderSlot,
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -38,6 +42,12 @@ pub trait Module: Send + Sync {
 
     /// The module's part of `/health`: whether it can do its job, and why not.
     fn health(&self) -> BoxFuture<'_, ModuleHealth>;
+
+    /// Decides what the user's browser extension may ask for. Only the
+    /// extension module has one; without it, browser extensions are refused.
+    fn gate(&self) -> Option<Arc<dyn crate::http::Gate>> {
+        None
+    }
 
     /// Called once when the server stops, before it exits, so the module can
     /// save what it has in memory. Most modules have nothing to do.

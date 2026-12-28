@@ -1,6 +1,8 @@
 <script lang="ts">
   import { coverUrl } from "../lib/api";
   import { keptUnder } from "../lib/under.svelte";
+  import type { CoverLook } from "../lib/coverlooks";
+  import CoverChange from "./CoverChange.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -10,6 +12,7 @@
     pulse = false,
     roomy = false,
     blend = 0,
+    look = "fade",
   }: {
     /** A library track: its embedded cover. */
     trackId?: number | null;
@@ -22,6 +25,8 @@
     roomy?: boolean;
     /** Seconds of a crossfade under way: a new image comes in over the old one for that long. */
     blend?: number;
+    /** How it comes in: Settings, Appearance, Cover change. */
+    look?: CoverLook;
   } = $props();
   let failed = $state(false);
   /** Image hosts sometimes refuse a burst (too many requests at once): try
@@ -40,6 +45,14 @@
   });
 
   const before = keptUnder(() => url, () => blend);
+
+  // The two images on screen while one turns into the other.
+  let old = $state<HTMLImageElement | null>(null);
+  let next = $state<HTMLImageElement | null>(null);
+  /** The change that couldn't be drawn, so it's a plain fade instead. */
+  let undrawn = $state<string | null>(null);
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const drawn = $derived(before.current != null && blend > 0 && !still && undrawn !== url && look !== "fade" ? look : null);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   function onError() {
@@ -84,10 +97,13 @@
 >
   {#if url && !failed}
     {#if before.current && before.current !== broken}
-      <img class="under" src={before.current} alt="" draggable="false" referrerpolicy="no-referrer" />
+      <img class="under" bind:this={old} src={before.current} alt="" draggable="false" referrerpolicy="no-referrer" />
     {/if}
     {#key `${url} ${attempt}`}
-      <img class:coming={before.current != null} style:animation-duration={before.current ? `${blend}s` : null} src={url} alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" onerror={onError} onload={() => broken === url && (broken = null)} />
+      <img bind:this={next} class:coming={before.current != null && !drawn} class:waiting={before.current != null && drawn} style:animation-duration={before.current ? `${blend}s` : null} src={url} alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" onerror={onError} onload={() => broken === url && (broken = null)} />
+      {#if drawn && old && next}
+        <CoverChange from={old} to={next} look={drawn} seconds={blend} onFail={() => (undrawn = url)} />
+      {/if}
     {/key}
   {:else}
     <Icon name="songs" size="sm" />
@@ -143,6 +159,10 @@
   }
   .coming {
     animation: coming linear both;
+  }
+  /* Drawn over the old one instead (CoverChange). */
+  .waiting {
+    opacity: 0;
   }
   @keyframes coming {
     from {

@@ -1,0 +1,21 @@
+[package]
+name = "murmur-layout"
+description = "Edit layout module: keeps the arrangement of the window and the saved layouts. The UI draws them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+murmur-core = { path = "../core" }
+anyhow.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+murmur-backup = { path = "../backup" }
+tempfile.workspace = true
+tokio.workspace = true
+tower.workspace = true

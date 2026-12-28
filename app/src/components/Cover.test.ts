@@ -1,5 +1,5 @@
 import { fireEvent, render } from "@testing-library/svelte";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { blendHsl } from "../lib/accent";
 import Cover from "./Cover.svelte";
 
@@ -15,6 +15,16 @@ describe("blending along a crossfade", () => {
     // A skip is a plain swap.
     await rerender({ src: "c.jpg", blend: 0 });
     expect(sources(container)).toEqual(["c.jpg"]);
+  });
+
+  it("falls back to the plain fade when a look can't be drawn", async () => {
+    const { container, rerender } = render(Cover, { src: "a.jpg", blend: 0, look: "onion" });
+    // No picture ever loads here, so there's nothing to draw from.
+    HTMLImageElement.prototype.decode = () => Promise.reject(new Error("no picture"));
+    await rerender({ src: "b.jpg", blend: 4, look: "onion" });
+    await vi.waitFor(() => expect(container.querySelector("img.coming")).not.toBeNull());
+    expect(container.querySelector("canvas")).toBeNull();
+    expect(sources(container)).toEqual(["a.jpg", "b.jpg"]);
   });
 
   it("leaves out an old cover that never loaded", async () => {

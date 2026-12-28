@@ -61,7 +61,13 @@ beforeEach(() => {
         ];
         return new Response(JSON.stringify({ tracks: mine, total: 2 }), { status: 200 });
       }
-      if (url.includes("/api/lyrics/search")) {
+      if (url.includes("/api/playlists/membership")) {
+        body = { tracks: { "7": [{ id: 3, name: "Late night" }] } };
+      } else if (url.endsWith("/api/playlists")) {
+        body = { playlists: [{ id: 3, name: "Late night", folder_id: null, track_count: 1, covers: [] }, { id: 4, name: "Empty one", folder_id: null, track_count: 0, covers: [] }] };
+      } else if (url.includes("/api/playlists/unavailable")) {
+        body = { songs: [] };
+      } else if (url.includes("/api/lyrics/search")) {
         body = {
           query: "dont let go",
           results: [
@@ -283,6 +289,60 @@ describe("search", () => {
       const play = calls.find((c) => c.url.endsWith("/api/playback/play"));
       expect(JSON.stringify(play?.body)).toContain('"track_id":9');
     });
+  });
+
+  it("plays a lyric match from its timed line", async () => {
+    const v = onSearch("dont let go");
+    v.setSource("lyrics");
+    render(Shell, { view: v, modules: ["search", "lyrics", "playback"] });
+    await fireEvent.click(await screen.findByRole("button", { name: "Play Hold On from 0:12" }));
+    await waitFor(() => {
+      const play = calls.find((c) => c.url.endsWith("/api/playback/play"));
+      expect(play?.body).toMatchObject({ items: [{ track_id: 9 }], at: 12 });
+    });
+  });
+
+  it("shows the library's own lyric matches under the Library pill", async () => {
+    const v = onSearch("dont let go");
+    v.setSource("library");
+    render(Shell, { view: v, modules: ["search", "lyrics", "playback"] });
+    expect(await screen.findByRole("heading", { name: "In the lyrics" })).toBeTruthy();
+    expect(screen.getByText("“I don't let go”")).toBeTruthy();
+  });
+
+  it("opens a playlist at the song from a result's In playlists menu", async () => {
+    const v = onSearch("weird fishes");
+    v.setSource("library");
+    render(Shell, { view: v, modules: ["search", "playlists"] });
+    const row = (await screen.findByRole("button", { name: "More for Weird Fishes" })).closest("li")!;
+    await fireEvent.contextMenu(row);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "More" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "In playlists (1)" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Late night" }));
+    expect(v.screen).toBe("playlist");
+    expect(v.playlist?.id).toBe(3);
+    expect(v.focusTrack).toBe(7);
+  });
+
+  it("marks the playlists that already have the song, or some of the picked ones", async () => {
+    const v = onSearch("radiohead");
+    v.setSource("library");
+    render(Shell, { view: v, modules: ["search", "playlists"] });
+    const first = (await screen.findByRole("button", { name: "More for Weird Fishes" })).closest("li")!;
+    const second = screen.getByText("Nude").closest("li")!;
+    const openList = async (row: HTMLElement) => {
+      await fireEvent.contextMenu(row);
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Add to playlist" }));
+    };
+    await openList(first);
+    expect(await screen.findByRole("img", { name: "Already has this song" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Empty one" })).toBeTruthy();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.click(first);
+    await fireEvent.click(second, { ctrlKey: true });
+    await openList(second);
+    expect(await screen.findByText("1 of 2")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /Already has/ })).toBeNull();
   });
 
   it("has no lyrics on Top without the lyrics module", async () => {

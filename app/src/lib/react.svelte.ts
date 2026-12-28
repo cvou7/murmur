@@ -8,7 +8,7 @@
 import { getContext, setContext } from "svelte";
 import { get, put } from "./api";
 import { bassCurve, bassLevel, bassShape, findPulses, hitIndexAt, pulseAt, type Hit } from "./beats";
-import type { Player } from "./player.svelte";
+import type { Measured, OnScreen, Player } from "./player.svelte";
 
 const KEY = Symbol("react");
 
@@ -75,6 +75,7 @@ const USES: [className: string, names: string[], only?: (el: Element) => boolean
   ["tiles", ["--react-level", "--react-kick"]], // the effects panel
   ["bump", ["--react-lyric"], (el) => el.parentElement?.classList.contains("now") === true], // only the sung line swells
   ["shell", ["--react-shake-x", "--react-shake-y"]],
+  ["steady", ["--react-shake-x", "--react-shake-y"]], // a video, to undo the shake
 ];
 
 /** The shake is set on the whole window: keep it from being passed to everything inside. */
@@ -138,6 +139,8 @@ export class Reactor {
   #fade = 0;
   #key = "";
   #seen = 0;
+  /** The video whose sound is loaded, when one plays in the song's place. */
+  #screen: OnScreen | null = null;
   #raf = 0;
   /** The last write left everything at rest. */
   #resting = false;
@@ -256,7 +259,10 @@ export class Reactor {
     const now = performance.now();
     const dtFrame = Math.min(0.1, Math.max(0, (now - this.#frameAt) / 1000));
     this.#frameAt = now;
-    if (!this.enabled || this.#reduced || document.hidden || !p.current) {
+    // A music video in the song's place has the sound: it's what is followed.
+    // Over the whole screen it is left clean.
+    const video = p.screen;
+    if (!this.enabled || this.#reduced || document.hidden || !p.current || video?.whole) {
       this.#fade = 0;
       this.#write(0);
       return;
@@ -265,10 +271,11 @@ export class Reactor {
     // brings it back from wherever it had got to.
     // Only while sound is really coming out: a song that is still loading, starting or stalled (its waveform
     // may well be known already) must not set the effects or the gamepad off.
-    const sounding = p.playing && p.view?.sounding !== false && !p.view?.loading && !p.view?.starting && !p.view?.error;
+    const playing = video ? video.playing : p.playing;
+    const sounding = video ? video.playing && video.sounding() : p.playing && p.view?.sounding !== false && !p.view?.loading && !p.view?.starting && !p.view?.error;
     const toward = sounding ? 1 : 0;
     if (this.#fade !== toward) {
-      const step = dtFrame / (toward > this.#fade ? FADE_IN : p.playing ? STALL_FADE : FADE_OUT);
+      const step = dtFrame / (toward > this.#fade ? FADE_IN : playing ? STALL_FADE : FADE_OUT);
       this.#fade = toward > this.#fade ? Math.min(1, this.#fade + step) : Math.max(0, this.#fade - step);
     }
     if (this.#fade === 0) {
@@ -289,7 +296,7 @@ export class Reactor {
       this.#write(vNow < 0.01 ? 0 : vNow, hiNow < 0.01 ? 0 : hiNow, Math.min(1, this.#shown), amountNow);
       return;
     }
-    const heard = p.positionNow() - this.offsetMs / 1000;
+    const heard = (video ? video.heard() : p.positionNow()) - this.offsetMs / 1000;
     const amount = this.#fade * loud;
     let v: number;
     let hi = 0;
@@ -357,30 +364,34 @@ export class Reactor {
     this.#key = "\0";
   }
 
-  /** Loads the hits when the song changes or its waveform has just become ready. */
+  /** Loads the hits when the song changes or its waveform has just become ready,
+   *  or those of a video in its place. */
   #follow() {
+    const video = this.player.screen;
     const c = this.player.current;
-    const key = c ? (c.kind === "track" ? String(c.track_id) : c.url) : "";
-    const seen = this.player.waveformReady[key] ?? 0;
-    if (key === this.#key && seen === this.#seen) return;
+    const key = video ? "video" : c ? (c.kind === "track" ? String(c.track_id) : c.url) : "";
+    const seen = video ? 0 : (this.player.waveformReady[key] ?? 0);
+    if (key === this.#key && seen === this.#seen && video === this.#screen) return;
     this.#key = key;
     this.#seen = seen;
+    this.#screen = video;
     this.#hits = [];
     this.#bass = null;
     this.#soft = null;
     this.#treble = null;
     this.#punches = [];
     this.#lastHit = -1;
-    if (!c) return;
+    if (!video && !c) return;
     const id = ++this.#loadId;
-    const path =
-      c.kind === "track"
+    const path = video || !c
+      ? ""
+      : c.kind === "track"
         ? `/api/playback/waveform/${c.track_id}`
         : `/api/playback/waveform/stream?url=${encodeURIComponent(c.url)}`;
-    void get<{ peaks?: number[]; bass?: number[]; treble?: number[]; mid?: number[]; duration?: number; loudness?: number | null }>(path)
+    void (video ? video.measured() : get<Partial<Measured>>(path))
       .then((w) => {
         if (id !== this.#loadId || !w.peaks) return;
-        const duration = w.duration ?? this.player.view?.duration ?? 0;
+        const duration = w.duration ?? (video ? video.duration : this.player.view?.duration) ?? 0;
         if (w.bass?.length && duration > 0) {
           // With the bass itself, the visuals follow its level, as hard as this song warrants.
           const shape = bassShape(w.bass, w.peaks, duration, w.loudness, this.#others ? w : undefined);

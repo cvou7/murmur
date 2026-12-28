@@ -219,7 +219,7 @@
     const at = menuAt(e);
     const items: MenuEntry[] = [];
     if (playable.length && (missing.length || more)) items.push({ label: "Add all to library", run: () => void addAll() });
-    if (playlists && playable.length) items.push({ ...playlists.addMenu(addAllTo), label: "Add all to playlist" });
+    if (playlists && playable.length) items.push({ ...playlists.addMenu(addAllTo, more ? [] : playable.map((t) => t.library?.track_id)), label: "Add all to playlist" });
     const site = siteOf(p.link);
     if (site) {
       if (items.length) items.push(divider);
@@ -318,7 +318,7 @@
       {#if tracks.length === 0 && !more && !count}
         <p class="quiet">This playlist has no songs that can be played.</p>
       {:else}
-        <TrackList {tracks} showSite={false} label={`${title} songs`} onArtist={openArtist} onPlaylist={(pl) => view.openPlaylist(pl)} />
+        <TrackList {tracks} showSite={false} label={`${title} songs`} onArtist={openArtist} onPlaylist={(pl, at) => view.openPlaylist(pl, at)} />
       {/if}
       <div class="end">
         {#if loadingMore}
@@ -368,11 +368,13 @@
     filter: blur(var(--page-blur));
     transform: scale(1.3);
     opacity: 0.45;
+    mask-image: var(--page-mask);
   }
   .fade {
     position: absolute;
     inset: 0;
     background: var(--page-fade);
+    mask-image: var(--page-mask);
   }
   .cover {
     position: relative;

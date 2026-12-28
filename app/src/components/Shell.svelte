@@ -12,13 +12,14 @@
   import { onMount, tick, untrack } from "svelte";
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { availableScreens, isOn, panelScreens, type ScreenId } from "../lib/modules";
+  import { availableScreens, isOn, panelScreens } from "../lib/modules";
   import { Library, provideLibrary } from "../lib/library.svelte";
   import { Playlists, providePlaylists } from "../lib/playlists.svelte";
   import { Undo } from "../lib/undo.svelte";
   import { Later, provideLater } from "../lib/later.svelte";
-  import { Player, providePlayer } from "../lib/player.svelte";
+  import { Player, itemCover, providePlayer } from "../lib/player.svelte";
   import { Ratings, provideRatings } from "../lib/ratings.svelte";
+  import { Highlights, provideHighlights } from "../lib/highlights.svelte";
   import { Privacy, providePrivacy } from "../lib/privacy.svelte";
   import { Scrobbling, provideScrobbling } from "../lib/scrobbling.svelte";
   import { DiscordPresence, provideDiscordPresence } from "../lib/discordpresence.svelte";
@@ -36,6 +37,12 @@
   import PlayerBar from "./PlayerBar.svelte";
   import NowPlaying from "./NowPlaying.svelte";
   import FullScreen from "./FullScreen.svelte";
+  import { provideGlass } from "../lib/glass";
+  import { useAppearance } from "../lib/appearance.svelte";
+  import { isGlass, tuned } from "../lib/theme";
+  import { watchSheets, type Sheet } from "../lib/backdrop";
+  import GlassBackdrop from "./GlassBackdrop.svelte";
+  import StickyGlass from "./StickyGlass.svelte";
   import { LyricsStore, provideLyrics } from "../lib/lyrics.svelte";
   import { VideoStore, provideVideos } from "../lib/videos.svelte";
   import { SongCreditsStore, provideSongCredits } from "../lib/songcredits.svelte";
@@ -69,6 +76,7 @@
   import { Credits, provideCredits } from "../lib/credits.svelte";
   import { Artists, provideArtists } from "../lib/artists.svelte";
   import { get } from "../lib/api";
+  import { BrowserAdds } from "../lib/browseradds";
   import { carriesFiles, importFiles, importedMessage, musicFiles } from "../lib/filedrop";
   import PlayerError from "./PlayerError.svelte";
   import { looksLikeLink, songSpec, soundcloudAlbum, soundcloudOwner, soundcloudSong } from "../lib/pages";
@@ -80,6 +88,7 @@
   import SameSongPrompt from "./SameSongPrompt.svelte";
   import SongInfo from "./SongInfo.svelte";
   import LookUpMetadata from "./LookUpMetadata.svelte";
+  import FindCopy from "./FindCopy.svelte";
   import { Metadata, provideMetadata } from "../lib/metadata.svelte";
   import EditLyrics from "./EditLyrics.svelte";
   import TranslationDownload from "./TranslationDownload.svelte";
@@ -95,6 +104,15 @@
   import Battle from "../screens/Battle.svelte";
   import { Battles, provideBattles } from "../lib/battle.svelte";
   import { locateTarget, revealPlaying } from "../lib/locate";
+  import { fitBox, isOut, isCard, piecesIn, stacks, type Box, type CardId, type FloatId, type PieceId } from "../lib/layout";
+  import { cardExists } from "../lib/cards";
+  import { fitting, grid, type Split } from "../lib/panelgrid";
+  import OwnPanel from "./OwnPanel.svelte";
+  import { rows as rowSizes } from "../lib/reorder.svelte";
+  import { LayoutStore, provideLayout } from "../lib/layout.svelte";
+  import { FLOAT_MIN, floating, OWN_WIDTH } from "../lib/layoutdrag";
+  import LayoutEditor from "./LayoutEditor.svelte";
+  import PanelGrip from "./PanelGrip.svelte";
 
   let { view, modules }: { view: View; modules: readonly string[] } = $props();
 
@@ -118,6 +136,12 @@
 
   // Edits that can be taken back (Ctrl+Z, or Undo on the toast) are remembered here.
   const undo = new Undo();
+  // Where everything sits. With the module off it stays at the default.
+  // svelte-ignore state_referenced_locally
+  const layoutOn = isOn(modules, "layout");
+  // svelte-ignore state_referenced_locally
+  const layout = layoutOn ? new LayoutStore(view, undo) : new LayoutStore();
+  provideLayout(layout);
   // Modules don't change while the app runs; the shell is rebuilt on reconnect.
   // svelte-ignore state_referenced_locally
   let dismissedError = $state<string | null>(null);
@@ -126,9 +150,40 @@
     if (!player?.view?.error) dismissedError = null;
   });
   const player = isOn(modules, "playback") ? new Player() : null;
+  let sheets = $state.raw<Sheet[]>([]);
+  // The panels' corners are part of the bend too.
+  $effect(() => {
+    void view.corners;
+    if (view.surface === "liquid") return watchSheets(document, (s) => (sheets = s));
+  });
+  const appearance = useAppearance();
+  const glass = provideGlass({
+    get on() {
+      return isGlass(view.surface);
+    },
+    get art() {
+      return player ? itemCover(player.current) : null;
+    },
+    get look() {
+      return appearance?.look;
+    },
+    get bend() {
+      return view.surface === "liquid" ? tuned(view.tuning, "liquid", "bend") : null;
+    },
+    get sheets() {
+      return sheets;
+    },
+  });
+  $effect.pre(() => {
+    if (appearance) appearance.cover = player?.accent ?? null;
+  });
   if (player) {
     providePlayer(player);
     player.undo = undo;
+  }
+  if (player) {
+    player.coverLook = () => view.coverLook;
+    player.waveMeasure = () => view.waveMeasure;
   }
   // Each play remembers the screen it started from, for "Locate playing
   // song". Battles and Settings aren't lists to go back to.
@@ -171,6 +226,7 @@
     library.watchesSources = true;
   }
   const resolve = metadata ? new Resolve(library, undo) : null;
+  if (resolve) library.findCopy = (song) => (resolve.finding = song);
   // svelte-ignore state_referenced_locally
   const playlists = isOn(modules, "playlists") ? new Playlists(library, undo) : null;
   if (playlists) providePlaylists(playlists);
@@ -182,12 +238,8 @@
   if (later) provideLater(later);
   // svelte-ignore state_referenced_locally
   const credits = isOn(modules, "credits") ? new Credits(library) : null;
-  // The screens with an icon of their own in the top bar; null gives all of
-  // them one (Settings, Appearance), where there's room beside the search.
-  let windowWidth = $state(0);
-  const ALL_TABS_FROM = 1120;
-  const allTabs = $derived(view.allTabs && windowWidth >= ALL_TABS_FROM);
-  const favoriteTabs = $derived<readonly ScreenId[] | null>(allTabs ? null : ["songs", "later", "discover"]);
+  let win = $state({ w: window.innerWidth, h: window.innerHeight });
+  /** How much waits on a page, for its icon in the top bar. */
   const tabCounts = $derived({
     ...(later ? { later: later.items.length } : {}),
     ...(credits || resolve ? { resolve: (credits?.pending.length ?? 0) + (resolve?.count.ready ?? 0) } : {}),
@@ -212,7 +264,7 @@
   // With the mini full view beside the expanded library, a window narrower than
   // this has no room for the side panel too.
   const ROOM_FOR_THREE = 1200;
-  const crowded = $derived(expanded && view.miniFull && windowWidth > 0 && windowWidth < ROOM_FOR_THREE);
+  const crowded = $derived(expanded && view.miniFull && win.w < ROOM_FOR_THREE);
 
   // svelte-ignore state_referenced_locally
   const ratings = isOn(modules, "ratings") ? new Ratings(library, undo) : null;
@@ -245,7 +297,13 @@
   if (reactor) provideReact(reactor);
   // svelte-ignore state_referenced_locally
   const sound = isOn(modules, "sound") && player ? new SoundStore() : null;
+  /** The player bar's Sound popup is up. */
+  let soundPopup = $state(false);
   if (sound) provideSound(sound);
+  // svelte-ignore state_referenced_locally
+  const highlights = isOn(modules, "highlights") && player ? new Highlights(library, undo) : null;
+  // svelte-ignore state_referenced_locally
+  if (highlights) provideHighlights(highlights);
   $effect(() => {
     if (reactor) reactor.others = !view.bassOnly;
   });
@@ -295,6 +353,13 @@
 
   onMount(() => palette?.listen());
 
+  // Songs added from the browser show up when you come back to Murmur.
+  const browserAdds = isOn(modules, "extension")
+    ? new BrowserAdds(() => {
+        library.changed();
+        void later?.load();
+      })
+    : null;
   // A new install gets the tour once the welcome is closed.
   onMount(() => void offerTour());
   // It points at the normal layout, so whatever covers that steps aside.
@@ -304,11 +369,24 @@
       if (view.fullScreen) view.setFullScreen(false);
       if (view.miniFull) view.setMiniFull(false);
       if (view.libraryExpanded) view.setLibraryExpanded(false);
+      if (layout.editing) layout.done();
     });
   });
+  /** What the tour can't point at, because the user hid it. */
+  const tourGone = $derived(
+    [
+      layout.isHidden("top.search") && "search",
+      layout.isHidden("top.panel") && "library-toggle",
+      view.panelHidden && "library",
+      layout.isHidden("bar.nowplaying") && "nowplaying-button",
+      !view.nowPlaying && "nowplaying",
+      layout.isHidden("bar.fullscreen") && "fullscreen-button",
+    ].filter((name) => name !== false),
+  );
 
   onMount(() => {
     library.start();
+    browserAdds?.start();
     void playlists?.load().then(() => setTimeout(() => void syncSites(), 5000));
     autos?.load();
     later?.load();
@@ -322,8 +400,11 @@
     void sound?.practice(null).then(() => sound.load());
     credits?.start();
     resolve?.start();
+    void layout.load();
     return () => {
+      layout.stop();
       library.stop();
+      browserAdds?.stop();
       credits?.stop();
       resolve?.stop();
       discordPresence?.stop();
@@ -679,88 +760,235 @@
     if (main && !(await revealPlaying(main))) player.say("The playing song isn't in this list now.");
   }
 
-  // Panel width, dragged by the handle between the panel and the content.
-  let dragging = false;
+  // Panel widths, dragged by the handle between a panel and the page. A panel
+  // can sit on either side, so its width is measured from its own
+  // outer edge.
+  let resizing: { side: "left" | "right"; edge: number } | null = null;
   // After a real drag the button release also counts as a click on the handle; that click must not undo the drag
   // (a panel dragged out of sight would pop straight back).
   let dragMoved = false;
   let dragFromX = 0;
-  function startResize(e: PointerEvent) {
+  function startResize(e: PointerEvent, panel: FloatId) {
     // No text selection or native drag may start under the pointer: that cancels the drag half-way.
     e.preventDefault();
-    dragging = true;
     dragMoved = false;
     dragFromX = e.clientX;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const handle = e.currentTarget as HTMLElement;
+    const side = sideOf(panel);
+    const box = (document.querySelector(`[data-column="${panel}"]`) ?? handle).getBoundingClientRect();
+    resizing = { side, edge: side === "left" ? box.left : box.right };
+    handle.setPointerCapture(e.pointerId);
   }
-  function resize(e: PointerEvent) {
-    if (!dragging) return;
+  /** How wide the drag makes the panel, or null when nothing is dragged. */
+  function draggedWidth(e: PointerEvent): number | null {
+    if (!resizing) return null;
     // The button was let go somewhere we didn't hear about: the drag is over, don't follow the hover.
     if (e.buttons === 0) {
-      dragging = false;
-      return;
+      resizing = null;
+      return null;
     }
     if (Math.abs(e.clientX - dragFromX) > 3) dragMoved = true;
-    const css = getComputedStyle(document.documentElement);
-    const min = parseFloat(css.getPropertyValue("--library-panel-min"));
-    const max = parseFloat(css.getPropertyValue("--library-panel-max"));
-    const snap = parseFloat(css.getPropertyValue("--library-panel-snap"));
-    const hide = parseFloat(css.getPropertyValue("--library-panel-hide"));
+    return resizing.side === "left" ? e.clientX - resizing.edge : resizing.edge - e.clientX;
+  }
+  const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+  function resizeLibrary(e: PointerEvent) {
+    const width = draggedWidth(e);
+    if (width == null) return;
     // Dragged narrower than the snap point, the panel clicks into the icon
     // rail, and narrower still it hides; dragged back out, it comes back.
-    if (e.clientX < hide) {
+    if (width < cssPx("--library-panel-hide")) {
       if (!view.panelHidden) view.setPanelHidden(true);
       return;
     }
     if (view.panelHidden) view.setPanelHidden(false);
-    if (e.clientX < snap) {
+    if (width < cssPx("--library-panel-snap")) {
       if (!view.panelRail) view.setPanelRail(true);
       return;
     }
     if (view.panelRail) view.setPanelRail(false);
-    view.setPanelWidth(Math.min(max, Math.max(min, e.clientX)));
+    view.setPanelWidth(Math.min(cssPx("--library-panel-max"), Math.max(cssPx("--library-panel-min"), width)));
   }
   function stopResize() {
-    dragging = false;
+    resizing = null;
   }
 
-  // The right-hand panel (Now Playing or the queue): drag its left edge to
-  // resize; dragged narrower than its minimum, it hides.
-  let draggingRight = false;
-  function startResizeRight(e: PointerEvent) {
-    e.preventDefault();
-    draggingRight = true;
-    dragMoved = false;
-    dragFromX = e.clientX;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  }
+  // The Now Playing panel (or the queue): dragged narrower than its minimum, it hides.
   const rightOpen = $derived(view.queueOpen || view.nowPlaying);
-  function resizeRight(e: PointerEvent) {
-    if (!draggingRight) return;
-    if (e.buttons === 0) {
-      draggingRight = false;
-      return;
-    }
-    if (Math.abs(e.clientX - dragFromX) > 3) dragMoved = true;
-    const css = getComputedStyle(document.documentElement);
-    const min = parseFloat(css.getPropertyValue("--now-playing-min"));
-    const max = parseFloat(css.getPropertyValue("--now-playing-max"));
-    const width = window.innerWidth - e.clientX;
+  function resizePlaying(e: PointerEvent) {
+    const width = draggedWidth(e);
+    if (width == null) return;
+    const min = cssPx("--now-playing-min");
     // Hidden: dragging out far enough brings it back.
     if (!rightOpen) {
       if (width >= min) view.setNowPlaying(true);
       else return;
     }
-    if (width < min - parseFloat(css.getPropertyValue("--now-playing-hide-slack"))) {
-      draggingRight = false;
+    if (width < min - cssPx("--now-playing-hide-slack")) {
+      resizing = null;
       if (view.queueOpen) view.toggleQueue();
       view.setNowPlaying(false);
       return;
     }
-    view.setRightWidth(Math.min(max, Math.max(min, width)));
+    view.setRightWidth(Math.min(cssPx("--now-playing-max"), Math.max(min, width)));
   }
-  function stopResizeRight() {
-    draggingRight = false;
+
+  // The window's layout: the panels' order, and which float. The
+  // pieces are placed with CSS order, so moving one never restarts it.
+  const editing = $derived(layout.editing);
+  /** More icons than this beside the search, and the sides need more room. */
+  const FEW_TABS = 4;
+  const manyTabs = $derived(editing || layout.show("pages", (p) => inPanel.some((s) => p === `page.${s.id}`)).length > FEW_TABS);
+  // How much of the window is below the panels, so a message can sit above it
+  // and never over the waveform.
+  let rowHeights = $state({ bass: 0, wave: 0, bar: 0 });
+  const below = $derived.by(() => {
+    const after = rows.slice(rows.indexOf("row.body") + 1);
+    return (after.includes("row.bass") ? rowHeights.bass : 0) + (after.includes("row.wave") ? rowHeights.wave : 0) + (after.includes("row.bar") ? rowHeights.bar : 0);
+  });
+  const libraryFloat = $derived(layout.float("panel.library"));
+  const playingFloat = $derived(layout.float("panel.playing"));
+  const columns = $derived(stacks(layout.current));
+  const rows = $derived(piecesIn(layout.current, "rows"));
+  const row = (id: PieceId) => rows.indexOf(id) + 1;
+  /** The side of the page a docked panel is on; its handle faces the page. */
+  function sideOf(id: FloatId): "left" | "right" {
+    return columnOf(id) < columnOf("panel.page") ? "left" : "right";
+  }
+  const columnOf = (id: string) => columns.findIndex((c) => c.includes(id as PieceId));
+  const libraryShown = $derived(!view.panelHidden || editing);
+  // The parts of Now Playing that have a panel of their own.
+  const cardModules = $derived({ lyrics: lyrics != null, search: searchOn, credits: songCredits?.enabled ?? false, artists: artists != null });
+  const ownPanels = $derived(
+    player
+      ? columns.flat().filter(
+          (p): p is CardId =>
+            isCard(p) &&
+            cardExists(p, cardModules) &&
+            (editing || !layout.isHidden(p)) &&
+            // The mini full view has the lyrics.
+            !(p === "card.lyrics" && view.miniFull),
+        )
+      : [],
+  );
+  const playingShown = $derived(player != null && (view.queueOpen || editing || view.nowPlaying));
+  /** What's docked and on screen, in its columns. */
+  const drawn = $derived(columnsWith());
+  /** Own panels a narrow window has no room for: they're back in Now Playing meanwhile. */
+  const squeezed = $derived(ownPanels.filter((p) => !layout.float(p) && drawnIn(p) < 0));
+  function columnsWith(also?: CardId): string[][] {
+    const on = (p: PieceId) => {
+      if (p === "panel.page") return true;
+      if (layout.float(p as FloatId) || crowded) return p === "panel.library" && !libraryFloat && !expanded && panelOn && libraryShown;
+      if (p === "panel.library") return panelOn && libraryShown && !expanded;
+      if (p === "panel.playing") return playingShown;
+      return p === also || ownPanels.includes(p as CardId);
+    };
+    const all: string[][] = columns.map((c) => c.filter(on) as string[]).filter((c) => c.length);
+    // The expanded library takes the page's place, or sits beside the mini full view.
+    if (expanded) {
+      const at = all.findIndex((c) => c.includes("panel.page"));
+      if (view.miniFull) all.splice(at, 0, ["expanded"]);
+      else all[at] = all[at].map((p) => (p === "panel.page" ? "expanded" : p));
+    }
+    return editing ? all : fitting(all, win.w, leastWidth, isPage);
+  }
+  const isPage = (c: readonly string[]) => c.includes("panel.page") || c.includes("expanded");
+  /** About the narrowest a column can be drawn, in pixels, as the tokens have it. */
+  const leastWidth = (c: readonly string[]) => (isPage(c) ? 400 : c.includes("panel.playing") ? 260 : 220);
+  const railed = (c: readonly string[]) => c.length === 1 && c[0] === "panel.library" && view.panelRail && !editing;
+  function trackOf(c: readonly string[]): string {
+    if (isPage(c)) return editing ? "minmax(var(--edit-page-min-width), 1fr)" : "minmax(var(--content-min-width), 1fr)";
+    if (railed(c)) return "var(--library-rail-width)";
+    const [width, least] = c.includes("panel.library")
+      ? [view.panelWidth != null ? `${view.panelWidth}px` : "var(--library-panel-width)", "var(--library-panel-min)"]
+      : c.includes("panel.playing")
+        ? [view.rightWidth != null ? `${view.rightWidth}px` : "var(--now-playing-width)", "var(--now-playing-min)"]
+        : [`${layout.current.widths[c[0] as PieceId] ?? OWN_WIDTH}px`, "var(--library-panel-min)"];
+    // Gives way to the page in a narrow window, never below its minimum.
+    return `minmax(${editing ? "0px" : `min(${width}, ${least})`}, ${width})`;
+  }
+  const share = (id: string) => layout.current.heights[id as PieceId] ?? (id === "panel.page" || id === "expanded" ? 2 : 1);
+  const places = $derived(grid(drawn, trackOf, share));
+  /** A docked panel's place, as a style. */
+  function spot(id: string): string | undefined {
+    const at = places.at[id];
+    return at && `grid-column:${at.column};grid-row:${at.rows}${at.under ? ";margin-top:var(--panel-gap)" : ""}`;
+  }
+  /** The gap on the page's side of the column a panel is in. */
+  function gapOf(c: number): string {
+    return `grid-column:${c * 2 + (c < drawn.findIndex(isPage) ? 2 : 0)};grid-row:1 / -1`;
+  }
+  const drawnIn = (id: string) => drawn.findIndex((c) => c.includes(id));
+  const handleAt = (id: FloatId) => (drawnIn(id) < 0 ? undefined : gapOf(drawnIn(id)));
+  /** Columns with neither the library nor Now Playing, which have handles of their own. */
+  const ownColumns = $derived(drawn.filter((c) => c.every((p) => isCard(p))) as CardId[][]);
+  // One handle for a column: the library's, when it shares one with Now Playing.
+  const playingHandle = $derived(!drawn.some((c) => c.includes("panel.playing") && (c.includes("panel.library") || isPage(c))));
+  const libraryHandle = $derived(!drawn.some((c) => c.includes("panel.library") && isPage(c)));
+  /** Panels sharing a column aren't folded or hidden by dragging it narrow. */
+  const shared = (id: string) => (drawn[drawnIn(id)]?.length ?? 1) > 1;
+  /** A hidden panel is pulled back out from the window's edge: of those on one
+   *  side, only the outermost has an edge to be pulled from. */
+  function atEdge(id: FloatId): boolean {
+    const side = sideOf(id);
+    const at = columnOf(id);
+    if (at === columnOf("panel.page")) return false;
+    const beyond = side === "left" ? columns.slice(0, at) : columns.slice(at + 1);
+    return ![...beyond, columns[at]]
+      .flat()
+      .some((p) => p !== id && !layout.float(p as FloatId) && (isCard(p) ? drawnIn(p) >= 0 : p === "panel.library" ? panelOn && beyond.flat().includes(p) : p === "panel.playing" && player != null && beyond.flat().includes(p)));
+  }
+  function resizeOwn(e: PointerEvent, c: CardId[]) {
+    const width = draggedWidth(e);
+    if (width != null) layout.size("widths", { [c[0]]: Math.round(Math.min(cssPx("--now-playing-max"), Math.max(cssPx("--library-panel-min"), width))) });
+  }
+  /** Drags the line between two panels in a column. */
+  function split(e: PointerEvent, s: Split) {
+    if (e.buttons === 0) return;
+    const box = (id: string) => document.querySelector(`[data-column="${id}"]`)!.getBoundingClientRect();
+    const [top, foot] = [box(s.above).top, box(s.below).bottom];
+    const least = Math.min(PANEL_LEAST, (foot - top) / 3);
+    const part = (Math.min(foot - least, Math.max(top + least, e.clientY)) - top) / (foot - top);
+    const both = share(s.above) + share(s.below);
+    const id = (p: string) => (p === "expanded" ? "panel.page" : p);
+    layout.size("heights", { [id(s.above)]: both * part, [id(s.below)]: both * (1 - part) });
+  }
+  /** The least height a panel is dragged to. */
+  const PANEL_LEAST = 96;
+  // With the queue in a panel of its own, its button shows and hides that,
+  // unless the window has no room for it.
+  const ownQueue = $derived(player != null && isOut(layout.current, "card.next") && !view.fullScreen && (layout.float("card.next") != null || columnsWith("card.next").flat().includes("card.next")));
+  const queueShown = $derived(ownQueue ? !layout.isHidden("card.next") : view.queueOpen);
+  const toggleQueue = () => (ownQueue ? layout.showOwn("card.next", !queueShown) : view.toggleQueue());
+  /** A floating panel's place, kept inside a window that got smaller. */
+  function floatStyle(box: Box | null): string | undefined {
+    if (!box) return undefined;
+    const b = fitBox(box, win, FLOAT_MIN);
+    return `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+  }
+  // How much room lists and panels take: the tokens for it hang on the page itself.
+  $effect(() => {
+    document.documentElement.dataset.density = layout.current.density;
+    untrack(() => rowSizes.sized++);
+    return () => delete document.documentElement.dataset.density;
+  });
+  // Going anywhere ends editing, so the page asked for is seen.
+  let editedAt = "";
+  $effect(() => {
+    const at = JSON.stringify(view.here());
+    const away = view.fullScreen || view.miniFull || view.queueOpen || view.libraryExpanded;
+    if (!editing) editedAt = at;
+    else if (away || at !== editedAt) layout.done();
+  });
+  /** Escape finishes editing, unless something over the page takes it. */
+  function endEditing(e: KeyboardEvent) {
+    // A held piece is let go first.
+    if (!layout.editing || e.key !== "Escape" || layout.drag) return;
+    if ((e.target as Element | null)?.closest?.("input, textarea")) return;
+    if (document.querySelector('[role="menu"], [role="dialog"], [aria-modal="true"]')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    layout.done();
   }
 
   // Library artists' pages come with the artists module; site pages with search.
@@ -816,12 +1044,16 @@
 {/snippet}
 
 {#if shortcutsOpen}
-  <ShortcutsSheet playerOn={player != null} {searchOn} ratingsOn={ratings != null} paletteOn={palette != null} onClose={() => (shortcutsOpen = false)} />
+  <ShortcutsSheet playerOn={player != null} {searchOn} ratingsOn={ratings != null} paletteOn={palette != null} partsOn={isOn(modules, "highlights") && player != null} onClose={() => (shortcutsOpen = false)} />
 {/if}
 
-<svelte:window bind:innerWidth={windowWidth} onkeydown={onKey} onpointerdowncapture={(e) => ratings?.trackPointer(e)} ondragover={onFileOver} ondrop={onFileDrop} />
+<svelte:window bind:innerWidth={win.w} bind:innerHeight={win.h} onkeydowncapture={endEditing} onkeydown={onKey} onpointerdowncapture={(e) => ratings?.trackPointer(e)} ondragover={onFileOver} ondrop={onFileDrop} />
 
-<div class="shell" class:full={player != null && view.fullScreen} class:punchall={reactor?.punchAll} class:idle={view.fullScreen && fullIdle} style:--accent={player?.accent ?? null}>
+<div class="shell" class:full={player != null && view.fullScreen} class:punchall={reactor?.punchAll} class:idle={view.fullScreen && fullIdle && !soundPopup} style:--accent={appearance ? appearance.accent : (player?.accent ?? null)}>
+  {#if glass.on}
+    <!-- Kept under the full view too, so leaving it doesn't flash. -->
+    <GlassBackdrop art={glass.art} />
+  {/if}
   {#if reactor?.enabled}
     <!-- The React module's glow: the cover's colour rising from the player bar on each hit. -->
     <div class="react-bloom" aria-hidden="true"></div>
@@ -841,17 +1073,25 @@
     onSpecific={searchOn ? () => view.toggleAdvanced() : undefined}
     specificActive={view.advancedOpen}
     {advanced}
-    onSettings={settingsOn ? () => view.go("settings") : undefined}
-    settingsActive={view.screen === "settings"}
+    onSettings={settingsOn
+      ? () => {
+          // Pressed again from Settings, the button goes back to where it was opened.
+          if (view.screen === "settings" && !editing && !view.miniFull && !expanded && view.canBack) return view.back();
+          layout.done();
+          view.go("settings");
+        }
+      : undefined}
+    settingsActive={view.screen === "settings" && !editing}
     panelHidden={view.panelHidden}
-    wideTabs={allTabs}
+    wideTabs={manyTabs}
     onTogglePanel={panelOn ? () => view.setPanelHidden(!view.panelHidden) : undefined}
   >
     {#snippet tabs()}
-      <TopTabs screens={inPanel} favorites={favoriteTabs} active={view.screen} counts={tabCounts} onSelect={(id) => view.go(id)} />
+      <!-- While the layout is edited, also a page that shows only when it has something. -->
+      <TopTabs screens={editing ? panelScreens(modules) : inPanel} active={view.screen} counts={tabCounts} onSelect={(id) => view.go(id)} />
     {/snippet}
   </TopBar>
-  <div class="body" class:crowded style:--panel-width={view.panelRail ? "var(--library-rail-width)" : view.panelWidth != null ? `${view.panelWidth}px` : null}>
+  <div class="body" class:editing class:crowded data-row="row.body" style:order={row("row.body")} style:grid-template-columns={places.columns} style:grid-template-rows={places.rows}>
 <!-- The library panel: as the left panel, as the collapsed bar beside the
      expanded library, or as that library's list of playlists. -->
 {#snippet libraryPanel(as: "panel" | "bar" | "list" | "add", narrow: boolean)}
@@ -885,7 +1125,7 @@
         onPlaySite={sitesOn && player ? (p) => void playSite(p) : undefined}
         onCopySite={sitesOn ? (d, f) => void copySite(d, f) : undefined}
         onAddSiteTo={sitesOn ? (d, to) => void addSiteTo(d, to) : undefined}
-        compact={as === "panel" ? view.panelRail : as === "bar" || narrow}
+        compact={as === "panel" ? view.panelRail && !editing && !libraryFloat && !shared("panel.library") : as === "bar" || narrow}
         browse={artists && as !== "list" && as !== "add" ? view : null}
         styles={view}
         listOnly={as === "list"}
@@ -894,7 +1134,7 @@
       />
 {/snippet}
 {#snippet collapsedBar()}
-  <div class="left bar" style:--panel-width="var(--library-rail-width)">
+  <div class="left bar">
     {@render libraryPanel("bar", true)}
     {#if downloadsOn}
       <DownloadActivity
@@ -930,6 +1170,7 @@
     {#if expanded}
       <!-- In place of the panel and the page, so the layout can be swapped on its own.
            An open mini full view stays, beside it. -->
+      <div class="expanded" data-column="expanded" style={spot("expanded")}>
       <LibraryExpanded
         {view}
         bar={collapsedBar}
@@ -938,10 +1179,11 @@
         artistPage={view.screen === "artist" ? expandedArtist : undefined}
         playlistPage={["playlist", "folder", "autoplaylist", "webplaylist"].includes(view.screen ?? "") ? expandedPage : undefined}
       />
-      {#if view.miniFull}<div class="between"></div>{/if}
+      </div>
     {:else}
-    {#if panelOn && !view.panelHidden}
-    <div class="left" data-tour="library">
+    {#if panelOn && libraryShown}
+    <div class="left" data-tour="library" class:float={libraryFloat} class:off={view.panelHidden} data-column="panel.library" style={floatStyle(libraryFloat) ?? spot("panel.library")} use:floating={{ store: layout, id: "panel.library" }}>
+      {#if editing}<PanelGrip id="panel.library" />{/if}
       {@render libraryPanel("panel", false)}
       {#if downloadsOn}
         <DownloadActivity
@@ -950,21 +1192,24 @@
         />
       {/if}
       {#if lyrics}
-        <TimingActivity {lyrics} compact={view.panelRail} />
+        <TimingActivity {lyrics} compact={view.panelRail && !editing && !libraryFloat && !shared("panel.library")} />
       {/if}
+      {#if libraryFloat}<div class="float-corner" aria-hidden="true"></div><StickyGlass floating />{/if}
     </div>
     {/if}
     <!-- There whenever the panel can be, so a hidden one can be dragged back out from the edge. -->
-    {#if panelOn}
+    {#if panelOn && !libraryFloat && libraryHandle && (libraryShown || atEdge("panel.library"))}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
     <div
       class="handle"
-      class:edge={view.panelHidden}
+      class:edge={!libraryShown}
+      class:right-handle={sideOf("panel.library") === "right"}
+      style={handleAt("panel.library")}
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize library panel (drag narrow for icons, narrower to hide; double-click to switch)"
-      onpointerdown={startResize}
-      onpointermove={resize}
+      onpointerdown={(e) => startResize(e, "panel.library")}
+      onpointermove={resizeLibrary}
       onpointerup={stopResize}
       onpointercancel={stopResize}
       onlostpointercapture={stopResize}
@@ -977,13 +1222,15 @@
     {/if}
     {/if}
     {#if !expanded || (player && view.miniFull)}
-    <main class="content" bind:this={main}>
-      {#if player && view.miniFull}
+    <main class="content sheet" bind:this={main} data-column="panel.page" style={spot("panel.page")}>
+      {#if editing}
+        <LayoutEditor playerOn={player != null} />
+      {:else if player && view.miniFull}
         <FullScreen mini {player} onClose={() => view.setMiniFull(false)} onArtist={artistLinks ? openArtist : undefined} onTitle={titleLinks ? openSong : undefined} onRelease={searchOn ? openRelease : undefined} />
       {:else if !screens.some((s) => s.id === view.screen)}
         <!-- A screen whose module is off is never drawn, not even for a moment. -->
       {:else if view.screen === "songs"}
-        <Songs {view} onPlaylist={playlists ? (p) => view.openPlaylist(p) : undefined} />
+        <Songs {view} onPlaylist={playlists ? (p, at) => view.openPlaylist(p, at) : undefined} />
       {:else if view.screen === "downloads"}
         <Downloads />
       {:else if view.screen === "search"}
@@ -1033,24 +1280,26 @@
           sources={[...(linkImportOn ? ["link" as const] : []), ...(isOn(modules, "playlists") ? ["murmur" as const] : []), ...(isOn(modules, "musicbee") ? ["musicbee" as const] : []), ...(isOn(modules, "lastfm") ? ["lastfm" as const] : []), ...(isOn(modules, "listenbrainz") ? ["listenbrainz" as const] : [])]}
         />
       {:else if view.screen === "settings"}
-        <Settings {view} playbackOn={player != null} searchOn={isOn(modules, "search")} libraryOn={isOn(modules, "library")} organizeOn={isOn(modules, "organize")} musicbeeOn={isOn(modules, "musicbee")} lastfmOn={isOn(modules, "lastfm")} listenbrainzOn={isOn(modules, "listenbrainz")} lyricsOn={isOn(modules, "lyrics")} songCreditsOn={songCredits != null} discordOn={isOn(modules, "discord")} backupOn={isOn(modules, "backup")} reactOn={isOn(modules, "react") && player != null} duplicatesOn={duplicates != null} />
+        <Settings {view} playbackOn={player != null} searchOn={isOn(modules, "search")} libraryOn={isOn(modules, "library")} organizeOn={isOn(modules, "organize")} musicbeeOn={isOn(modules, "musicbee")} lastfmOn={isOn(modules, "lastfm")} listenbrainzOn={isOn(modules, "listenbrainz")} lyricsOn={isOn(modules, "lyrics")} songCreditsOn={songCredits != null} discordOn={isOn(modules, "discord")} extensionOn={isOn(modules, "extension")} subsonicOn={isOn(modules, "subsonic")} backupOn={isOn(modules, "backup")} reactOn={isOn(modules, "react") && player != null} duplicatesOn={duplicates != null} onLayout={layoutOn ? () => layout.start() : undefined} />
       {/if}
     </main>
     {/if}
-    {#if player}
+    {#if player && !playingFloat && !crowded && playingHandle && (rightOpen || editing || atEdge("panel.playing"))}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
       <!-- Always there: it resizes the panel, brings a hidden one back, and a double-click resets the width. -->
       <div
-        class="handle right-handle"
-        class:edge={!rightOpen}
+        class="handle"
+        class:edge={!rightOpen && !editing}
+        class:right-handle={sideOf("panel.playing") === "right"}
+        style={handleAt("panel.playing")}
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize side panel (drag narrow to hide, double-click to reset)"
-        onpointerdown={startResizeRight}
-        onpointermove={resizeRight}
-        onpointerup={stopResizeRight}
-        onpointercancel={stopResizeRight}
-        onlostpointercapture={stopResizeRight}
+        onpointerdown={(e) => startResize(e, "panel.playing")}
+        onpointermove={resizePlaying}
+        onpointerup={stopResize}
+        onpointercancel={stopResize}
+        onlostpointercapture={stopResize}
         onclick={() => {
           if (dragMoved) return (dragMoved = false);
           if (!rightOpen) view.setNowPlaying(true);
@@ -1058,44 +1307,99 @@
         ondblclick={() => (rightOpen ? view.setRightWidth(null) : view.setNowPlaying(true))}
       ></div>
     {/if}
-    {#if player && view.queueOpen}
-      <div class="right" style:--right-width={view.rightWidth != null ? `${view.rightWidth}px` : null}>
-        <QueuePanel {player} onClose={() => view.closeQueue()} onBack={view.miniFull ? undefined : () => view.setNowPlaying(true)} />
+    {#if player && playingShown && (playingFloat || !crowded)}
+      <div class="right" data-tour={view.queueOpen ? undefined : "nowplaying"} class:float={playingFloat} class:off={!view.nowPlaying && editing} data-column="panel.playing" style={floatStyle(playingFloat) ?? spot("panel.playing")} use:floating={{ store: layout, id: "panel.playing" }}>
+        {#if editing}<PanelGrip id="panel.playing" />{/if}
+        {#if view.queueOpen}
+          <QueuePanel {player} onClose={() => view.closeQueue()} onBack={view.miniFull ? undefined : () => view.setNowPlaying(true)} />
+        {:else}
+          <NowPlaying
+            {player}
+            onClose={() => view.setNowPlaying(false)}
+            onOpenQueue={() => view.toggleQueue()}
+            onArtist={artistLinks ? openArtist : undefined}
+            onTitle={titleLinks ? openSong : undefined}
+            {view}
+            {searchOn}
+            onFullScreen={() => view.setFullScreen(true)}
+            onMiniFull={() => view.setMiniFull(!view.miniFull)}
+            mini={view.miniFull}
+            also={squeezed}
+          />
+        {/if}
+        {#if playingFloat}<div class="float-corner" aria-hidden="true"></div><StickyGlass floating />{/if}
       </div>
-    {:else if player && view.nowPlaying}
-      <div class="right" data-tour="nowplaying" style:--right-width={view.rightWidth != null ? `${view.rightWidth}px` : null}>
-        <NowPlaying
-          {player}
-          onClose={() => view.setNowPlaying(false)}
-          onOpenQueue={() => view.toggleQueue()}
-          onArtist={artistLinks ? openArtist : undefined}
-          onRelease={searchOn ? openRelease : undefined}
-          onTitle={titleLinks ? openSong : undefined}
-          {view}
-          {searchOn}
-          onFullScreen={() => view.setFullScreen(true)}
-          onMiniFull={() => view.setMiniFull(!view.miniFull)}
-          mini={view.miniFull}
-        />
-      </div>
+    {/if}
+    {#if player}
+      {#each ownPanels.filter((p) => layout.float(p) || drawnIn(p) >= 0) as id (id)}
+        {@const box = layout.float(id)}
+        <div class="right own" class:float={box} class:off={editing && layout.isHidden(id)} data-column={id} style={floatStyle(box) ?? spot(id)} use:floating={{ store: layout, id }}>
+          {#if editing}<PanelGrip {id} />{/if}
+          {#if id === "card.next"}
+            <QueuePanel {player} onClose={() => layout.showOwn(id, false)} />
+          {:else}
+            <OwnPanel
+              {id}
+              cur={player.current}
+              {player}
+              {view}
+              {searchOn}
+              onClose={() => layout.showOwn(id, false, true)}
+              onArtist={artistLinks ? openArtist : undefined}
+              onTitle={titleLinks ? openSong : undefined}
+              onFullScreen={() => view.setFullScreen(true)}
+            />
+          {/if}
+          {#if box}<div class="mover" aria-hidden="true"></div><div class="float-corner" aria-hidden="true"></div><StickyGlass floating />{/if}
+        </div>
+      {/each}
+      {#each ownColumns as c (c[0])}
+        <div
+          class="handle"
+          style={gapOf(drawn.indexOf(c))}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize column (double-click to reset)"
+          onpointerdown={(e) => startResize(e, c[0])}
+          onpointermove={(e) => resizeOwn(e, c)}
+          onpointerup={stopResize}
+          onpointercancel={stopResize}
+          onlostpointercapture={stopResize}
+          ondblclick={() => layout.size("widths", { [c[0]]: OWN_WIDTH })}
+        ></div>
+      {/each}
+      {#each places.splits as s (`${s.above} ${s.below}`)}
+        <div
+          class="split"
+          style={`grid-column:${s.column};grid-row:${s.row}`}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize panels"
+          onpointerdown={(e) => (e.preventDefault(), e.currentTarget.setPointerCapture(e.pointerId))}
+          onpointermove={(e) => split(e, s)}
+        ></div>
+      {/each}
     {/if}
   </div>
   {/if}
-  {#if player && view.bassStrip}
+  {#if player && (view.bassStrip || editing)}
     <!-- The bass visualizer; it steps back with the waveform in full screen. -->
-    <div class="wave-strip bass-strip"><BassStrip {player} offsetMs={reactor?.enabled ? reactor.offsetMs : 0} /></div>
+    <div class="wave-strip bass-strip" bind:clientHeight={rowHeights.bass} data-row="row.bass" style:order={row("row.bass")}>{#if editing}<PanelGrip id="row.bass" />{/if}{#if view.bassStrip}<BassStrip {player} offsetMs={reactor?.enabled ? reactor.offsetMs : 0} />{/if}</div>
   {/if}
-  {#if player && view.wideWaveform}
-    <div class="wave-strip"><Waveform {player} variant="wide" comments={searchOn && view.waveComments} /></div>
+  {#if player && (view.wideWaveform || editing)}
+    <div class="wave-strip" bind:clientHeight={rowHeights.wave} data-row="row.wave" style:order={row("row.wave")}>{#if editing}<PanelGrip id="row.wave" />{/if}{#if view.wideWaveform}<Waveform {player} variant="wide" comments={searchOn && view.waveComments} />{/if}</div>
   {/if}
   {#if player}
+    <div class="bar-row" bind:clientHeight={rowHeights.bar} data-row="row.bar" style:order={row("row.bar")}>
+    {#if editing}<div class="bar-grip"><PanelGrip id="row.bar" /></div>{/if}
     <PlayerBar
       onSound={sound ? () => view.openSound() : undefined}
+      onSoundPopup={(open) => (soundPopup = open)}
       {player}
       {downloadsOn}
-      queueOpen={view.queueOpen}
+      queueOpen={queueShown}
       nowPlayingOpen={view.nowPlaying && !view.queueOpen}
-      onToggleQueue={() => view.toggleQueue()}
+      onToggleQueue={toggleQueue}
       onToggleNowPlaying={() => view.setNowPlaying(!(view.nowPlaying && !view.queueOpen))}
       fullScreen={view.fullScreen}
       onToggleFullScreen={() => view.setFullScreen(!view.fullScreen)}
@@ -1108,6 +1412,15 @@
       onTitle={titleLinks ? openSong : undefined}
       onLocate={locatePlaying}
     />
+    </div>
+  {/if}
+  {#if layout.drag}
+    <!-- Where the held piece would go, and its name at the pointer. -->
+    {@const d = layout.drag}
+    {#if d.target}
+      <div class="drop-mark" class:panel={d.panel} style={`left:${d.target.x}px;top:${d.target.y}px;width:${d.target.width}px;height:${d.target.height}px`}></div>
+    {/if}
+    <div class="held-name" style={`left:${d.x}px;top:${d.y}px`}>{d.name}</div>
   {/if}
 </div>
 
@@ -1116,8 +1429,9 @@
     {modules}
     song={player?.current?.kind ?? null}
     sounding={!!player?.current && player.playing && !player.view?.starting && !player.view?.loading && player.view?.sounding !== false}
-    pages={inPanel.filter((s) => ["songs", "later", "discover"].includes(s.id)).map((s) => s.label)}
-    hidden={view.fullScreen}
+    pages={inPanel.filter((s) => ["songs", "later", "discover"].includes(s.id) && layout.show("pages", (p) => p === `page.${s.id}` && !layout.isHidden(p)).length).map((s) => s.label)}
+    gone={tourGone}
+    hidden={view.fullScreen || editing}
   />
 {/if}
 {#if palette?.open}
@@ -1135,6 +1449,7 @@
       privacy,
       battles,
       artists,
+      layout: layoutOn ? layout : null,
       reactor,
       scrobbling,
       discordPresence,
@@ -1142,6 +1457,7 @@
       screens,
       search: searchOn ? search : undefined,
       locate: () => void locatePlaying(),
+      queue: { open: queueShown, toggle: toggleQueue },
       openSong: titleLinks ? (item) => void openSong(item) : undefined,
       createPlaylist: () => void createPlaylist(),
       createFolder: () => void createFolder(),
@@ -1160,6 +1476,11 @@
     <LookUpMetadata {metadata} />
   {/key}
 {/if}
+{#if resolve?.finding}
+  {#key resolve.finding}
+    <FindCopy {resolve} song={resolve.finding} />
+  {/key}
+{/if}
 {#if tagEditor?.asking}
   {#key tagEditor.asking}
     <EditTags editor={tagEditor} {library} {metadata} review={credits?.marked ?? new Set()} />
@@ -1167,7 +1488,7 @@
 {/if}
 {#if lyrics?.asking}
   {#key lyrics.asking}
-    <TranslationDownload {lyrics} lang={lyrics.asking} />
+    <TranslationDownload {lyrics} ask={lyrics.asking} />
   {/key}
 {/if}
 {#if lyrics?.editing}
@@ -1199,6 +1520,7 @@
 {/if}
 {#if player && player.view?.error && dismissedError !== player.view.error}
   <PlayerError
+    {below}
     error={player.view.error}
     onRetry={() => {
       const uid = player.current?.uid;
@@ -1208,14 +1530,16 @@
     onDismiss={() => (dismissedError = player.view?.error ?? null)}
   />
 {/if}
-{#if undo.toast}
+{#if highlights?.marking}
+  <Toast {below} text="Drag to mark a part, or pull an end" stay onDone={() => highlights.stopMarking()} action={{ label: "Done", run: () => highlights.stopMarking() }} />
+{:else if undo.toast}
   {#key undo.toast.id}
-    <Toast text={undo.toast.text} onDone={() => undo.dismiss()} action={{ label: "Undo", run: () => void undo.undo() }} />
+    <Toast {below} text={undo.toast.text} onDone={() => undo.dismiss()} action={{ label: "Undo", run: () => void undo.undo() }} />
   {/key}
 {:else if player?.notice && rawOf(player.notice)}
-  <Toast text={player.notice} onDone={() => player && (player.notice = null)} />
+  <Toast {below} text={player.notice} onDone={() => player && (player.notice = null)} />
 {:else if library.notice}
-  <Toast text={library.notice} onDone={() => (library.notice = null)} />
+  <Toast {below} text={library.notice} onDone={() => (library.notice = null)} />
 {/if}
 
 <style>
@@ -1225,7 +1549,7 @@
     z-index: 1;
     pointer-events: none;
     background: radial-gradient(ellipse 75% 75% at 50% 50%, transparent 60%, var(--accent, var(--color-accent-fallback)) 135%);
-    mix-blend-mode: screen;
+    mix-blend-mode: var(--glow-blend);
     opacity: min(0.7, calc(var(--react-hi, 0) * 0.45));
   }
   .react-bloom {
@@ -1234,7 +1558,7 @@
     z-index: 1;
     pointer-events: none;
     background: radial-gradient(ellipse 80% 55% at 50% 100%, var(--accent, var(--color-accent-fallback)), transparent 70%);
-    mix-blend-mode: screen;
+    mix-blend-mode: var(--glow-blend);
     opacity: min(0.85, calc(var(--react-glow, 0) * 0.12));
   }
   /* Outside full view they also lie over the column heads that stay put while
@@ -1254,11 +1578,11 @@
   .shell.full {
     isolation: isolate;
   }
-  .shell.full > :global(footer),
+  .shell.full > .bar-row,
   .shell.full > .wave-strip {
     transition: opacity var(--duration-slow) var(--ease);
   }
-  .shell.idle > :global(footer) {
+  .shell.idle > .bar-row {
     opacity: 0;
   }
   /* The waveform is part of the show: it only steps back a little. */
@@ -1275,19 +1599,9 @@
     background: var(--color-frost);
     backdrop-filter: blur(var(--space-6));
   }
-  /* A menu takes it on a layer behind: on the menu itself the blur would pin
-     the lists that open beside it to the menu. */
   .shell.full :global(.menu) {
-    background: transparent;
-  }
-  .shell.full :global(.menu)::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border-radius: inherit;
-    background: var(--color-frost);
-    backdrop-filter: blur(var(--space-6));
+    --color-float: var(--color-frost);
+    --float-filter: blur(var(--space-6));
   }
   /* Intense and Feel it: a small jolt on the hardest kicks (React module): in full screen, or everywhere if the user asks. */
   .shell.full,
@@ -1298,30 +1612,95 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    display: flex;
+    /* lib/panelgrid.ts gives each panel its place. */
+    display: grid;
     padding: 0 var(--panel-gap) var(--panel-gap);
   }
-  /* The mini full view beside the expanded library. */
-  .between {
-    flex: none;
-    width: var(--panel-gap);
-  }
-  /* With no room for all three, the side panel waits until the library shrinks. */
-  .body.crowded :is(.right, .right-handle) {
-    display: none;
-  }
   .left {
-    flex: 0 1 auto;
-    width: var(--panel-width, var(--library-panel-width));
-    /* Gives way to the main panel in a narrow window, never below its minimum
-       (or below the icon rail's own width). */
-    min-width: min(var(--panel-width, var(--library-panel-width)), var(--library-panel-min));
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  .left > :global(:first-child) {
+  .left.bar {
+    flex: none;
+    width: var(--library-rail-width);
+  }
+  .left > :global(.panel) {
     flex: 1;
     min-height: 0;
+  }
+  .expanded {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+  /* A panel lifted off the window's edge: over the page, under
+     menus and dialogs. Its heading moves it and its corner resizes it. */
+  .float {
+    position: fixed;
+    z-index: 8;
+    min-width: 0;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-float);
+  }
+  .float :global(.panel header),
+  .float :global(.panel .head) {
+    cursor: move;
+    touch-action: none;
+  }
+  .float-corner {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: var(--space-5);
+    height: var(--space-5);
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  /* While the layout is edited, each panel has its handle above it. */
+  .left > :global(.grip),
+  .right > :global(.grip) {
+    margin-bottom: var(--space-3);
+  }
+  .off > :global(.panel) {
+    opacity: 0.35;
+  }
+  .editing :global(.panel > header),
+  .editing :global(.panel > .head) {
+    display: none;
+  }
+  .bar-row {
+    flex: none;
+  }
+  .bar-grip {
+    padding: 0 var(--space-5) var(--space-3);
+  }
+  .drop-mark {
+    position: fixed;
+    z-index: 12;
+    border-radius: var(--radius-pill);
+    background: var(--accent, var(--color-accent-fallback));
+    pointer-events: none;
+  }
+  .drop-mark.panel {
+    border: var(--drop-line) solid var(--accent, var(--color-accent-fallback));
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--accent, var(--color-accent-fallback)) 18%, transparent);
+  }
+  .held-name {
+    position: fixed;
+    z-index: 12;
+    margin: var(--space-4) 0 0 var(--space-4);
+    padding: var(--space-2) var(--space-4);
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-float, var(--color-surface-raised));
+    backdrop-filter: var(--float-filter, none);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    white-space: nowrap;
+    pointer-events: none;
   }
   /* With no screens to list, the bar beside the expanded library is only its
      download card, and nothing at all while that has nothing to say. */
@@ -1332,9 +1711,25 @@
   .left.bar:not(:has(> *)) {
     display: none;
   }
+  /* The strip above a floating part's own heading moves it too. */
+  .mover {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--space-5);
+    cursor: move;
+    touch-action: none;
+  }
+  .editing .own > :global(.panel) {
+    pointer-events: none;
+  }
+  .split {
+    z-index: 2;
+    height: var(--panel-gap);
+    cursor: row-resize;
+    touch-action: none;
+    user-select: none;
+  }
   .handle {
-    flex: none;
-    width: var(--panel-gap);
     cursor: col-resize;
     touch-action: none;
     user-select: none;
@@ -1342,17 +1737,13 @@
   /* With a panel hidden its edge is wider, so it can be found, and hovering it
      pops a short accent line out of the window edge: click or drag to bring the panel back. */
   .handle.edge {
-    position: relative;
+    position: absolute;
     z-index: 2;
+    inset: 0 auto var(--panel-gap) 0;
     width: var(--space-5);
-    /* The body keeps a gap at the window's edges; the handle reaches back over
-       it so the glow starts flush at the window edge. Net width stays zero. */
-    margin-left: calc(-1 * var(--panel-gap));
-    margin-right: calc(var(--panel-gap) - var(--space-5));
   }
   .handle.edge.right-handle {
-    margin-left: calc(var(--panel-gap) - var(--space-5));
-    margin-right: calc(-1 * var(--panel-gap));
+    inset: 0 0 var(--panel-gap) auto;
   }
   /* A short rounded accent line that pops out from the very edge of the window
      into the gap beside the main panel while the edge is hovered. */
@@ -1386,22 +1777,24 @@
     cursor: pointer;
   }
   .content {
-    flex: 1;
-    min-width: var(--content-min-width);
+    min-width: 0;
+    min-height: 0;
     overflow: clip;
     display: flex;
     flex-direction: column;
-    background: var(--color-surface);
-    border: var(--border-width) solid var(--color-border);
-    border-radius: var(--radius-lg);
   }
   .wave-strip {
     flex: none;
     padding: 0 var(--space-5) var(--space-2);
   }
   .right {
-    flex: 0 1 auto;
-    width: var(--right-width, var(--now-playing-width));
-    min-width: min(var(--right-width, var(--now-playing-width)), var(--now-playing-min));
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .right > :global(.panel) {
+    flex: 1;
+    min-height: 0;
   }
 </style>

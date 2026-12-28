@@ -46,6 +46,7 @@ fn app_with_bin(
     let config = Arc::new(Config::parse(Path::new("t.toml"), "").unwrap());
     let db = Arc::new(Database::open_in_memory().unwrap());
     let ctx = CoreContext {
+        parts: Default::default(),
         sound: Default::default(),
         config,
         db: db.clone(),
@@ -53,6 +54,7 @@ fn app_with_bin(
         listens: Default::default(),
         related: Default::default(),
         catalog: Default::default(),
+        artist_order: Default::default(),
     };
     let router = common::as_app(build_router(App {
         ctx,
@@ -949,6 +951,7 @@ async fn nothing_answers_without_the_key() {
     let config = Arc::new(Config::parse(Path::new("t.toml"), "").unwrap());
     let router = build_router(App {
         ctx: CoreContext {
+            parts: Default::default(),
             sound: Default::default(),
             config,
             db: Arc::new(Database::open_in_memory().unwrap()),
@@ -956,6 +959,7 @@ async fn nothing_answers_without_the_key() {
             listens: Default::default(),
             related: Default::default(),
             catalog: Default::default(),
+            artist_order: Default::default(),
         },
         modules: Arc::new(vec![]),
         bin: Arc::new(murmur_core::files::SystemBin),

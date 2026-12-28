@@ -41,11 +41,13 @@
     filter: blur(var(--page-blur));
     transform: scale(1.3);
     opacity: 0.45;
+    mask-image: var(--page-mask);
   }
   .fade {
     position: absolute;
     inset: 0;
     background: var(--page-fade);
+    mask-image: var(--page-mask);
   }
   .info {
     position: relative;

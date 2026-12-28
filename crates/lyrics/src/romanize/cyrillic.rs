@@ -1,10 +1,6 @@
 //! Russian (and other Cyrillic) in Latin letters, the way it's usually typed
 //! for listeners: a transliteration, not how each word sounds.
 
-pub fn is_cyrillic(c: char) -> bool {
-    matches!(c, '\u{0400}'..='\u{04FF}')
-}
-
 fn letter(c: char) -> Option<&'static str> {
     Some(match c {
         'а' => "a",

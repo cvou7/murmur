@@ -517,6 +517,7 @@
                 {:else if !t.copies.length}
                   <button class="button" disabled={busy} onclick={() => run(() => resolve.find([t.track_id], true))}>{t.asked ? "Look again" : "Find another copy"}</button>
                 {/if}
+                <button class="text-button" disabled={busy} title="Search the sites yourself, or paste a link" onclick={() => (resolve.finding = t)}>Search yourself…</button>
                 <button class="text-button" disabled={busy} title="Mark it as fine: it stays dimmed and isn't listed again" onclick={() => run(() => resolve.dismiss([t], ["gone"]))}>It's fine</button>
               </div>
             </li>

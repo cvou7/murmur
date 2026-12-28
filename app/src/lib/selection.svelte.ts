@@ -220,7 +220,8 @@ export function selectionKeys<K>(
   if (e.key === "Enter" && plain && !e.shiftKey && sel.size && onRowItself(e)) {
     const at = sel.current(order);
     const row = at == null ? null : document.querySelector(`[data-row="${at}"].selected`);
-    if (!row) return;
+    // Scrolled away from in a long list: go back to it first.
+    if (!row) return at == null ? undefined : reveal(at);
     e.preventDefault();
     row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     return;
@@ -250,7 +251,10 @@ function reveal(at: number) {
     if (!near) return;
     let box = near.parentElement;
     while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
-    box?.scrollBy?.({ top: (at - Number(near.dataset.row)) * near.offsetHeight });
+    if (!box) return;
+    // To the middle: the first row drawn is some way above the view.
+    const there = near.getBoundingClientRect().top + (at - Number(near.dataset.row)) * near.offsetHeight;
+    box.scrollBy?.({ top: there - box.getBoundingClientRect().top - box.clientHeight / 2 });
   });
 }
 

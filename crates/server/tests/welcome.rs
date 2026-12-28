@@ -32,12 +32,14 @@ async fn offered_once_and_only_to_a_new_install() {
     db.migrate("core", murmur_core::settings::MIGRATIONS).ok();
     let router = common::as_app(build_router(App {
         ctx: CoreContext {
+            parts: Default::default(),
             config: Arc::new(Config::parse(Path::new("t.toml"), "").unwrap()),
             db: db.clone(),
             tools: murmur_core::Tools::path_only(),
             listens: Default::default(),
             related: Default::default(),
             catalog: Default::default(),
+            artist_order: Default::default(),
             sound: Default::default(),
         },
         modules: Arc::new(vec![]),

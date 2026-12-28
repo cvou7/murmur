@@ -193,11 +193,11 @@
     padding: var(--space-6) var(--space-3) var(--space-3);
     overflow: hidden;
     overflow-wrap: anywhere;
-    background: linear-gradient(transparent, var(--color-overlay) 45%);
-    color: var(--color-text);
+    background: linear-gradient(transparent, var(--color-art-overlay) 45%);
+    color: var(--color-on-overlay);
     font-size: var(--font-size-lg);
     font-weight: var(--font-weight-bold);
-    text-shadow: var(--text-shadow-on-art);
+    text-shadow: var(--text-shadow-on-overlay);
   }
   .card .name {
     overflow: hidden;

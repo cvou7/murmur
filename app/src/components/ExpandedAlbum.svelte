@@ -90,7 +90,7 @@
   );
 
   const missing = $derived(tracks.filter((t) => !t.library));
-  const playable = $derived(tracks.filter((t) => !t.unavailable));
+  const playable = $derived(tracks.filter((t) => !t.unavailable && !library.isGone({ source_gone: t.gone })));
 
   // Play and "Add all" do what they do on the album's own page.
   function playAll() {
@@ -164,7 +164,7 @@
         showSite={false}
         label={`${title} songs`}
         onArtist={openArtist}
-        onPlaylist={playlists ? (p) => view.openPlaylist(p) : undefined}
+        onPlaylist={playlists ? (p, at) => view.openPlaylist(p, at) : undefined}
       />
     {/if}
   </div>

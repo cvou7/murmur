@@ -137,6 +137,8 @@ export interface PlayerView {
   error: string | null;
   /** Playback stops when this song ends. */
   stop_after?: boolean;
+  /** Only highlights are played. */
+  highlights_only?: boolean;
   /** Playback speed; 1 is normal. */
   speed?: number;
   /** While one song fades into the next, how many seconds that takes. */
@@ -257,6 +259,8 @@ export interface SearchResult {
   /** A playlist song the site shows grayed out (removed or not playable):
    * shown quietly, never played or added. */
   unavailable?: boolean;
+  /** A library row whose source removed it (`Track.source_gone`). */
+  gone?: boolean;
   /** Where the song comes from, when the list knows it from its own records
    * ("youtube", "soundcloud", "local", or "" for unknown). The Source mark
    * then shows this, as the Songs list does. */

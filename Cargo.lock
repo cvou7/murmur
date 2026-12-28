@@ -18,6 +18,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "allocator-api2"
+version = "0.2.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -817,6 +823,8 @@ version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash",
 ]
 
@@ -1058,6 +1066,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b2eeee38fef3aa9b4cc5f1beea8a2444fc00e7377cafae396de3f5c2065e24"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1643,11 +1661,12 @@ dependencies = [
 
 [[package]]
 name = "murmur"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "lofty",
+ "md5 0.7.0",
  "murmur-artists",
  "murmur-autoplaylists",
  "murmur-backup",
@@ -1658,8 +1677,11 @@ dependencies = [
  "murmur-discovery",
  "murmur-downloads",
  "murmur-duplicates",
+ "murmur-extension",
+ "murmur-highlights",
  "murmur-lastfm",
  "murmur-later",
+ "murmur-layout",
  "murmur-library",
  "murmur-listenbrainz",
  "murmur-lyrics",
@@ -1675,8 +1697,10 @@ dependencies = [
  "murmur-song-credits",
  "murmur-sound",
  "murmur-stats",
+ "murmur-subsonic",
  "murmur-tag-editor",
  "murmur-videos",
+ "reqwest 0.12.28",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1690,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-artists"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1707,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-autoplaylists"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1724,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-backup"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1741,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-battle"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1755,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-core"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1779,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-credits"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1796,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-discord"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1813,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-discovery"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1830,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-downloads"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1851,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-duplicates"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1868,8 +1892,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "murmur-extension"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "getrandom 0.3.4",
+ "murmur-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "murmur-highlights"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "murmur-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "murmur-lastfm"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1887,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-later"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1901,8 +1954,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "murmur-layout"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "murmur-backup",
+ "murmur-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "murmur-library"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1920,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-listenbrainz"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1937,7 +2005,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-lyrics"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1964,12 +2032,14 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
+ "whatlang",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
 [[package]]
 name = "murmur-metadata"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1990,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-musicbee"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2009,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-palette"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "axum",
  "murmur-core",
@@ -2018,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-playback"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2037,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-playlist-import"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2057,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-playlists"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2073,7 +2143,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-ratings"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2087,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-react"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2101,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-search"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2120,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-song-credits"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2139,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-sound"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "axum",
  "murmur-core",
@@ -2152,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-stats"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2167,8 +2237,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "murmur-subsonic"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "getrandom 0.4.3",
+ "if-addrs",
+ "image",
+ "lofty",
+ "md5 0.7.0",
+ "murmur-core",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "murmur-tag-editor"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2186,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "murmur-videos"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4030,6 +4124,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "whatlang"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5e8f38b596e2a359b755342473520a99421e43658548c79489ee221b728c107"
+dependencies = [
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4161,6 +4264,15 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+dependencies = [
+ "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.59.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

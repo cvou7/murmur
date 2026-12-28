@@ -25,6 +25,7 @@ pub fn router(l: Lyrics) -> Router {
         .route("/song/source", post(source))
         .route("/song/own", get(own).put(put_own).delete(remove_own))
         .route("/song/translation", get(translation))
+        .route("/translation/progress/{id}", get(translating))
         .route(
             "/song/autotime",
             get(autotime).post(start_autotime).delete(stop_autotime),
@@ -37,7 +38,7 @@ pub fn router(l: Lyrics) -> Router {
         .route("/autotime", get(current_run))
         .route("/translation/models", get(models))
         .route(
-            "/translation/models/{lang}",
+            "/translation/models/{id}",
             post(download_model).delete(remove_model),
         )
         .route("/search", get(search))
@@ -258,7 +259,7 @@ fn own_answer(r: Result<(Answer, Option<Vec<OwnLine>>), LookupError>) -> Respons
 }
 
 /// `GET /api/lyrics/song/translation?…`: the song's lyrics machine-translated,
-/// or which model is needed for it.
+/// how far that is, or which models it still needs.
 async fn translation(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
     match l.translated(&q.song()).await {
         Ok(t) => Json(t).into_response(),
@@ -266,14 +267,24 @@ async fn translation(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Res
     }
 }
 
+/// `GET /api/lyrics/translation/progress/{id}`: how far a translation is. It
+/// goes on for as long as this is asked. Not found once it was let go; asking
+/// for the song's translation again picks up where it was.
+async fn translating(State(l): State<Lyrics>, Path(id): Path<u64>) -> Response {
+    match l.translating(id) {
+        Some(p) => Json(p).into_response(),
+        None => error(StatusCode::NOT_FOUND, "that translation was stopped"),
+    }
+}
+
 async fn models(State(l): State<Lyrics>) -> Response {
     Json(json!({ "models": l.models().all() })).into_response()
 }
 
-/// `POST /api/lyrics/translation/models/{lang}`: starts downloading it.
-async fn download_model(State(l): State<Lyrics>, Path(lang): Path<String>) -> Response {
-    let Some(m) = translate::model(&lang) else {
-        return error(StatusCode::NOT_FOUND, "no model for that language");
+/// `POST /api/lyrics/translation/models/{id}`: starts downloading it.
+async fn download_model(State(l): State<Lyrics>, Path(id): Path<String>) -> Response {
+    let Some(m) = translate::model(&id) else {
+        return error(StatusCode::NOT_FOUND, "no such translation model");
     };
     match l.models().download(m) {
         Ok(()) => Json(l.models().info(m)).into_response(),
@@ -281,9 +292,9 @@ async fn download_model(State(l): State<Lyrics>, Path(lang): Path<String>) -> Re
     }
 }
 
-async fn remove_model(State(l): State<Lyrics>, Path(lang): Path<String>) -> Response {
-    let Some(m) = translate::model(&lang) else {
-        return error(StatusCode::NOT_FOUND, "no model for that language");
+async fn remove_model(State(l): State<Lyrics>, Path(id): Path<String>) -> Response {
+    let Some(m) = translate::model(&id) else {
+        return error(StatusCode::NOT_FOUND, "no such translation model");
     };
     match l.models().remove(m) {
         Ok(()) => Json(l.models().info(m)).into_response(),
@@ -301,6 +312,7 @@ async fn search(State(l): State<Lyrics>, Query(q): Query<SearchQuery>) -> Respon
     if query.is_empty() {
         return error(StatusCode::BAD_REQUEST, "type some words to search for");
     }
+    l.read_new_files().await;
     let me = l.clone();
     let q2 = query.clone();
     match tokio::task::spawn_blocking(move || me.search(&q2)).await {
@@ -349,7 +361,12 @@ async fn get_settings(State(l): State<Lyrics>) -> Response {
     let s = l.settings();
     let p = store::progress(&l.db.conn(), BACKGROUND_RETRY_DAYS);
     match (s, p) {
-        (Ok(s), Ok(p)) => Json(json!({ "settings": s, "library": p })).into_response(),
+        (Ok(s), Ok(p)) => Json(json!({
+            "settings": s,
+            "library": p,
+            "languages": translate::LANGUAGES,
+        }))
+        .into_response(),
         (Err(e), _) | (_, Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -367,6 +384,9 @@ async fn put_settings(
             )
         }
     };
+    if translate::language(&s.translate_into).is_none() {
+        return error(StatusCode::BAD_REQUEST, "no translation into that language");
+    }
     match l.set_settings(s) {
         Ok(()) => get_settings(State(l)).await,
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

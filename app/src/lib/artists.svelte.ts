@@ -7,6 +7,7 @@
 import { formatDate } from "./dates";
 import { getContext, setContext } from "svelte";
 import { del, get, post } from "./api";
+import { Asking, letGo } from "./asking";
 import type { Library, SongToAdd } from "./library.svelte";
 import type { Undo } from "./undo.svelte";
 import type { Artist, ArtistKey, ArtistResults, Credit, Discography, PageSite, QueueItem, Release, ReleaseKind, SearchResult, Site, Track } from "./types";
@@ -128,19 +129,25 @@ const SOURCE_URL: Record<Site, (id: string) => string> = {
  * exactly the artist's name AND one of the library's songs by them. Only a
  * single confirmed account counts; anything less finds nothing.
  */
-export async function findSource(site: Site, name: string, titles: string[]): Promise<FoundSource | null> {
+export async function findSource(site: Site, name: string, titles: string[], leave?: AbortSignal): Promise<FoundSource | null> {
+  // A part that can't be read is passed over, unless the whole look was dropped:
+  // that must not pass for "looked, and found nothing".
+  const none = () => {
+    if (leave?.aborted) throw letGo();
+    return null;
+  };
   const want = new Map(titles.map((t) => [titleKey(t), t] as const).filter(([k]) => k.length > 0));
   if (!want.size || !nameKey(name)) return null;
-  const found = await get<ArtistResults>(`/api/search/artists?site=${site}&q=${encodeURIComponent(name)}`);
+  const found = await get<ArtistResults>(`/api/search/artists?site=${site}&q=${encodeURIComponent(name)}`, leave);
   const same = found.results.filter((r) => nameKey(r.name) === nameKey(name)).slice(0, 3);
   const hits: FoundSource[] = [];
   for (const c of same) {
     const q = `site=${site}&id=${encodeURIComponent(c.id)}`;
     const songs: string[] = [];
-    const page = await get<Artist>(`/api/search/artist?${q}`).catch(() => null);
+    const page = await get<Artist>(`/api/search/artist?${q}`, leave).catch(none);
     songs.push(...(page?.popular ?? []).map((r: SearchResult) => r.title));
     if (site === "soundcloud") {
-      const all = await get<{ tracks: SearchResult[] }>(`/api/search/artist/tracks?${q}`).catch(() => null);
+      const all = await get<{ tracks: SearchResult[] }>(`/api/search/artist/tracks?${q}`, leave).catch(none);
       songs.push(...(all?.tracks ?? []).map((r) => r.title));
     }
     const match = (list: string[]) => list.map((t) => want.get(titleKey(t))).find((t) => t != null);
@@ -148,12 +155,12 @@ export async function findSource(site: Site, name: string, titles: string[]): Pr
     if (!song && site === "youtube") {
       // Singles are named after their song; albums and EPs are opened to
       // look at their songs, a few at most.
-      const d = await get<Discography>(`/api/search/artist/releases?${q}`).catch(() => null);
+      const d = await get<Discography>(`/api/search/artist/releases?${q}`, leave).catch(none);
       const releases = d?.releases ?? [];
       song = match(releases.map((r) => r.title));
       for (const r of releases.filter((r) => r.kind !== "single").slice(0, 12)) {
         if (song) break;
-        const rel = await get<Release>(`/api/search/release?site=${site}&id=${encodeURIComponent(r.id)}`).catch(() => null);
+        const rel = await get<Release>(`/api/search/release?site=${site}&id=${encodeURIComponent(r.id)}`, leave).catch(none);
         song = match((rel?.tracks ?? []).map((t) => t.title));
       }
     }
@@ -267,7 +274,7 @@ export class Artists {
   changed = $state(0);
   #library: Library;
   #undo: Undo | null;
-  #identities = new Map<string, Promise<Identity>>();
+  #identities = new Map<string, Asking<Identity>>();
   /** Who each artist is as far as it's known now, by page: what the artist
    *  page and Now Playing both show, so they can't say different things. */
   #who = $state.raw<Record<string, Identity>>({});
@@ -362,39 +369,42 @@ export class Artists {
   /** Who the artist on a page is. Remembered while the app runs; `fresh` looks again.
    *  `quick` answers at once from saved links and memory, asking no site:
    *  the answer says `partial` when the full one is still to come. */
-  identity(site: PageSite, id: string, name?: string | null, fresh = false, quick = false): Promise<Identity> {
+  identity(site: PageSite, id: string, name?: string | null, fresh = false, quick = false, leave?: AbortSignal): Promise<Identity> {
     const key = this.#identityKey(site, id);
     const had = this.#identities.get(key);
-    if (had && !fresh) return had;
+    if (had && !had.dropped && !fresh) return had.join(leave);
     const q = new URLSearchParams({ site, id });
     if (name) q.set("name", name);
     if (fresh) q.set("refresh", "1");
     else if (quick) q.set("quick", "1");
     let whole = false;
-    const p = get<Identity>(`/api/artists/identity?${q}`).then((i) => {
-      // What this answer itself is, before what was known fills it up.
-      whole = !i.partial && i.state !== "unreachable";
-      return this.#take(key, i);
-    });
+    const ask = (stop?: AbortSignal) =>
+      get<Identity>(`/api/artists/identity?${q}`, stop).then((i) => {
+        // What this answer itself is, before what was known fills it up.
+        whole = !i.partial && i.state !== "unreachable";
+        return this.#take(key, i);
+      });
     if (quick && !fresh) {
+      const p = ask();
       // A whole answer (the backend knew it) is remembered like a full one.
       p.then((i) => {
-        if (whole && !this.#identities.has(key)) this.#identities.set(key, Promise.resolve(i));
+        if (whole && !this.#identities.has(key)) this.#identities.set(key, new Asking(() => Promise.resolve(i)));
       }).catch(() => {});
       return p;
     }
-    this.#identities.set(key, p);
+    const asking = new Asking(ask, leave);
+    this.#identities.set(key, asking);
     const drop = () => {
-      if (this.#identities.get(key) === p) this.#identities.delete(key);
+      if (this.#identities.get(key) === asking) this.#identities.delete(key);
     };
     // MusicBrainz not answering just now is no lasting answer: ask again next time.
-    p.then(() => !whole && drop(), drop);
-    return p;
+    asking.answer.then(() => !whole && drop(), drop);
+    return asking.join(leave);
   }
 
   /** Whether the full identity is already remembered. */
   knows(site: PageSite, id: string): boolean {
-    return this.#identities.has(this.#identityKey(site, id));
+    return this.#identities.get(this.#identityKey(site, id))?.dropped === false;
   }
 
   /** Who the artist on a page is, as far as it's known now. */
@@ -447,13 +457,13 @@ export class Artists {
     return post<LocalArtist>("/api/artists/local", { names });
   }
 
-  readonly #looking = new Map<string, Promise<void>>();
+  readonly #looking = new Map<string, Asking<void>>();
 
   /** Looks on a site for a library artist's account that neither MusicBrainz
    *  nor the user's downloads name (`findSource` says when one is sure). A
    *  find is saved as a link on the artist's page, removable like any other,
    *  and `changed` goes up. */
-  findAccount(site: Site, pageId: string, name: string, titles: string[]): Promise<void> {
+  findAccount(site: Site, pageId: string, name: string, titles: string[], leave?: AbortSignal): Promise<void> {
     // Looked for lately with the same songs: wait. New songs by them
     // (the user adding some) are new chances, so they look again.
     const mark = `strata.artist.searched.${site}.${nameKey(name)}`;
@@ -461,16 +471,19 @@ export class Artists {
     if (!titles.length || (Date.now() - at < SEARCHED_FOR && count === titles.length)) return Promise.resolve();
     // The artist's page and Now Playing may both want it.
     const had = this.#looking.get(mark);
-    if (had) return had;
-    const p = findSource(site, name, titles)
-      .then(async (f) => {
-        localStorage.setItem(mark, `${Date.now()}|${titles.length}`);
-        if (f) await this.addLink("local", pageId, f.url);
-      })
-      .catch(() => {})
-      .finally(() => this.#looking.delete(mark));
-    this.#looking.set(mark, p);
-    return p;
+    if (had && !had.dropped) return had.join(leave);
+    const asking: Asking<void> = new Asking((stop) =>
+      findSource(site, name, titles, stop)
+        .then(async (f) => {
+          localStorage.setItem(mark, `${Date.now()}|${titles.length}`);
+          if (f) await this.addLink("local", pageId, f.url);
+        })
+        .catch(() => {})
+        .finally(() => this.#looking.get(mark) === asking && this.#looking.delete(mark)),
+      leave,
+    );
+    this.#looking.set(mark, asking);
+    return asking.join(leave);
   }
 
   #edited() {

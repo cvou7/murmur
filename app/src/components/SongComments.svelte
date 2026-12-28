@@ -59,6 +59,8 @@
   let loading = $state(true);
   let failed = $state(false);
 
+  let leave = new AbortController();
+
   async function load(offset: string | null) {
     const asked = id;
     loading = true;
@@ -66,7 +68,7 @@
     try {
       const q = new URLSearchParams({ id: asked });
       if (offset) q.set("offset", offset);
-      const page = await get<CommentPage>(`/api/search/song/comments?${q}`);
+      const page = await get<CommentPage>(`/api/search/song/comments?${q}`, leave.signal);
       // The song changed while this was on its way: its comments aren't wanted.
       if (asked !== id) return;
       const seen = new Set(comments.map((c) => c.id));
@@ -94,7 +96,10 @@
     comments = [];
     total = null;
     next = null;
+    leave = new AbortController();
+    const mine = leave;
     if (!hidden) void load(null);
+    return () => mine.abort();
   });
 
   // In the Now Playing card the comments sit in a short scroll, in song order,

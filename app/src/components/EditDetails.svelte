@@ -127,12 +127,13 @@
     display: grid;
     place-items: center;
     background: var(--color-overlay);
+    backdrop-filter: var(--overlay-filter);
   }
   .dialog {
     width: calc(var(--dialog-width) * 1.4);
     max-width: calc(100% - var(--space-8));
     padding: var(--space-6);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-float);
@@ -166,7 +167,8 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     font-size: var(--font-size-sm);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);

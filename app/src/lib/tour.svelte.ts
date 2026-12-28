@@ -46,9 +46,10 @@ export type TourSong = "stream" | "track" | null;
 /**
  * The steps for the modules that are on; a part that's off isn't mentioned.
  * They speak of the song in the player when there is one. `pages` names a few
- * of the icons in the top bar.
+ * of the icons in the top bar. `gone` holds the `data-tour` names the user has
+ * hidden: a step with nothing left to point at isn't shown.
  */
-export function tourSteps(modules: readonly string[], song: TourSong = null, pages: readonly string[] = []): TourStep[] {
+export function tourSteps(modules: readonly string[], song: TourSong = null, pages: readonly string[] = [], gone: readonly string[] = []): TourStep[] {
   const on = (m: string) => isOn(modules, m);
   const steps: TourStep[] = [];
   if (on("search")) {
@@ -64,8 +65,8 @@ export function tourSteps(modules: readonly string[], song: TourSong = null, pag
   if (on("search") || on("playback")) {
     const lists = on("playlists");
     let text: string;
-    if (song === "stream" && on("downloads")) text = "Right-click your song down here to download it and keep it.";
-    else if (song) text = lists ? "Right-click your song down here to add it to a playlist, and more." : "Right-click your song down here to see what you can do with it.";
+    if (song === "stream" && on("downloads")) text = "Right-click your song here to download it and keep it.";
+    else if (song) text = lists ? "Right-click your song here to add it to a playlist, and more." : "Right-click your song here to see what you can do with it.";
     else if (on("downloads")) text = lists ? "Right-click any song to download it or add it to a playlist." : "Right-click any song to download it and keep it.";
     else text = "Right-click any song to see what you can do with it.";
     steps.push({ id: "save", text, targets: song ? ["now-song"] : [] });
@@ -103,7 +104,7 @@ export function tourSteps(modules: readonly string[], song: TourSong = null, pag
       ...(on("palette") ? { tip: "Tip: Ctrl+K finds your songs, pages and actions." } : {}),
     });
   }
-  return steps;
+  return steps.filter((s) => !s.targets.length || s.targets.some((t) => !gone.includes(t)));
 }
 
 export interface Box {

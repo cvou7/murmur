@@ -1,0 +1,221 @@
+[
+  {"from": "es", "into": "en", "folder": "es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported", "files": [
+    {"name":"model","remote":"model.esen.intgemm.alphas.bin.gz","size":23288494,"sha256":"54247f1e057180bca1d404dfd5c12836f65bc96cef7af98e59e55acb8bd093b1"},
+    {"name":"vocab","remote":"vocab.esen.spm.gz","size":409312,"sha256":"1658b529b8858cf2e1e8cef2c4e2d69654d77b5f714ac52205864b336dfeb3ee"}
+  ]},
+  {"from": "en", "into": "es", "folder": "en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported", "files": [
+    {"name":"model","remote":"model.enes.intgemm.alphas.bin.gz","size":22698792,"sha256":"fe4025fde24a4d5f80533cfb7acd53d0eb7f194dfc2d8f427f0d4563cfb6ac06"},
+    {"name":"vocab","remote":"vocab.enes.spm.gz","size":409312,"sha256":"ae2760c04bc6eb5362b16e5c2f145c376bb04bac421c33ba3c0766805e6f03b3"}
+  ]},
+  {"from": "fr", "into": "en", "folder": "fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported", "files": [
+    {"name":"model","remote":"model.fren.intgemm.alphas.bin.gz","size":23175075,"sha256":"06b1eeedd3944260d00a393d12ec7192490c5b7c930b97212faf4d5f5c90a2ee"},
+    {"name":"vocab","remote":"vocab.fren.spm.gz","size":409706,"sha256":"8d15b219ffd32327b4cabf0d94a05a4fecb8923a4f386badbcbe5e86ede453a7"}
+  ]},
+  {"from": "en", "into": "fr", "folder": "en-fr/retrain_hr_NLIxDbE1TBGyOTI-zwZagw/exported", "files": [
+    {"name":"model","remote":"model.enfr.intgemm.alphas.bin.gz","size":23045432,"sha256":"22cdaf3dc9a1da6e5818b5576737182467f3cd97e6fd6f94e4273eb7b56d1e3f"},
+    {"name":"vocab","remote":"vocab.enfr.spm.gz","size":409706,"sha256":"5dcadaad8191fb4eb7677bce07098a20221dec95976a4db796f3a17cc82b4541"}
+  ]},
+  {"from": "de", "into": "en", "folder": "de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported", "files": [
+    {"name":"model","remote":"model.deen.intgemm.alphas.bin.gz","size":22403755,"sha256":"38b245bcfc23f6d61fd98a187436ea1320a38f41896df411b103df3e83f51681"},
+    {"name":"vocab","remote":"vocab.deen.spm.gz","size":413879,"sha256":"88dcd7fdbf20dc60837ce837244d0d55b20f7079f2cbd2ba8e63530632028310"}
+  ]},
+  {"from": "en", "into": "de", "folder": "en-de/retrain_hr_fix_names_SCgGhxUPQ2WAECHLRtzrMg/exported", "files": [
+    {"name":"model","remote":"model.ende.intgemm.alphas.bin.gz","size":22992073,"sha256":"e3a74458faba3ab2752ed8355c5e3979f13395279c8fc1bd3f54a3c2316e4975"},
+    {"name":"vocab","remote":"vocab.ende.spm.gz","size":413879,"sha256":"3b2ddbfac73f994f151a8994447d6b3d41ab0d3435da56f79c233f34d03e45c2"}
+  ]},
+  {"from": "it", "into": "en", "folder": "it-en/retrain_hr_d1nPDwVeSD6t-HdtWA4xNg/exported", "files": [
+    {"name":"model","remote":"model.iten.intgemm.alphas.bin.gz","size":23301774,"sha256":"0bc7221c2730723ac4477e8aa1d1d5bd0b9c3450cb8d006a6f86fe5da9129c27"},
+    {"name":"vocab","remote":"vocab.iten.spm.gz","size":407598,"sha256":"df05fae498f519a828eb388cd08ec1b7205a8bcaf2405a5feb9f5e30c49a0977"}
+  ]},
+  {"from": "en", "into": "it", "folder": "en-it/retrain_hr_fix_names_GPSr_u8PSmC9fOx1ZDCHoA/exported", "files": [
+    {"name":"model","remote":"model.enit.intgemm.alphas.bin.gz","size":23892889,"sha256":"cfff470e9f29e27132723589a8bc985648f92773410e5f6fc43293d9e19f97f1"},
+    {"name":"vocab","remote":"vocab.enit.spm.gz","size":407598,"sha256":"8f99a6f493bf7e1a03fbba19928d7dc7bf9a1b7938238467f3e80a58c0d50485"}
+  ]},
+  {"from": "pt", "into": "en", "folder": "pt-en/retrain_hr_drxrs5bGSsOWvfK9lyZISw/exported", "files": [
+    {"name":"model","remote":"model.pten.intgemm.alphas.bin.gz","size":22700409,"sha256":"f2d2bb46d452cef561d35504bd198fa6c6ffc47187ee987406a2ac05d9c3935f"},
+    {"name":"vocab","remote":"vocab.pten.spm.gz","size":408686,"sha256":"28c9eb4fb13f8eb661f6bb098560a1bf368d25ff890275028ea9d4f3f97b0416"}
+  ]},
+  {"from": "en", "into": "pt", "folder": "en-pt/retrain_hr_fix_names_Vnb0RUXTTd67hR-oLHM3eg/exported", "files": [
+    {"name":"model","remote":"model.enpt.intgemm.alphas.bin.gz","size":23340019,"sha256":"afb5ae08a2e40b622cd191584cca1df00721fea43de85cec74191fc180370f08"},
+    {"name":"vocab","remote":"vocab.enpt.spm.gz","size":408686,"sha256":"c2fbaf26f10563c77fa95cca465ad3666f61dd08bfaef5bb170abd582901f389"}
+  ]},
+  {"from": "nl", "into": "en", "folder": "nl-en/retrain_hr_JbTCb42HREGvK8d6aOCjFQ/exported", "files": [
+    {"name":"model","remote":"model.nlen.intgemm.alphas.bin.gz","size":22647743,"sha256":"ed02d0f965fa78335a7ef326337267c04c5c444a7261ab4cdeb82fcfbb67d617"},
+    {"name":"vocab","remote":"vocab.nlen.spm.gz","size":410222,"sha256":"12c2bb8bf4d7b39cba7dc1b3eb16232ea29f1325e963eb9a29d7cc886c306599"}
+  ]},
+  {"from": "en", "into": "nl", "folder": "en-nl/retrain_hr_fix_names_fR8XhBiBQniIbi4I_ebJ2Q/exported", "files": [
+    {"name":"model","remote":"model.ennl.intgemm.alphas.bin.gz","size":23386633,"sha256":"a1ab24477ca1289e123e9a2817434f99b47b9b5e461ec65ad273f3dd394814a2"},
+    {"name":"vocab","remote":"vocab.ennl.spm.gz","size":410222,"sha256":"0b12be4ccd0ee5182ad7e8ecd3254eece806ae183bece90fa625ceae7c851f80"}
+  ]},
+  {"from": "pl", "into": "en", "folder": "pl-en/retrain_hr_HLLa6ZwsSomB0kyBr7Iz6w/exported", "files": [
+    {"name":"model","remote":"model.plen.intgemm.alphas.bin.gz","size":22630393,"sha256":"7f37aa5e065581c02fbd5fd4f3862a714944e223055edafe23095a68f3a49a76"},
+    {"name":"vocab","remote":"vocab.plen.spm.gz","size":413194,"sha256":"90f3d5a707eb8b221ab4139de6146e4741ab3196fbadf4562b03d727a0f8b822"}
+  ]},
+  {"from": "en", "into": "pl", "folder": "en-pl/retrain_hr_fix_names_YmTlfuUsSKCbUp75UXaUuw/exported", "files": [
+    {"name":"model","remote":"model.enpl.intgemm.alphas.bin.gz","size":22577447,"sha256":"80b549e5f4d1d1db3f66f850c71683c9449a259e6eac2abe3b8f04f0781088ed"},
+    {"name":"vocab","remote":"vocab.enpl.spm.gz","size":413194,"sha256":"13b8f1dc8bf7a29d052008d78aa4429b1311f8fd0fcb63c5490fe1714b00606c"}
+  ]},
+  {"from": "cs", "into": "en", "folder": "cs-en/retrain_hr_EwWhUov8TP6D_oolATvbUA/exported", "files": [
+    {"name":"model","remote":"model.csen.intgemm.alphas.bin.gz","size":22830296,"sha256":"b3a43eedf9ed1dc250ea44aaea3740c9e032a606eaae0e80ae5702f418b056f3"},
+    {"name":"vocab","remote":"vocab.csen.spm.gz","size":412691,"sha256":"6c35be6ead9eddbc2c2bda2a059c9cb91690314c15139b347d8e1f79a318f973"}
+  ]},
+  {"from": "en", "into": "cs", "folder": "en-cs/retrain_hr_F_JF0vqvSjSwn3caQQcicA/exported", "files": [
+    {"name":"model","remote":"model.encs.intgemm.alphas.bin.gz","size":23192301,"sha256":"363519c1560786f8c9c85737431ec61c770623b1ee99dff7b154019ab202d8d9"},
+    {"name":"vocab","remote":"vocab.encs.spm.gz","size":412691,"sha256":"842c1396415257eb864d1ce4722eece82f024a23ecdc4e1be5defcdf6b6d2c0e"}
+  ]},
+  {"from": "sv", "into": "en", "folder": "sv-en/spring-2024_ObaRXwXeSW6HA_-J5_dE-g/exported", "files": [
+    {"name":"model","remote":"model.sven.intgemm.alphas.bin.gz","size":12847259,"sha256":"5a5351596bc22c517908628924ac63bec5f81e7225c62bf6e42bb7c66cb41987"},
+    {"name":"vocab","remote":"vocab.sven.spm.gz","size":397625,"sha256":"75c1784afa8d4b94d2f6ce064fb2facc2044c3cedfc0fbe25acd85f32b06589e"}
+  ]},
+  {"from": "en", "into": "sv", "folder": "en-sv/spring-2024_bQQme71PS4eZRDl3NM-kgA/exported", "files": [
+    {"name":"model","remote":"model.ensv.intgemm.alphas.bin.gz","size":12775086,"sha256":"f2fee438e0770428c06a4fa1e938175bf7c37f3a288313c317853b646437eb81"},
+    {"name":"vocab","remote":"vocab.ensv.spm.gz","size":398384,"sha256":"534e7f952f6bb97903301332836bab5d76cbc965592a9f1af77ace05e84e2edf"}
+  ]},
+  {"from": "da", "into": "en", "folder": "da-en/spring-2024_U1vVpsWWT-K4L9pRfP1K1g/exported", "files": [
+    {"name":"model","remote":"model.daen.intgemm.alphas.bin.gz","size":12525769,"sha256":"483abf1ae01a79f3231f22b5c0aa44b8696fa0d5527801c7588a07ae2700836e"},
+    {"name":"vocab","remote":"vocab.daen.spm.gz","size":399344,"sha256":"b0055ebdf5291b666c33f15ef41abba6820c09703fff7f6b1fc2726fa10ede73"}
+  ]},
+  {"from": "en", "into": "da", "folder": "en-da/spring-2024_XUm0Ij8WSfabkKeKA_Xv_g/exported", "files": [
+    {"name":"model","remote":"model.enda.intgemm.alphas.bin.gz","size":12723889,"sha256":"5afaea5545cfc759ad1d2c320d17606e95efcfb0c6e4d9019903ee4c00b8091f"},
+    {"name":"vocab","remote":"vocab.enda.spm.gz","size":398818,"sha256":"2d9ff33c0adfc4a137ba0cc51f64e7886ae92dbd53fd718cce30fb6ec9aa33c2"}
+  ]},
+  {"from": "nb", "into": "en", "folder": "nb-en/h1-2025_YKogHXi6Q4es3P7fEWEaBw/exported", "files": [
+    {"name":"model","remote":"model.nben.intgemm.alphas.bin.gz","size":13193689,"sha256":"61d94f5f3a514f6b54fa488f0de97ca8edea40509eab8bbfd3f25ba565353874"},
+    {"name":"vocab","remote":"vocab.nben.spm.gz","size":409135,"sha256":"0801a124577a9f303084ac70c25513bbecf9e478d81493b97c0a8186a769e196"}
+  ]},
+  {"from": "en", "into": "nb", "folder": "en-nb/h1-2025_A0d8NsivR6Szy2dI4Nz6FQ/exported", "files": [
+    {"name":"model","remote":"model.ennb.intgemm.alphas.bin.gz","size":12713727,"sha256":"c543860054818a8a5f6bf0fa782c9c538658b35bcb01bf0f56f7f880e25f6b7e"},
+    {"name":"vocab","remote":"vocab.ennb.spm.gz","size":409037,"sha256":"76e2cc7654d8282a8dc5b139a78d047aa2e71563cf671bd15f4dfc9bfdf75dad"}
+  ]},
+  {"from": "fi", "into": "en", "folder": "fi-en/retrain_hr_C7-zSzS7Tm6zkOfVP7k0Gw/exported", "files": [
+    {"name":"model","remote":"model.fien.intgemm.alphas.bin.gz","size":22935246,"sha256":"76a66ef31861fa6d3abf55f960165cb6b3dbffad8fc6371e1965dd4ec33a7bf5"},
+    {"name":"vocab","remote":"vocab.fien.spm.gz","size":414280,"sha256":"520424fc428c6465d64a9d48c0d14cc7bc6565a172bf9edf9220f6c62219e479"}
+  ]},
+  {"from": "en", "into": "fi", "folder": "en-fi/retrain_hr_b45LsGaNQFyDRhHAvBbKrA/exported", "files": [
+    {"name":"model","remote":"model.enfi.intgemm.alphas.bin.gz","size":22580027,"sha256":"e75f0b5e86b03273ac1cca68184544913a0ff6483d6f9a01defd19bf973e49cf"},
+    {"name":"vocab","remote":"vocab.enfi.spm.gz","size":414280,"sha256":"607524d7b6b8460d823c6b0e90a6593be682bc334a6f9c2c0f0d3767be66bdf9"}
+  ]},
+  {"from": "hu", "into": "en", "folder": "hu-en/next26_ehk9UNnTTNCsQ0eZhWcNXg/exported", "files": [
+    {"name":"model","remote":"model.huen.intgemm.alphas.bin.gz","size":22582446,"sha256":"d864f7fbac38f7c0e3d9472d5a66776130440f7505126dcbe2238b9ffe897e8f"},
+    {"name":"vocab","remote":"vocab.huen.spm.gz","size":421716,"sha256":"60fee5e35a452369e2920f6e2377d0da59df673945137af90040bfd46b3d5f6a"}
+  ]},
+  {"from": "en", "into": "hu", "folder": "en-hu/next26_Tzv045N-SASkA8X287pEqg/exported", "files": [
+    {"name":"model","remote":"model.enhu.intgemm.alphas.bin.gz","size":22889950,"sha256":"3c0d834c5b4542b5af34c2fe97cab15bd13f41192b4b5f1269c43d8376f8d5d8"},
+    {"name":"vocab","remote":"vocab.enhu.spm.gz","size":421527,"sha256":"a3d762e07561ede58968703ed9dbcb0b281fbb1a58c99160dd2cb1fffa2feb04"}
+  ]},
+  {"from": "ro", "into": "en", "folder": "ro-en/spring-2024_RwH0W_MDRK2BmZA6VzAmBg/exported", "files": [
+    {"name":"model","remote":"model.roen.intgemm.alphas.bin.gz","size":12722200,"sha256":"217b5a3bf0aed1a2c9c47259159a4ec09fa673bf10049d23fe15902147e66785"},
+    {"name":"vocab","remote":"vocab.roen.spm.gz","size":396717,"sha256":"0f7ce73533f0c8549d8498c67e2db7502654a462ed81de687ba666dc4cf64706"}
+  ]},
+  {"from": "en", "into": "ro", "folder": "en-ro/spring-2024_Ov3G4D_DRJa-4qTlILkPhg/exported", "files": [
+    {"name":"model","remote":"model.enro.intgemm.alphas.bin.gz","size":12207487,"sha256":"3596ee3bc1461c96f28edf200f4235fdfd4e0cb8434fa86ad04762d4a10d7a66"},
+    {"name":"vocab","remote":"vocab.enro.spm.gz","size":397137,"sha256":"61a75f040f035844ec5d54edf5f80831cd8ad58bfa539a7e707a7f6a5bd25c63"}
+  ]},
+  {"from": "tr", "into": "en", "folder": "tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported", "files": [
+    {"name":"model","remote":"model.tren.intgemm.alphas.bin.gz","size":12362908,"sha256":"0939c2d12325a2f80a92d3c3ddaf718510837d03ee59303aa963b179368ec68a"},
+    {"name":"vocab","remote":"vocab.tren.spm.gz","size":409060,"sha256":"dfa22c3d15a6bdfb7765edc9e42c77daff8597a9ebe088fe886094ff0baeaef1"}
+  ]},
+  {"from": "en", "into": "tr", "folder": "en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported", "files": [
+    {"name":"model","remote":"model.entr.intgemm.alphas.bin.gz","size":13159314,"sha256":"52d10136b1a4804879989aa9ee146e83ced75aa0ce2d371b4e582473ed6b9020"},
+    {"name":"vocab","remote":"vocab.entr.spm.gz","size":395473,"sha256":"01e55973e65a34c5efbdce3968857d4e53998b4bef131c5125a19f8e44d8f87c"}
+  ]},
+  {"from": "id", "into": "en", "folder": "id-en/spring-2024_Yl0wXq-iQE6G9PpA3AQfcg/exported", "files": [
+    {"name":"model","remote":"model.iden.intgemm.alphas.bin.gz","size":13010657,"sha256":"625c237e7d1cdc12b0d9e2e666c0d3b674e13d50461268467aaa0b78c2cc5d93"},
+    {"name":"vocab","remote":"vocab.iden.spm.gz","size":379859,"sha256":"74daf618f0c78d508fda867f30983e9e5679a4e21c4cd42f5dcd5e501448f48e"}
+  ]},
+  {"from": "en", "into": "id", "folder": "en-id/spring-2024_bbjDBFoDTNGSUo2if3ET_A/exported", "files": [
+    {"name":"model","remote":"model.enid.intgemm.alphas.bin.gz","size":12503257,"sha256":"08bf854041ee20e955c013f17d86ae562b29388304151071e176b579e78fb0be"},
+    {"name":"vocab","remote":"vocab.enid.spm.gz","size":379806,"sha256":"49af04de6f0e3c21afcb274e7a6931c8f9efae38932e2671b692bf1b6f6d279b"}
+  ]},
+  {"from": "vi", "into": "en", "folder": "vi-en/spring-2024_Nc0SHbrgQaiFt4_FmKBXOA/exported", "files": [
+    {"name":"model","remote":"model.vien.intgemm.alphas.bin.gz","size":12914609,"sha256":"30239a051e58cbc0f8e256b46b9234a2a59b714bb09c091897f92786942e9861"},
+    {"name":"vocab","remote":"vocab.vien.spm.gz","size":375643,"sha256":"cb532c07aeeb22e22f1319b0cff91659e7e8a8bbfd67b18f1eb513d277368474"}
+  ]},
+  {"from": "en", "into": "vi", "folder": "en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported", "files": [
+    {"name":"model","remote":"model.envi.intgemm.alphas.bin.gz","size":24244705,"sha256":"0c0c339e218ca55ee577e4f0f800ba5bd0ad57f76ac940978e95663cf36bbe4a"},
+    {"name":"vocab","remote":"vocab.envi.spm.gz","size":400183,"sha256":"497f3de63d59fd9f89bafc5e215e5cc8a308981f49a94de813c8fd0490885e25"}
+  ]},
+  {"from": "ru", "into": "en", "folder": "ru-en/next26_RSpwfHrcSUC_rKTnhOEXzw/exported", "files": [
+    {"name":"model","remote":"model.ruen.intgemm.alphas.bin.gz","size":22805722,"sha256":"1dc70ffc7dce84d46ad13b8c1908c46f0dfbf4e2ed1daaffb8b8b04315e00aa3"},
+    {"name":"vocab","remote":"vocab.ruen.spm.gz","size":441622,"sha256":"20f7d8032b12a7c1bba99784fca60ccf1d49e782f3cad8791e8cf0c2063b334c"}
+  ]},
+  {"from": "en", "into": "ru", "folder": "en-ru/retrain_base-memory_KJ23-iDVTcymG1ZldWY17w/exported", "files": [
+    {"name":"model","remote":"model.enru.intgemm.alphas.bin.gz","size":21988864,"sha256":"e766bc83434f4a9ff4110abe5450043a62cd402c6a7a8bca5e3e4d83b408dcb4"},
+    {"name":"vocab","remote":"vocab.enru.spm.gz","size":419005,"sha256":"9aa498dce5d27c02ac998c646c51a7475a421500ecdbbd1dff9ff3e77e64b21c"}
+  ]},
+  {"from": "uk", "into": "en", "folder": "uk-en/spring-2024_WEPBsc-zQWSDn34b5KFscw/exported", "files": [
+    {"name":"model","remote":"model.uken.intgemm.alphas.bin.gz","size":12677432,"sha256":"7cbdd1d664b22e757320ba47f79c7f658d3a581383e1f73868fce83b3fcad3d1"},
+    {"name":"vocab","remote":"vocab.uken.spm.gz","size":415266,"sha256":"7dbbba94effd24a118ade251686c0cea991217c29123362b36f56ea5f2de6362"}
+  ]},
+  {"from": "en", "into": "uk", "folder": "en-uk/docmt-vocab_a2OVwdI-Sg-SBZ_0Joqb0w/exported", "files": [
+    {"name":"model","remote":"model.enuk.intgemm.alphas.bin.gz","size":22864374,"sha256":"a832a434ce97764c285dd9f7c193d0c283b80a61bf93fbafdcb8a6bd02273e12"},
+    {"name":"vocab","remote":"vocab.enuk.spm.gz","size":436850,"sha256":"3e8e291d2c09f9ef98bace26e8092269807bbdad69f367d9a11b5c7c2cc009bb"}
+  ]},
+  {"from": "el", "into": "en", "folder": "el-en/spring-2024_RJucgx7LRMKB9E4oSSzdtA/exported", "files": [
+    {"name":"model","remote":"model.elen.intgemm.alphas.bin.gz","size":12696541,"sha256":"3a1d8af5cdf9ab4ace92dc988f496eb5d4e5c905834aa254b688c95a0fd5863f"},
+    {"name":"vocab","remote":"vocab.elen.spm.gz","size":419174,"sha256":"076f2f01f855b08870083c569bd264d22e5bee3c35d30a1d16f7c42ae0bfc50f"}
+  ]},
+  {"from": "en", "into": "el", "folder": "en-el/spring-2024_Y3ThG3XkTxG4ROUQK2LpVg/exported", "files": [
+    {"name":"model","remote":"model.enel.intgemm.alphas.bin.gz","size":12808027,"sha256":"cfe3af93ed24be241638ff246b716855bfcb7273b7a57c4fb6ac73bbe660479a"},
+    {"name":"vocab","remote":"vocab.enel.spm.gz","size":419275,"sha256":"bfbab13d4ff67e08e98e9203ab0d7efd02fa143614b3244da1902baf47793b26"}
+  ]},
+  {"from": "ar", "into": "en", "folder": "ar-en/retrain_base-memory_X9fDxFreTOCslPKzb1CXTg/exported", "files": [
+    {"name":"model","remote":"model.aren.intgemm.alphas.bin.gz","size":23224456,"sha256":"31e032a402a8463a1e19c8e355529f73c0732926b22b1eadc8bade39ecc23a80"},
+    {"name":"vocab","remote":"vocab.aren.spm.gz","size":416700,"sha256":"c379c52857c2f0886ae52a255ac770e5992524782ee20bb0966deca079e9595f"}
+  ]},
+  {"from": "en", "into": "ar", "folder": "en-ar/retrain_base-memory_G3CmhwG_TZext3cys-udHg/exported", "files": [
+    {"name":"model","remote":"model.enar.intgemm.alphas.bin.gz","size":22857819,"sha256":"88e85e33403cda6b1a529f32dc30c0977a4234285d6f8340e0d630da21b176e5"},
+    {"name":"vocab","remote":"vocab.enar.spm.gz","size":418930,"sha256":"3a4b9e81c0f73ef8ed02c254b3ae99d64f8265afa54a6b838a0870bb4f9d0369"}
+  ]},
+  {"from": "he", "into": "en", "folder": "he-en/h1-2025_IZKPrf3xQaKu56F3zmH0cw/exported", "files": [
+    {"name":"model","remote":"model.heen.intgemm.alphas.bin.gz","size":12999905,"sha256":"42b8846343a6bda677c20846622bdb9087a84ab37b0b50d90f3e6135b622505f"},
+    {"name":"vocab","remote":"vocab.heen.spm.gz","size":411769,"sha256":"780458822f46ab6471bd531223fa87ebd408140f16f3d6d6e3136c0b410bd316"}
+  ]},
+  {"from": "en", "into": "he", "folder": "en-he/h1-2025_QtanzRiDRISacRVw4WzWYQ/exported", "files": [
+    {"name":"model","remote":"model.enhe.intgemm.alphas.bin.gz","size":12979964,"sha256":"61a2281fbef3dc440c9e9a8a3c064e34addf4a63fe584b1e523b7ee809b1870e"},
+    {"name":"vocab","remote":"vocab.enhe.spm.gz","size":411686,"sha256":"4eee1f6ed468177c2397976cfaddaa58a61966944a732579957cc27b480b7ab6"}
+  ]},
+  {"from": "hi", "into": "en", "folder": "hi-en/h1-2025_IcUQD-GbSJWB6WV08oDoEw/exported", "files": [
+    {"name":"model","remote":"model.hien.intgemm.alphas.bin.gz","size":12752013,"sha256":"d30d257188bec64fceeb37483a6be8c54f1246583ad4e4f99dda174b630afeb3"},
+    {"name":"vocab","remote":"vocab.hien.spm.gz","size":430096,"sha256":"7554161ff543abf09200b4feec83328259b0acb0e58003d834ad43bac47f6124"}
+  ]},
+  {"from": "en", "into": "hi", "folder": "en-hi/h1-2025_KoJuCNf_Q42R2Bz6j2jlOQ/exported", "files": [
+    {"name":"model","remote":"model.enhi.intgemm.alphas.bin.gz","size":12736263,"sha256":"751032330fe04b9dd4e1245c4dcf8f58dd6836daa7ed3f3b93be52eb1fca9ba4"},
+    {"name":"vocab","remote":"vocab.enhi.spm.gz","size":430026,"sha256":"bb3bf8252b14fa57100beb371824cf51a7281e833a3becec135721fe679ce076"}
+  ]},
+  {"from": "th", "into": "en", "folder": "th-en/new-opuscleaner-en-th_aIiNAAZbRny4ODcYGOMlEA/exported", "files": [
+    {"name":"model","remote":"model.then.intgemm.alphas.bin.gz","size":22974117,"sha256":"16b0406382e6f0f2602fea63c517519173b647ea93fb130dcfe221f94cbc3126"},
+    {"name":"vocab","remote":"vocab.then.spm.gz","size":451231,"sha256":"75744883f180dbe53b5298e1b7bc3b24083ce1a3dfa54911306347f96bb897c6"}
+  ]},
+  {"from": "en", "into": "th", "folder": "en-th/new-opuscleaner-en-th-onestage-topk10_WIvJuHhrSyiXLtJBJOUrsA/exported", "files": [
+    {"name":"model","remote":"model.enth.intgemm.alphas.bin.gz","size":22976729,"sha256":"8e736bcca5844f977ee1ee653167e17bbc73d94e50bad18108335dba0b8b9837"},
+    {"name":"vocab","remote":"vocab.enth.spm.gz","size":450379,"sha256":"afa8d8be186df4c9b4acb684d9473e2dfd9f33e4f12b862fcef8cec34d323ecd"}
+  ]},
+  {"from": "ja", "into": "en", "folder": "ja-en/cjk_retrain_base-memory_NLRJLD_pQFyrvgKtbie2nA/exported", "files": [
+    {"name":"model","remote":"model.jaen.intgemm.alphas.bin.gz","size":32577435,"sha256":"ae56ffbb5556d8e4240b2f208a7c7a2449a4b627ac9d673981ed29eaadaab79d"},
+    {"name":"vocab","remote":"vocab.jaen.spm.gz","size":746616,"sha256":"12d693f5055525d5cc1e133c8c1b8ed787c77b9bb797400d9a14382ac69c1236"}
+  ]},
+  {"from": "en", "into": "ja", "folder": "en-ja/llmaat_finetune10M_qe8_f2_ApiGGQIwTKuF9i_k3n9Q2Q/exported", "files": [
+    {"name":"model","remote":"model.enja.intgemm.alphas.bin.gz","size":33052218,"sha256":"99fc8fc120189930beadacb2eef4b049d0794ac6132d1266340e457c95730368"},
+    {"name":"srcvocab","remote":"srcvocab.enja.spm.gz","size":404352,"sha256":"12d8ffc83fc0bb61494d95701f6a298bbad5c999a043d4a48a1c1bd61e092167"},
+    {"name":"trgvocab","remote":"trgvocab.enja.spm.gz","size":431278,"sha256":"be7fec234b5fc94616276ee6cca69f3a8cbfa6762fdf278dfc6b11eaf669cc48"}
+  ]},
+  {"from": "ko", "into": "en", "folder": "ko-en/cjk_retrain_base-memory_QgYNtG3BTzKBFSV1wl06Pg/exported", "files": [
+    {"name":"model","remote":"model.koen.intgemm.alphas.bin.gz","size":32152814,"sha256":"1fa9af76c6a954fce14243d698c02edea38b74b1f3d149ca6a4d7f8f88ba1b92"},
+    {"name":"vocab","remote":"vocab.koen.spm.gz","size":706864,"sha256":"3b17fba7f58bde82f4ebd7ea0f51fa96fc22c8c5c20a4e905e0498f6da0ca46c"}
+  ]},
+  {"from": "en", "into": "ko", "folder": "en-ko/cjk_retrain_base-memory_GP50C3MpQ9apCWZOW-f3PA/exported", "files": [
+    {"name":"model","remote":"model.enko.intgemm.alphas.bin.gz","size":33738001,"sha256":"91ebb959edc11b6ff63d28b5e237106047673e5be2dfec99169352fd98f0f1be"},
+    {"name":"srcvocab","remote":"srcvocab.enko.spm.gz","size":402480,"sha256":"2227e5841e4376a3de47010a22f77762d9259c7459959744f2505721b93134a3"},
+    {"name":"trgvocab","remote":"trgvocab.enko.spm.gz","size":412614,"sha256":"676f821c4e0bab2f6b5af0e38fffdb7c053ad74ffa5a3e822e55fd2370af4008"}
+  ]},
+  {"from": "zh", "into": "en", "folder": "zh-en/cjk_retrain_base-memory_cNY_yaJCStGwnTeXgW8A5w/exported", "files": [
+    {"name":"model","remote":"model.zhen.intgemm.alphas.bin.gz","size":32726806,"sha256":"c430e24baad44b8e4f725458e2454aec8a760faefbd0a4592c80f114b051f692"},
+    {"name":"vocab","remote":"vocab.zhen.spm.gz","size":738862,"sha256":"244ac04cd4e2126852fc6f697b2aa1e04acad4492c5ec8b37453974f33f88183"}
+  ]},
+  {"from": "en", "into": "zh", "folder": "en-zh/llmaat_finetune10M_qe8_f2_ByQcSxGXQRqGi-UTxYE43g/exported", "files": [
+    {"name":"model","remote":"model.enzh.intgemm.alphas.bin.gz","size":33375922,"sha256":"7f255403b3bb2502f08ac4d5ca397a8a5a13f899d2f2e987a4934e089d241d16"},
+    {"name":"srcvocab","remote":"srcvocab.enzh.spm.gz","size":407784,"sha256":"7846e3c236388390f4e5d321f8413d67f34c1bab5f066165eeb673bfd07607cc"},
+    {"name":"trgvocab","remote":"trgvocab.enzh.spm.gz","size":425748,"sha256":"4d641ce165b1f8478ee2ffb5149d2d46fab3779dc8fa1e9b97f9af1d2206c091"}
+  ]}
+]

@@ -233,7 +233,7 @@
               showSite={false}
               onArtist={searchOn || artistsOn ? (a, n) => view.openArtist({ ...a, name: n }) : undefined}
               onRelease={searchOn ? (k, t) => view.openRelease({ ...k, name: t }) : undefined}
-              onPlaylist={(p) => view.openPlaylist(p)}
+              onPlaylist={(p, at) => view.openPlaylist(p, at)}
             />
             {#if sum.songs.length > TOP}
               <button class="more" onclick={() => (allSongs = !allSongs)}>{allSongs ? "Show less" : `Show top ${Math.min(MORE, sum.songs.length)}`}</button>
@@ -398,7 +398,7 @@
     border-radius: var(--radius-md);
     background: var(--color-surface-raised);
     color: var(--color-text);
-    color-scheme: dark;
+    color-scheme: var(--color-scheme);
     font: inherit;
   }
   .to,

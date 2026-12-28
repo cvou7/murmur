@@ -40,7 +40,13 @@ pub struct Artists {
 
 impl Artists {
     pub fn start(ctx: &CoreContext) -> anyhow::Result<Artists> {
-        Self::start_with(ctx.db.clone(), mb::DEFAULT_BASE, discogs::DEFAULT_BASE)
+        let module = Self::start_with(ctx.db.clone(), mb::DEFAULT_BASE, discogs::DEFAULT_BASE)?;
+        let db = ctx.db.clone();
+        ctx.artist_order.provide(move |conn| {
+            library::read_in_background(&db);
+            library::places(conn)
+        });
+        Ok(module)
     }
 
     /// The addresses of MusicBrainz's and Discogs' APIs; tests point them at

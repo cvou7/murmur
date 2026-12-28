@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 
+use murmur_core::tracks;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
@@ -479,6 +480,55 @@ pub fn finish(conn: &Connection, id: i64, listened: f64) -> rusqlite::Result<()>
     Ok(())
 }
 
+/// How close two plays of one song have to start to be the same play, sent
+/// twice (a phone that got no answer asks again).
+const SENT_TWICE: i64 = 30;
+
+/// Logs a library song played somewhere else (a phone app), in the play log
+/// and in History. The other player decided that it counts, so only this
+/// log's own floor is kept: songs under [`MIN_LENGTH`] never do. Nothing is
+/// logged, and `None` comes back, for those and for a play sent before.
+pub fn log_elsewhere(
+    conn: &Connection,
+    t: &tracks::Track,
+    started: i64,
+) -> rusqlite::Result<Option<Listen>> {
+    if t.duration.is_some_and(|d| d < MIN_LENGTH) {
+        return Ok(None);
+    }
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM playback_plays WHERE kind = 'play' AND track_id = ?1
+            AND ABS(CAST(strftime('%s', played_at) AS INTEGER) - ?2) <= ?3)",
+        params![t.id, started, SENT_TWICE],
+        |r| r.get(0),
+    )?;
+    if known {
+        return Ok(None);
+    }
+    let has_file = t.file_path.is_some() && !t.file_missing;
+    let song = Song {
+        track_id: Some(t.id),
+        source: if has_file {
+            "local".into()
+        } else {
+            t.source.clone()
+        },
+        url: t.source_url.clone(),
+        title: Some(t.title.clone()),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        duration: t.duration,
+        cover_url: t.cover_url.clone(),
+    };
+    let mut l = Listen::new(0, song, started);
+    // The usual point where a scrobbler counts a song. How much was really
+    // played isn't told.
+    l.listened = t.duration.map_or(COUNT_AFTER, |d| (d / 2.0).min(240.0));
+    log(conn, &l, Kind::Play)?;
+    start(conn, &l)?;
+    Ok(Some(l))
+}
+
 /// Notes that a song started playing (History). Returns the row, so names
 /// learned later can be filled in with [`name_start`].
 pub fn start(conn: &Connection, l: &Listen) -> rusqlite::Result<i64> {
@@ -667,6 +717,31 @@ pub fn counts_by_track(conn: &Connection) -> rusqlite::Result<HashMap<i64, u64>>
 mod tests {
     use super::*;
     use crate::forget::{deleted_while_playing, forget, restore, Which};
+
+    #[test]
+    fn a_play_from_elsewhere_counts_once() {
+        let db = murmur_core::Database::open_in_memory().unwrap();
+        db.migrate(crate::NAME, crate::store::MIGRATIONS).unwrap();
+        let conn = db.conn();
+        let add = |title: &str, duration| {
+            let t = tracks::NewTrack {
+                source: "local".into(),
+                title: title.into(),
+                duration: Some(duration),
+                ..Default::default()
+            };
+            tracks::insert_or_get(&conn, &t).unwrap().0
+        };
+        let song = add("a", 200.0);
+        let l = log_elsewhere(&conn, &song, 1000).unwrap().unwrap();
+        assert_eq!((l.song.track_id, l.listened), (Some(song.id), 100.0));
+        assert!(log_elsewhere(&conn, &song, 1005).unwrap().is_none());
+        assert!(log_elsewhere(&conn, &song, 1300).unwrap().is_some());
+        let short = add("b", 12.0);
+        assert!(log_elsewhere(&conn, &short, 1000).unwrap().is_none());
+        assert_eq!(counts_by_track(&conn).unwrap()[&song.id], 2);
+        assert_eq!(history(&conn, "", 10, 0).unwrap().len(), 2);
+    }
 
     fn song(duration: Option<f64>) -> Song {
         Song {

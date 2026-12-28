@@ -5,6 +5,8 @@
 import { rawOf } from "./plainerror";
 import { getContext, setContext } from "svelte";
 import { accentOf, blendHsl } from "./accent";
+import type { CoverLook } from "./coverlooks";
+import type { Measure } from "./waveform";
 import { ApiError, coverUrl, get, listenAll, post } from "./api";
 import { Commands } from "./commands";
 import type { Undo } from "./undo.svelte";
@@ -89,13 +91,30 @@ interface Leaving {
   since: number;
 }
 
+/** A sound measured by the backend: the waveform and the envelopes of its low
+ *  end, highs and mids, all 0-255. */
+export interface Measured {
+  peaks: number[];
+  bass?: number[];
+  treble?: number[];
+  mid?: number[];
+  duration?: number;
+  loudness?: number | null;
+}
+
 export interface OnScreen {
   /** Seconds, and the whole length (0 until known). */
   readonly time: number;
   readonly duration: number;
   readonly playing: boolean;
-  /** Its own waveform, 0-255, for the wide seek bar. */
-  peaks(): Promise<number[]>;
+  /** It fills the whole window: nothing moves or lights up around it. */
+  readonly whole: boolean;
+  /** Seconds into its sound right now, finer than `time`. */
+  heard(): number;
+  /** Sound is really coming out: not paused, loading or seeking. */
+  sounding(): boolean;
+  /** Its own sound, measured: for the seek bar and what moves with the music. */
+  measured(): Promise<Measured>;
   seek(seconds: number): void;
   toggle(): void;
 }
@@ -135,6 +154,10 @@ export class Player {
   /** After a seek: where we asked to go and until when, so the backend's older positions (still on their way) don't flick it back. */
   #seekTarget: { to: number; at: number; until: number } | null = null;
 
+  /** How the old cover turns into the new one while `fade` runs. */
+  coverLook: () => CoverLook = () => "fade";
+  /** What the drawn waveform's height stands for. */
+  waveMeasure: () => Measure = () => "level";
   /** Seconds of the crossfade under way, or 0: what changes with the song blends over it. */
   get fade(): number {
     return this.view?.fade ?? 0;
@@ -372,6 +395,19 @@ export class Player {
     this.#picks++;
     const body = { items, start, ...(from ? { from } : {}), ...(picked ? { picked } : {}) };
     return this.#send("/play", body);
+  }
+
+  /** Plays a list's highlights one after another; songs with none in full. */
+  playHighlights(ids: number[]) {
+    this.#picks++;
+    const from = this.playingFrom();
+    const items = ids.map((track_id) => ({ track_id }));
+    return this.#send("/play", { items, start: 0, highlights: true, ...(from ? { from } : {}) });
+  }
+
+  setHighlightsOnly(on: boolean) {
+    if (this.view) this.view.highlights_only = on;
+    return this.#send("/highlights-only", { on });
   }
 
   /** Plays the start of a list that's still being read. `add` puts what's

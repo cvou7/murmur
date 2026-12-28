@@ -156,6 +156,18 @@ export interface Sortable {
   format?: string | null;
   /** Whether the song has a file. */
   downloaded?: boolean;
+  /** Where the artist sort puts it, when the library's albums are known. */
+  place?: Place | null;
+}
+
+/** A song's place under its artist: its album's main artist, the album, and
+ * where on it. */
+export interface Place {
+  artist: string;
+  album: string;
+  /** Tells apart two albums of one name. */
+  group: number;
+  at: number;
 }
 
 const NUMERIC: readonly SortKey[] = ["length", "year", "added", "plays", "rating", "downloaded"];
@@ -177,14 +189,17 @@ export function sortBy<T>(items: readonly T[], sort: Sort | null, get: (t: T) =>
   if (!sort) return items.slice();
   if (sort.key === "own") return sort.desc ? items.slice().reverse() : items.slice();
   const dir = sort.desc ? -1 : 1;
-  const keyed = items.map((t, i) => ({ t, i, s: get(t) }));
+  const keyed = items.map((t, i) => {
+    const s = get(t);
+    // Without the albums: the artist line, then the album.
+    const place = s.place ?? { artist: s.artist ?? "", album: s.album?.trim() || s.title, group: 0, at: 0 };
+    return { t, i, s, place };
+  });
   const text = (s: Sortable): string | null => {
     const v =
       sort.key === "title"
         ? s.title
-        : sort.key === "artist"
-          ? s.artist
-          : sort.key === "album"
+        : sort.key === "album"
             ? s.album
             : sort.key === "source"
               ? s.source
@@ -193,6 +208,19 @@ export function sortBy<T>(items: readonly T[], sort: Sort | null, get: (t: T) =>
   };
   keyed.sort((a, b) => {
     let c = 0;
+    if (sort.key === "artist") {
+      const va = a.place.artist.trim();
+      const vb = b.place.artist.trim();
+      if (!va || !vb) c = va === vb ? 0 : va ? -1 : 1;
+      else c = collator.compare(va, vb) * dir;
+      // An album stays together, in track order, whichever way the artists run.
+      c ||=
+        collator.compare(a.place.album, b.place.album) ||
+        a.place.group - b.place.group ||
+        a.place.at - b.place.at ||
+        collator.compare(a.s.title, b.s.title);
+      return c || a.i - b.i;
+    }
     const num = (s: Sortable): number | null | undefined =>
       sort.key === "length"
         ? s.duration
@@ -217,7 +245,7 @@ export function sortBy<T>(items: readonly T[], sort: Sort | null, get: (t: T) =>
       const vb = text(b.s);
       if (va == null || vb == null) c = va === vb ? 0 : va == null ? 1 : -1;
       else c = collator.compare(va, vb) * dir;
-      // Same artist or album: by title, so an album reads in a sensible order.
+      // Same album: by title, so it reads in a sensible order.
       if (c === 0 && sort.key !== "title" && va != null) c = collator.compare(a.s.title, b.s.title);
     }
     return c || a.i - b.i;

@@ -150,7 +150,7 @@
 </script>
 
 <section aria-labelledby="backup-heading">
-  <h2 id="backup-heading">Backup</h2>
+  <h3 id="backup-heading">Backup</h3>
   <p class="hint">
     Saves your playlists, ratings, plays, settings, links and lyrics, but not your music files. It includes your Last.fm
     and ListenBrainz sign-ins, so keep copies private.
@@ -183,7 +183,7 @@
 
     <div class="row now">
       <input type="text" placeholder="Note (optional)" maxlength="200" bind:value={note} aria-label="Note for this backup" onkeydown={(e) => e.key === "Enter" && !working && void now()} />
-      <button class="primary" disabled={working} onclick={now}>Back up now</button>
+      <button class="ghost" disabled={working} onclick={now}>Back up now</button>
       <button class="ghost" disabled={working} onclick={restoreFromFile}>Restore from file…</button>
     </div>
     {#if working}<Loading label="Working" />{/if}

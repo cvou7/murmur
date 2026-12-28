@@ -46,6 +46,14 @@ describe("tour", () => {
     expect(tourSteps(["search"])[1].text).not.toContain("download");
   });
 
+  it("leaves out a step whose every part is hidden", () => {
+    const ids = (...gone: string[]) => tourSteps(ALL, "track", PAGES, gone).map((s) => s.id);
+    expect(ids("search", "fullscreen-button")).toEqual(["save", "nowplaying", "playlists", "pages"]);
+    // A closed panel is still pointed at by its button.
+    expect(ids("library", "nowplaying")).toHaveLength(6);
+    expect(ids("library", "library-toggle")).not.toContain("playlists");
+  });
+
   it("speaks of the song only when there is one", () => {
     const save = (song: "stream" | "track" | null) => tourSteps(ALL, song)[1];
     expect(save(null).targets).toEqual([]);

@@ -3,13 +3,15 @@
   // with its own sound, at the player's volume. The picture and the sound may
   // come apart (that's how YouTube serves the better qualities), so the sound
   // is kept in step with the picture here.
+  import { urgent } from "../lib/asking";
   import { onMount, untrack } from "svelte";
-  import { formatTime, type OnScreen, type Player } from "../lib/player.svelte";
+  import { formatTime, type Measured, type OnScreen, type Player } from "../lib/player.svelte";
   import { keyAction, SEEK_STEP } from "../lib/keys";
   import { songTime, videoTime, type Segment, type VideoClock, type VideoStore, type VideoStreams } from "../lib/videos.svelte";
   import type { QueueItem } from "../lib/types";
   import Icon from "./Icon.svelte";
   import Loading from "./Loading.svelte";
+  import Slider from "./Slider.svelte";
 
   let {
     videos,
@@ -24,6 +26,7 @@
     onClock,
     onFollow,
     onElement,
+    onShape,
   }: {
     videos: VideoStore;
     videoId: string;
@@ -44,6 +47,8 @@
     onFollow: (state: "ready" | "never") => void;
     /** The picture itself, for the glow around it. */
     onElement: (el: HTMLVideoElement | null) => void;
+    /** The picture's width over its height, for what's lined up under it. */
+    onShape: (ratio: number) => void;
   } = $props();
 
   let streams = $state<VideoStreams | null>(null);
@@ -135,7 +140,7 @@
 
   // While it's on screen the video is what's playing, so the player bar's
   // seek bar, waveform and play button show and move it, not the paused song.
-  let wave: Promise<number[]> | null = null;
+  let heard: Promise<Measured> | null = null;
   const onScreen: OnScreen = {
     get time() {
       return time;
@@ -146,7 +151,18 @@
     get playing() {
       return !paused;
     },
-    peaks: () => (wave ??= streams ? videos.waveform(streams.token) : Promise.resolve([])),
+    get whole() {
+      return fill;
+    },
+    heard: () => (audio ?? video)?.currentTime ?? 0,
+    sounding: () => {
+      const el = audio ?? video;
+      return !!el && !el.paused && !el.seeking && el.readyState >= 3;
+    },
+    measured: () => {
+      if (!streams) return Promise.resolve({ peaks: [] });
+      return (heard ??= videos.measured(streams.token));
+    },
     seek: (t) => seek(t),
     toggle: () => toggle(),
   };
@@ -170,6 +186,7 @@
     open();
     return () => {
       gone = true;
+      leave.abort();
       clearInterval(waiting);
       onClock(null);
       onPlaying(false);
@@ -204,8 +221,13 @@
     open();
   }
 
+  // The video on show is being waited for, so it doesn't queue.
+  let leave = urgent();
+
   function open() {
-    videos.open(videoId, untrack(() => item)).then(
+    leave.abort();
+    leave = urgent();
+    videos.open(videoId, untrack(() => item), leave.signal).then(
       (s) => {
         if (!gone) streams = s;
       },
@@ -288,7 +310,8 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<div class="screen" class:paused class:fill={fill && shown} class:waiting={!shown} style:--ratio={ratio}>
+<!-- "steady" gets React's shake, to stay still while the window jolts. -->
+<div class="screen steady" class:paused class:fill={fill && shown} class:waiting={!shown} style:--ratio={ratio}>
   {#if failed}
     <p class="note" role="alert">Couldn't play this video. Close it and try again in a moment.</p>
   {:else if streams}
@@ -300,7 +323,10 @@
       playsinline
       muted={streams.audio != null}
       onclick={toggle}
-      onloadedmetadata={() => (ratio = video && video.videoHeight ? video.videoWidth / video.videoHeight : null)}
+      onloadedmetadata={() => {
+        ratio = video && video.videoHeight ? video.videoWidth / video.videoHeight : null;
+        if (ratio) onShape(ratio);
+      }}
       onloadeddata={loadedData}
       onplaying={playing}
       onpause={stopped}
@@ -325,11 +351,11 @@
         <Icon name={paused ? "play" : "pause"} size="sm" filled />
       </button>
       <span class="time">{formatTime(time)}</span>
-      <input
-        bind:this={slider}
-        type="range"
+      <Slider
+        bind:el={slider}
+        class="position"
         aria-label="Video position"
-        min="0"
+        min={0}
         max={length || 0}
         step="any"
         value={time}
@@ -367,6 +393,11 @@
     align-self: stretch;
     aspect-ratio: auto;
     border-radius: 0;
+  }
+  /* The picture stays still: it undoes the jolt of the window it's in. */
+  :global(.shell.full) .screen:not(.fill),
+  :global(.shell.punchall) .screen:not(.fill) {
+    transform: translate(calc(var(--react-shake-x, 0) * var(--space-1) * -1), calc(var(--react-shake-y, 0) * var(--space-1) * -1));
   }
   video {
     width: 100%;
@@ -423,9 +454,7 @@
     font-size: var(--font-size-sm);
     font-variant-numeric: tabular-nums;
   }
-  input {
+  .bar :global(.position) {
     flex: 1;
-    min-width: 0;
-    accent-color: var(--color-text);
   }
 </style>

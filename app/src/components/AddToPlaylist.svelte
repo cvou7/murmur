@@ -3,7 +3,7 @@
   // same list of playlists as a song row's menu. A stream goes into the
   // library first (a streaming entry), the way adding it from search does.
   import { usePlaylists } from "../lib/playlists.svelte";
-  import { addQueueItem } from "../lib/songmenu";
+  import { addQueueItem, queueIds } from "../lib/songmenu";
   import type { PlaylistRef, QueueItem } from "../lib/types";
   import Icon from "./Icon.svelte";
   import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
@@ -21,7 +21,7 @@
     if (!playlists) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     // The menu shows its playlists straight away; it keeps itself on screen.
-    const items = playlists.addMenu(addTo).items ?? [];
+    const items = playlists.addMenu(addTo, queueIds(item)).items ?? [];
     menu = { x: r.left, y: r.top, items };
   }
 </script>

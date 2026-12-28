@@ -94,7 +94,7 @@
 </script>
 
 {#if fileless}
-  <p class="auto">Download the song to have this PC time it automatically.</p>
+  <p class="auto">Download the song to have this computer time it automatically.</p>
 {:else if status?.files.supported}
   <div class="auto" role="group" aria-label="Time automatically">
     {#if status.job?.state === "running"}

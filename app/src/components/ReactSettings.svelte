@@ -3,6 +3,7 @@
   // whether a gamepad rumbles. Shown only with the module on.
   import Said from "./Said.svelte";
   import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
+  import Slider from "./Slider.svelte";
   import Switch from "./Switch.svelte";
   import { ApiError } from "../lib/api";
   import { punches, STRENGTHS, useReact } from "../lib/react.svelte";
@@ -53,7 +54,7 @@
 
 {#if react}
   <section aria-labelledby="react-heading">
-    <h3 id="react-heading">React to music</h3>
+    <h3 id="react-heading" class="twin">React to music</h3>
     <p class="hint">
       The cover, glow and waveform move with the drums and drops while a song plays.
     </p>
@@ -72,6 +73,8 @@
           <span class="chev" aria-hidden="true">⌄</span>
         </button>
       </div>
+      <details class="advanced">
+        <summary>Effects <span class="detail">{LAYERS.filter((l) => react[l.field]).length + (others ? 1 : 0)} of {LAYERS.length + 1} on</span></summary>
       {#each LAYERS as l (l.key)}
         {@const locked = (l.key === "punch" || l.key === "punch_all") && !punches(react.chosen)}
         <fieldset class="toggle-row" disabled={locked}>
@@ -87,18 +90,23 @@
           <span class="detail">The glow, waveform flash and backdrop also move with singing and hats, so parts without bass stay alive. The cover and shake follow the bass.</span>
         </Switch>
       </div>
+      </details>
+      <details class="advanced">
+        <summary>Advanced</summary>
       <div class="setting">
         <label class="label" for="react-sync">Sync</label>
         <span class="detail">
           Nudge this if the movement comes before or after the sound.
           {react.offsetMs === 0 ? "On time." : react.offsetMs > 0 ? `${react.offsetMs} ms later.` : `${-react.offsetMs} ms earlier.`}
         </span>
-        <input
+        <Slider
           id="react-sync"
-          type="range"
-          min="-300"
-          max="300"
-          step="10"
+          class="wide"
+          min={-300}
+          max={300}
+          step={10}
+          from={0}
+          text={`${react.offsetMs > 0 ? "+" : ""}${react.offsetMs} ms`}
           value={react.offsetMs}
           oninput={(e) => (react.offsetMs = Number(e.currentTarget.value))}
           onchange={(e) => void save({ offset_ms: Number(e.currentTarget.value) })}
@@ -110,6 +118,7 @@
           <span class="detail">A connected controller shakes on big hits. Press a button on it once so Murmur can see it.</span>
         </Switch>
       </div>
+      </details>
     {/if}
     {#if error}<p class="error" role="alert"><Said text={error} /></p>{/if}
   </section>
@@ -128,10 +137,7 @@
   fieldset:disabled {
     opacity: 0.5;
   }
-  input[type="range"] {
-    display: block;
-    width: 100%;
+  .setting :global(.wide) {
     margin-top: var(--space-3);
-    accent-color: var(--color-text-secondary);
   }
 </style>

@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/downloads", "crates/playback", "crates/search", "crates/playlists", "crates/library", "crates/later", "crates/ratings", "crates/battle", "crates/credits", "crates/musicbee", "crates/lastfm", "crates/listenbrainz", "crates/artists", "crates/playlist-import", "crates/lyrics", "crates/discord", "crates/metadata", "crates/tag-editor", "crates/backup", "crates/react", "crates/duplicates", "crates/autoplaylists", "crates/videos", "crates/palette", "crates/stats", "crates/song-credits", "crates/sound", "crates/discovery", "crates/server"]
+members = ["crates/core", "crates/downloads", "crates/playback", "crates/search", "crates/playlists", "crates/library", "crates/later", "crates/ratings", "crates/battle", "crates/credits", "crates/musicbee", "crates/lastfm", "crates/listenbrainz", "crates/artists", "crates/playlist-import", "crates/lyrics", "crates/discord", "crates/extension", "crates/metadata", "crates/tag-editor", "crates/backup", "crates/react", "crates/duplicates", "crates/autoplaylists", "crates/videos", "crates/palette", "crates/layout", "crates/stats", "crates/song-credits", "crates/sound", "crates/discovery", "crates/subsonic", "crates/highlights", "crates/server"]
 # The desktop shell is its own workspace (it needs a web view to build).
 exclude = ["app/src-tauri"]
 
 [workspace.package]
-version = "1.0.2"
+version = "1.1.0"
 edition = "2021"
 # Locked dependencies (icu_* via url) need 1.88 or newer.
 rust-version = "1.88"
@@ -17,6 +17,7 @@ publish = false
 jpreprocess = { version = "0.16", features = ["naist-jdic"] }
 jpreprocess-core = "0.16"
 pinyin = "0.11"
+whatlang = "0.18"
 # Firefox's translation engine in Rust. No default features: its faster C++
 # kernel isn't proven on Windows.
 fxtranslate = { version = "0.5", default-features = false, features = ["lean-embed"] }
@@ -26,6 +27,7 @@ anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 dirs = "6"
 futures-util = "0.3"
+# Random codes and keys for connecting a browser.
 # Decodes cover pictures to tell when two are the same artwork.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 lofty = "0.25"
@@ -57,4 +59,7 @@ opt-level = 3
 [profile.dev.package.murmur-videos]
 opt-level = 3
 [profile.dev.package.rustfft]
+opt-level = 3
+# Translating lyrics too: about 35 times slower without.
+[profile.dev.package.fxtranslate]
 opt-level = 3

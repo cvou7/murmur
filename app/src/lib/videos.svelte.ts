@@ -4,6 +4,7 @@
 
 import { getContext, setContext } from "svelte";
 import { get, post, url } from "./api";
+import type { Measured } from "./player.svelte";
 import type { QueueItem } from "./types";
 
 const KEY = Symbol("videos");
@@ -109,8 +110,8 @@ export class VideoStore {
   }
 
   /** The song's official music video, or null. */
-  async find(item: QueueItem): Promise<SongVideo | null> {
-    return this.#found.get(keyOf(item)) ?? this.#keep(item, await post<Answer>("/api/videos/find", body(item)));
+  async find(item: QueueItem, leave?: AbortSignal): Promise<SongVideo | null> {
+    return this.#found.get(keyOf(item)) ?? this.#keep(item, await post<Answer>("/api/videos/find", body(item), leave));
   }
 
   /** Forgets what was found or picked, and looks once more. */
@@ -131,10 +132,10 @@ export class VideoStore {
   #open = new Map<string, { at: number; streams: VideoStreams }>();
 
   /** `item` is the song it's opened for. */
-  async open(videoId: string, item: QueueItem): Promise<VideoStreams> {
+  async open(videoId: string, item: QueueItem, leave?: AbortSignal): Promise<VideoStreams> {
     const had = this.#open.get(videoId);
     if (had && Date.now() - had.at < KEEP_MS) return had.streams;
-    const s = await post<VideoStreams>("/api/videos/open", { video_id: videoId, song: body(item) });
+    const s = await post<VideoStreams>("/api/videos/open", { video_id: videoId, song: body(item) }, leave);
     const streams = { token: s.token, video: url(s.video), audio: s.audio ? url(s.audio) : null };
     this.#open.set(videoId, { at: Date.now(), streams });
     return streams;
@@ -145,9 +146,9 @@ export class VideoStore {
     this.#open.delete(videoId);
   }
 
-  /** The open video's own waveform. */
-  async waveform(token: string): Promise<number[]> {
-    return (await get<{ peaks: number[] }>(`/api/videos/waveform/${token}`)).peaks;
+  /** The open video's own sound, measured the way a song's is. */
+  measured(token: string): Promise<Measured> {
+    return get<Measured>(`/api/videos/waveform/${token}`);
   }
 
   /** Where the video's sound has the song (listening takes a little while). */

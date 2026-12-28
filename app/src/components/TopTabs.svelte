@@ -1,26 +1,32 @@
 <script lang="ts">
-  // The screens, as icons in the top bar. A few have their own icon and the
-  // rest sit in a ⋯ menu; `favorites` null gives every screen an icon.
+  // The screens, as icons in the top bar. Those the layout puts away
+  // sit in a ⋯ menu. While it's edited
+  // the menu's pages lie open beside it, to drag in and out.
   import Icon from "./Icon.svelte";
   import RowMenu, { type MenuItem } from "./RowMenu.svelte";
+  import type { PieceId, ZoneId } from "../lib/layout";
+  import { useLayout } from "../lib/layout.svelte";
+  import LayoutPiece from "./LayoutPiece.svelte";
   import type { ScreenDef, ScreenId } from "../lib/modules";
 
   let {
     screens,
-    favorites,
     active,
     counts = {},
     onSelect,
   }: {
     screens: readonly ScreenDef[];
-    favorites: readonly ScreenId[] | null;
     active: ScreenId | null;
     counts?: Partial<Record<ScreenId, number>>;
     onSelect: (id: ScreenId) => void;
   } = $props();
 
-  const shown = $derived(screens.filter((s) => favorites == null || favorites.includes(s.id)));
-  const rest = $derived(screens.filter((s) => !shown.includes(s)));
+  const layout = useLayout();
+  const piece = (s: ScreenDef) => `page.${s.id}` as PieceId;
+  const placed = (zone: ZoneId) =>
+    layout.show(zone, (p) => screens.some((s) => piece(s) === p)).map((p) => screens.find((s) => piece(s) === p)!);
+  const shown = $derived(placed("pages"));
+  const rest = $derived(placed("morePages"));
   // A count shows on its icon; for one inside the menu, ⋯ gets a dot.
   const waiting = $derived(rest.some((s) => counts[s.id]));
   let menu = $state.raw<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -34,6 +40,17 @@
   }
 </script>
 
+{#if layout.editing}
+  <div class="tabs" role="group" aria-label="Views" data-tauri-drag-region="false">
+    <div class="zone" data-zone="pages" data-dir="x">
+      {#each shown as s (s.id)}<LayoutPiece id={piece(s)} zone="pages"><span class="glyph"><Icon name={s.icon} size="sm" /></span></LayoutPiece>{/each}
+    </div>
+    <div class="zone more" data-zone="morePages" data-dir="x" title="In the More menu">
+      <span class="glyph"><Icon name="more" size="sm" /></span>
+      {#each rest as s (s.id)}<LayoutPiece id={piece(s)} zone="morePages"><span class="glyph"><Icon name={s.icon} size="sm" /></span></LayoutPiece>{/each}
+    </div>
+  </div>
+{:else if shown.length || rest.length}
 <nav class="tabs" data-tour="tabs" aria-label="Views">
   {#each shown as s (s.id)}
     <button
@@ -65,6 +82,7 @@
     </button>
   {/if}
 </nav>
+{/if}
 {#if menu}
   <!-- The menu sits in the title bar's markup: pressing on it mustn't drag the window. -->
   <div class="menu-host" data-tauri-drag-region="false">
@@ -81,6 +99,22 @@
     gap: var(--space-2);
     padding-left: var(--space-3);
     border-left: var(--border-width) solid var(--color-border-strong);
+  }
+  .zone {
+    display: flex;
+    gap: var(--space-2);
+  }
+  /* The menu, lying open. */
+  .zone.more {
+    border: var(--border-width) dashed var(--color-border-strong);
+    border-radius: var(--radius-md);
+  }
+  .glyph {
+    width: var(--button-height);
+    height: var(--button-height);
+    display: grid;
+    place-items: center;
+    color: var(--color-text-secondary);
   }
   .count {
     position: absolute;

@@ -18,6 +18,7 @@
 //! Depends only on `murmur-core`.
 
 pub mod autotime;
+pub mod language;
 pub mod local;
 pub mod lrc;
 pub mod lrclib;
@@ -31,7 +32,7 @@ pub mod translate;
 pub mod ytm;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use murmur_core::module::{BoxFuture, ModuleHealth};
@@ -47,6 +48,7 @@ const BACKGROUND_KEY: &str = "lyrics.background";
 const KARAOKE_KEY: &str = "lyrics.karaoke";
 const ROMANIZE_KEY: &str = "lyrics.romanize";
 const TRANSLATE_KEY: &str = "lyrics.translate";
+const TRANSLATE_INTO_KEY: &str = "lyrics.translate_into";
 /// Marks a lookup that asked every site and kept each version:
 /// older ones are asked once more when the song plays.
 const ALL_SITES: &str = "all_sites";
@@ -57,7 +59,7 @@ pub const RETRY_DAYS: f64 = 7.0;
 /// The background lookup asks again for songs with nothing after this long.
 pub const BACKGROUND_RETRY_DAYS: f64 = 30.0;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LyricsSettings {
     /// Look up library songs in the background, so lyric search finds them.
     #[serde(default = "yes")]
@@ -71,9 +73,16 @@ pub struct LyricsSettings {
     /// (off by default).
     #[serde(default)]
     pub romanize: bool,
-    /// English under lines in another language (off by default).
+    /// The user's language under lines in another one (off by default).
     #[serde(default)]
     pub translate: bool,
+    /// Which that is: a code in [`translate::LANGUAGES`].
+    #[serde(default = "english")]
+    pub translate_into: String,
+}
+
+fn english() -> String {
+    translate::ENGLISH.code.into()
 }
 
 fn yes() -> bool {
@@ -90,6 +99,10 @@ pub struct Lyrics {
     pub(crate) autotime: autotime::AutoTiming,
     /// The translation models on this PC.
     pub(crate) models: translate::Models,
+    /// The song being translated.
+    pub(crate) translating: translate::Jobs,
+    /// The words lyric search has prepared.
+    index: Arc<Mutex<search::Index>>,
     /// Wakes the background lookup (setting turned on, library changed).
     wake: Arc<Notify>,
     /// Pause between background lookups.
@@ -163,7 +176,7 @@ pub struct Answer {
     /// The shown lyrics in Latin letters, when they're written in another
     /// script.
     pub romanized: Option<romanize::Romanized>,
-    /// The shown lyrics can be had in English.
+    /// The shown lyrics can be had in the user's language.
     pub translation: Option<translate::Offer>,
 }
 
@@ -194,17 +207,40 @@ fn shown_lines(f: &Found) -> Vec<&str> {
     }
 }
 
-/// Lines translated at once.
-const TRANSLATE_AT_ONCE: usize = 4;
+/// What a model's translated lines are remembered under. The ones from before
+/// lines were closed with a full stop were worse: those go by its id alone.
+fn lines_of(model: &translate::Model) -> String {
+    format!("{}/2", model.id())
+}
+
+/// Nothing for a line that came out as it went in.
+fn unless_same(line: String, original: &str) -> String {
+    match translate::same(&line, original) {
+        true => String::new(),
+        false => line,
+    }
+}
+
+/// The lines' times, for synced lyrics.
+fn shown_times(f: &Found) -> Option<Vec<f64>> {
+    let synced = f.lyrics.synced.as_ref()?;
+    Some(synced.iter().map(|l| l.time).collect())
+}
 
 /// A song's machine translation, or what's missing for one.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Translated {
-    /// `ready` or `needs_model`.
+    /// `ready`, `working` or `needs_model`.
     pub state: &'static str,
-    /// One per shown line, empty where there's nothing to translate.
+    /// One per shown line, empty where there's nothing to translate, or it
+    /// isn't done yet.
     pub lines: Vec<String>,
-    pub model: translate::ModelInfo,
+    pub from: translate::Language,
+    pub into: translate::Language,
+    /// The models it still needs: two when it goes through English.
+    pub needs: Vec<translate::ModelInfo>,
+    /// While it's `working`: how far it is, and the id to ask again by.
+    pub progress: Option<translate::Progress>,
 }
 
 /// Every version found for a song, on the sites and in its file.
@@ -342,7 +378,9 @@ impl Lyrics {
             ytm: ytm::Client::new(ytm_base),
             netease: netease::Client::new(netease_base),
             models: translate::Models::new(None, translate::DEFAULT_BASE),
+            translating: Default::default(),
             autotime: autotime::AutoTiming::none(),
+            index: Arc::default(),
             wake: Arc::new(Notify::new()),
             gap,
         })
@@ -421,6 +459,7 @@ impl Lyrics {
             karaoke,
             romanize,
             translate: settings::get(&conn, TRANSLATE_KEY)?.unwrap_or(false),
+            translate_into: settings::get(&conn, TRANSLATE_INTO_KEY)?.unwrap_or_else(english),
         })
     }
 
@@ -429,6 +468,7 @@ impl Lyrics {
         settings::set(&self.db.conn(), KARAOKE_KEY, &s.karaoke)?;
         settings::set(&self.db.conn(), ROMANIZE_KEY, &s.romanize)?;
         settings::set(&self.db.conn(), TRANSLATE_KEY, &s.translate)?;
+        settings::set(&self.db.conn(), TRANSLATE_INTO_KEY, &s.translate_into)?;
         if s.background {
             self.wake.notify_one();
         }
@@ -512,13 +552,14 @@ impl Lyrics {
         let mut a = self.answer_lyrics(song, e);
         a.romanized = a.lyrics.as_ref().and_then(|f| self.romanized(f));
         a.translation = a.lyrics.as_ref().and_then(|f| {
-            let times: Option<Vec<f64>> = f
-                .lyrics
-                .synced
-                .as_ref()
-                .map(|l| l.iter().map(|l| l.time).collect());
-            let on = self.settings().is_ok_and(|s| s.translate);
-            translate::offer(&shown_lines(f), times.as_deref(), on)
+            let s = self.settings().ok()?;
+            let into = translate::language(&s.translate_into)?;
+            translate::offer(
+                &shown_lines(f),
+                shown_times(f).as_deref(),
+                into,
+                s.translate,
+            )
         });
         a
     }
@@ -1059,7 +1100,10 @@ impl Lyrics {
                     cover_url: s.cover_url.clone().filter(|u| u.starts_with("https://")),
                     source: f.source,
                     plain: f.lyrics.plain,
-                    synced: f.lyrics.synced,
+                    synced: f
+                        .lyrics
+                        .synced
+                        .map(|s| serde_json::to_string(&s).expect("lines serialize")),
                 })
             })
             .collect();
@@ -1067,99 +1111,209 @@ impl Lyrics {
         Ok(search::search(q, &searchable))
     }
 
-    /// The shown lyrics machine-translated into English, with the model
-    /// downloaded for their language. Lines done before are remembered.
+    /// The shown lyrics machine-translated, with the models downloaded for
+    /// their language. Lines done before are remembered; the rest are worked
+    /// on in the background, and this answers at once with how far it is.
     pub async fn translated(&self, r: &SongRef) -> Result<Translated, LookupError> {
-        let answer = self.lyrics(r, false).await?;
-        let none = || LookupError::NotFound("nothing to translate".into());
-        let found = answer.lyrics.ok_or_else(none)?;
-        let language = romanize::language(&shown_lines(&found)).ok_or_else(none)?;
-        let model = translate::model(language.code).ok_or_else(none)?;
-        if !self.models.installed(model) {
-            return Ok(Translated {
-                state: "needs_model",
-                lines: Vec::new(),
-                model: self.models.info(model),
-            });
-        }
+        let found = self.lyrics(r, false).await?.lyrics;
         let me = self.clone();
-        let lines =
-            tokio::task::spawn_blocking(move || me.translate_lines(&found, language, model))
-                .await
-                .map_err(|e| LookupError::Db(e.to_string()))??;
-        Ok(Translated {
-            state: "ready",
-            lines,
-            model: self.models.info(model),
-        })
+        tokio::task::spawn_blocking(move || me.translate(&found))
+            .await
+            .map_err(|e| LookupError::Db(e.to_string()))?
     }
 
-    fn translate_lines(
-        &self,
-        found: &Found,
-        language: translate::Language,
-        model: &'static translate::Model,
-    ) -> Result<Vec<String>, LookupError> {
-        let lines = shown_lines(found);
-        let ours = romanize::lines_in(&lines, language);
-        let mut known = std::collections::HashMap::new();
-        let mut new: Vec<&str> = Vec::new();
-        for (line, _) in lines.iter().zip(&ours).filter(|(_, ours)| **ours) {
-            let line = line.trim();
-            if known.contains_key(line) || new.contains(&line) {
+    fn translate(&self, found: &Option<Found>) -> Result<Translated, LookupError> {
+        let none = || LookupError::NotFound("nothing to translate".into());
+        let found = found.as_ref().ok_or_else(none)?;
+        let shown = shown_lines(found);
+        let into = translate::language(&self.settings()?.translate_into).ok_or_else(none)?;
+        let source =
+            translate::source(&shown, shown_times(found).as_deref(), into).ok_or_else(none)?;
+        let from = source.language;
+        let route = translate::route(from, into).ok_or_else(none)?;
+        let needs: Vec<_> = route
+            .iter()
+            .filter(|m| !self.models.installed(m))
+            .map(|m| self.models.info(m))
+            .collect();
+        let answer = |state, lines, needs, progress| Translated {
+            state,
+            lines,
+            from,
+            into,
+            needs,
+            progress,
+        };
+        if !needs.is_empty() {
+            return Ok(answer("needs_model", Vec::new(), needs, None));
+        }
+
+        let mut items: Vec<translate::Item> = Vec::new();
+        // English lines join in once the others are in English too.
+        let each = source.lines.iter().map(|&i| (i, 0));
+        for (i, skip) in each.chain(source.english.iter().map(|&i| (i, 1))) {
+            let text = shown[i].trim();
+            if text.is_empty() || skip >= route.len() {
                 continue;
             }
-            match store::machine_line(&self.db.conn(), language.code, line)? {
-                Some(english) => {
-                    known.insert(line, english);
+            match items.iter_mut().find(|t| t.text == text && t.skip == skip) {
+                Some(t) => t.at.push(i),
+                None => items.push(translate::Item {
+                    text: text.into(),
+                    skip,
+                    at: vec![i],
+                }),
+            }
+        }
+        // From the top, English or not.
+        items.sort_by_key(|t| t.at[0]);
+
+        let mut lines = vec![String::new(); shown.len()];
+        let mut new = Vec::new();
+        for item in items {
+            match self.remembered(&route, &item)? {
+                Some(line) => {
+                    for &i in &item.at {
+                        lines[i].clone_from(&line);
+                    }
                 }
-                None => new.push(line),
+                None => new.push(item),
+            }
+        }
+        if new.is_empty() {
+            return Ok(answer("ready", lines, Vec::new(), None));
+        }
+        let key = format!("{}|{}|{}", from.code, into.code, shown.join("\n"));
+        let me = self.clone();
+        let run = move |items: &[translate::Item]| me.translate_items(&route, items, into);
+        let p = self
+            .translating
+            .start(key, lines, new, Arc::new(run))
+            .map_err(|e| LookupError::Db(format!("{e:#}")))?;
+        let state = match p.state {
+            "ready" => "ready",
+            _ => "working",
+        };
+        Ok(answer(state, p.lines.clone(), Vec::new(), Some(p)))
+    }
+
+    /// How far a translation is that was `working`; `None` once it was let go.
+    pub fn translating(&self, id: u64) -> Option<translate::Progress> {
+        self.translating.progress(id)
+    }
+
+    /// A line's translation from before, through every model on the way.
+    fn remembered(
+        &self,
+        route: &[&'static translate::Model],
+        item: &translate::Item,
+    ) -> rusqlite::Result<Option<String>> {
+        let conn = self.db.conn();
+        let mut line = item.text.clone();
+        for model in &route[item.skip..] {
+            match store::machine_line(&conn, &lines_of(model), &line)? {
+                Some(t) => line = t,
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(unless_same(line, &item.text)))
+    }
+
+    /// Translates a few lines through the models on the way.
+    fn translate_items(
+        &self,
+        route: &[&'static translate::Model],
+        items: &[translate::Item],
+        into: translate::Language,
+    ) -> anyhow::Result<Vec<String>> {
+        let mut out: Vec<String> = items.iter().map(|t| t.text.clone()).collect();
+        for (step, model) in route.iter().enumerate() {
+            let step_into = translate::language(&model.into).unwrap_or(into);
+            let which: Vec<usize> = (0..out.len())
+                .filter(|&i| step >= items[i].skip && !out[i].is_empty())
+                .collect();
+            let texts: Vec<&str> = which.iter().map(|&i| out[i].as_str()).collect();
+            let done = self.translate_with(model, &texts, step_into)?;
+            for (i, line) in which.into_iter().zip(done) {
+                out[i] = line;
+            }
+        }
+        Ok(out
+            .into_iter()
+            .zip(items)
+            .map(|(line, item)| unless_same(line, &item.text))
+            .collect())
+    }
+
+    /// The lines through one model, remembered from before where they can be.
+    fn translate_with(
+        &self,
+        model: &'static translate::Model,
+        lines: &[&str],
+        into: translate::Language,
+    ) -> anyhow::Result<Vec<String>> {
+        let id = lines_of(model);
+        let mut known = std::collections::HashMap::new();
+        let mut new: Vec<&str> = Vec::new();
+        {
+            let conn = self.db.conn();
+            for &line in lines {
+                match store::machine_line(&conn, &id, line)? {
+                    Some(t) => drop(known.insert(line, t)),
+                    None if !new.contains(&line) => new.push(line),
+                    None => {}
+                }
             }
         }
         if !new.is_empty() {
-            let engine = self
-                .models
-                .engine(model)
-                .map_err(|e| LookupError::Db(format!("{e:#}")))?;
-            let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-            let each = new.len().div_ceil(cores.min(TRANSLATE_AT_ONCE));
-            let done: Vec<(&str, String)> = std::thread::scope(|s| {
-                let handles: Vec<_> = new
-                    .chunks(each)
-                    .map(|chunk| {
-                        let engine = &engine;
-                        s.spawn(move || {
-                            chunk
-                                .iter()
-                                .map(|l| (*l, translate::tidy(l, &engine.translate(l))))
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_default())
-                    .collect()
-            });
-            for (line, english) in done {
-                store::put_machine_line(&self.db.conn(), language.code, line, &english)?;
-                known.insert(line, english);
-            }
+            let engine = self.models.engine(model)?;
+            let closed: Vec<_> = new.iter().map(|l| translate::closed(l)).collect();
+            let closed: Vec<&str> = closed.iter().map(|l| l.as_ref()).collect();
+            let done: Vec<String> = engine
+                .translate_batch(&closed)
+                .iter()
+                .zip(&new)
+                .map(|(t, l)| translate::tidy(l, t, into))
+                .collect();
+            let pairs = new.iter().copied().zip(done.iter().map(String::as_str));
+            store::put_machine_lines(&self.db.conn(), &id, pairs)?;
+            known.extend(new.into_iter().zip(done));
         }
         Ok(lines
             .iter()
-            .zip(ours)
-            .map(|(l, ours)| {
-                ours.then(|| known.get(l.trim()).cloned())
-                    .flatten()
-                    .unwrap_or_default()
-            })
+            .map(|l| known.get(l).cloned().unwrap_or_default())
             .collect())
     }
 
     pub fn search(&self, q: &str) -> rusqlite::Result<Vec<search::Hit>> {
         let songs = store::searchable(&self.db.conn())?;
-        Ok(search::search(q, &songs))
+        let mut index = self.index.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(index.search(q, &songs))
+    }
+
+    /// Gets the kept lyrics ready to search.
+    async fn prepare_search(&self) {
+        let me = self.clone();
+        let done = tokio::task::spawn_blocking(move || {
+            let songs = store::searchable(&me.db.conn())?;
+            let mut index = me.index.lock().unwrap_or_else(PoisonError::into_inner);
+            index.prepare_all(&songs);
+            Ok::<(), rusqlite::Error>(())
+        })
+        .await;
+        if let Ok(Err(e)) = done {
+            tracing::warn!(error = %e, "couldn't prepare lyric search");
+        }
+    }
+
+    /// Reads the files of songs added since the last pass, so their lyrics
+    /// can be searched at once. A long backlog is left to the background.
+    pub async fn read_new_files(&self) {
+        const AT_ONCE: usize = 200;
+        let waiting = store::files_to_read(&self.db.conn(), AT_ONCE as u32 + 1);
+        if waiting.is_ok_and(|w| !w.is_empty() && w.len() <= AT_ONCE) {
+            self.read_files().await;
+        }
     }
 
     /// Reads the library's files for lyrics (always: only reads), then, when
@@ -1171,6 +1325,7 @@ impl Lyrics {
             tokio::time::sleep(Duration::from_secs(20)).await;
             loop {
                 me.read_files().await;
+                me.prepare_search().await;
                 if me.settings().map(|s| s.background).unwrap_or(false) {
                     me.look_up_library().await;
                 }

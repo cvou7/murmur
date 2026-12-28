@@ -8,6 +8,7 @@
   import { formatDateTime } from "../lib/dates";
   import { onMount, tick } from "svelte";
   import { isTauri } from "@tauri-apps/api/core";
+  import StickyGlass from "../components/StickyGlass.svelte";
   import Switch from "../components/Switch.svelte";
   import Loading from "../components/Loading.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
@@ -303,6 +304,7 @@
 
         <!-- Stays at the bottom of the window while the list scrolls, so Import is always in sight. -->
         <div class="go">
+          <StickyGlass />
           <button class="primary" disabled={working || nothing} onclick={doImport}>{working ? "Importing…" : "Import"}</button>
           <span class="detail">You can undo it afterwards.</span>
         </div>
@@ -478,7 +480,7 @@
     margin-top: var(--space-6);
     padding: var(--space-4) 0;
     border-top: var(--border-width) solid var(--color-border);
-    background: var(--color-surface);
+    background: var(--color-sticky);
   }
   .ghost,
   .primary {

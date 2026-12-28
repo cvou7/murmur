@@ -21,6 +21,14 @@
     on?: boolean;
     /** One of a set to choose from: the chosen one has a check mark. */
     checked?: boolean;
+    /** What's already there, at the item's end: a check mark when `all`, else
+     * the words. Asked when drawn, as it may be looked up after the menu opens. */
+    already?: () => Already | null;
+  }
+
+  export interface Already {
+    all: boolean;
+    text: string;
   }
 
   /** A thin line between groups of items. */

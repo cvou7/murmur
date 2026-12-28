@@ -13,6 +13,7 @@ fn app() -> axum::Router {
     let config = Arc::new(Config::parse(Path::new("t.toml"), "").unwrap());
     let db = Arc::new(Database::open_in_memory().unwrap());
     let ctx = CoreContext {
+        parts: Default::default(),
         sound: Default::default(),
         config,
         db,
@@ -20,6 +21,7 @@ fn app() -> axum::Router {
         listens: Default::default(),
         related: Default::default(),
         catalog: Default::default(),
+        artist_order: Default::default(),
     };
     let later = murmur_later::Later::start(&ctx).unwrap();
     axum::Router::new().nest("/api/later", later.router())

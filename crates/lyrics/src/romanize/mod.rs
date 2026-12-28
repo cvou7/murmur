@@ -11,8 +11,6 @@ mod korean;
 
 use serde::Serialize;
 
-use crate::translate::{Language, CHINESE, JAPANESE, KOREAN, RUSSIAN};
-
 /// What a line is written in, as far as romanizing it goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Script {
@@ -54,7 +52,7 @@ fn script(line: &str, has_kana: bool) -> Option<Script> {
         Some(Script::Japanese)
     } else if line.chars().any(is_han) {
         Some(Script::Chinese)
-    } else if line.chars().any(cyrillic::is_cyrillic) {
+    } else if crate::language::script(line) == Some(crate::language::Script::Cyrillic) {
         Some(Script::Cyrillic)
     } else {
         None
@@ -64,7 +62,7 @@ fn script(line: &str, has_kana: bool) -> Option<Script> {
 /// A line of Latin words with only a little of another writing beside them.
 /// A kanji or kana counts as half a word at least; Cyrillic and Hangul count
 /// by the word.
-fn mostly_latin(line: &str) -> bool {
+pub(crate) fn mostly_latin(line: &str) -> bool {
     let (mut latin, mut other) = (0, 0);
     for word in line.split(|c: char| !c.is_alphabetic() && c != '\'' && c != '’') {
         let ideographs = word.chars().filter(|c| is_kana(*c) || is_han(*c)).count();
@@ -125,36 +123,6 @@ fn main_script(scripts: &[Option<Script>]) -> Option<Script> {
 fn scripts(lines: &[&str]) -> Vec<Option<Script>> {
     let has_kana = lines.iter().any(|l| l.chars().any(is_kana));
     lines.iter().map(|l| script(l, has_kana)).collect()
-}
-
-fn language_of(script: Script) -> Language {
-    match script {
-        Script::Japanese => JAPANESE,
-        Script::Korean => KOREAN,
-        Script::Chinese => CHINESE,
-        Script::Cyrillic => RUSSIAN,
-    }
-}
-
-/// Letters Russian doesn't have: Ukrainian or Belarusian.
-fn not_russian(lines: &[&str]) -> bool {
-    lines
-        .iter()
-        .any(|l| l.to_lowercase().contains(['і', 'ї', 'є', 'ґ', 'ў']))
-}
-
-/// The language most of the song is in, of those there's a translation for.
-pub fn language(lines: &[&str]) -> Option<Language> {
-    let main = main_script(&scripts(lines))?;
-    (main != Script::Cyrillic || !not_russian(lines)).then(|| language_of(main))
-}
-
-/// Which lines are in that language (the others need no translating).
-pub fn lines_in(lines: &[&str], language: Language) -> Vec<bool> {
-    scripts(lines)
-        .into_iter()
-        .map(|s| s.map(language_of) == Some(language))
-        .collect()
 }
 
 /// The lines in Latin letters, or `None` when they're all in them already.
@@ -268,13 +236,7 @@ mod tests {
             "gotta keep it on me when im steppin in that zone（指枪）",
             "翻译：LloydGarcester",
         ];
-        assert_eq!(super::language(&english), None);
         assert!(super::romanize(&english, true).is_none());
-        // Japanese with English in it is still Japanese.
-        assert_eq!(
-            super::lines_in(&["I love you 君が好き"], super::JAPANESE),
-            [true]
-        );
     }
 
     #[test]

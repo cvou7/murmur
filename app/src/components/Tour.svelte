@@ -10,6 +10,7 @@
     song = null,
     sounding = false,
     pages = [],
+    gone = [],
     hidden = false,
   }: {
     modules: readonly string[];
@@ -18,11 +19,16 @@
     sounding?: boolean;
     /** Names of a few pages, for the step about the icons. */
     pages?: readonly string[];
-    /** Out of the way for now (full screen), keeping its place. */
+    /** The `data-tour` names of parts the user has hidden. */
+    gone?: readonly string[];
+    /** Out of the way for now (full screen, Edit layout), keeping its place. */
     hidden?: boolean;
   } = $props();
 
-  const steps = $derived(tourSteps(modules, song, pages));
+  // As they were at the start: opening or hiding a part on the way doesn't
+  // change which step this is.
+  const began = untrack(() => ({ pages, gone }));
+  const steps = $derived(tourSteps(modules, song, began.pages, began.gone));
 
   /** Room between the ring, the card and the window's edges, in pixels. */
   const GAP = 12;

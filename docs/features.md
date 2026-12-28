@@ -20,10 +20,11 @@ What Murmur does, and where to find it.
 ## Playing it
 
 - **Waveform:** click or drag to seek. The full-width one can be turned off with its button in the player bar.
-- **Lyrics** follow the song when timed ones exist. Under **Settings > Lyrics** you can add romaji (and the same for Russian, Korean and Chinese) and an English translation, both worked out on your computer.
+- **Lyrics** follow the song when timed ones exist. Under **Settings > Lyrics** you can add romaji (and the same for Russian, Korean and Chinese) and a translation into your own language, both worked out on your computer.
 - **Your own lyrics:** choose **Edit lyrics…** in a song's menu to write them, then tap along to time them. For a downloaded song, Murmur can also try to time them for you.
 - **Full screen** shows the cover and large lyrics, with effects that move with the music. Songs with an official video can show that too. If Murmur doesn't find it, **Pick a video…** takes a YouTube link. Press Esc to leave.
-- **Sound:** a 10-band equalizer, playback speed, volume normalizing and crossfade. Your files stay as they are.
+- **Sound:** a 10-band equalizer, playback speed, volume normalizing and crossfade. Your files stay as they are. The **Sound** button on the player bar has the equalizer, speed and crossfade.
+- **Highlights:** right-click the waveform and choose **Mark a highlight**, or Shift and drag on the seek bar. The highlights button can then play only those parts.
 - **Sleep timer** and **Stop after this song** are in the player bar's ⋯ menu.
 
 ## Playlists
@@ -31,6 +32,11 @@ What Murmur does, and where to find it.
 - Drag songs from any list onto a playlist, and playlists into folders. Folders can go inside folders.
 - **Auto playlists** fill themselves from rules, like "rated 8 or more" or "in no playlist". Press **+** in the library panel.
 - Each playlist's ⋯ menu can export it as M3U for other players, or as a Murmur playlist that also keeps links and pictures.
+
+## Making it yours
+
+- **Themes:** under **Settings > Appearance**, pick Dark, Light, Cocoa, Slate, colors matched to the cover, or your own.
+- **Edit layout:** move, hide, dock or float parts of the window and switch between saved layouts. Press **Ctrl+K** and type "layout".
 
 ## Ratings, battles and stats
 

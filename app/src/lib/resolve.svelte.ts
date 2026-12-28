@@ -178,7 +178,37 @@ export function howLong(songs: number): string {
   return h <= 1 ? "about an hour" : `about ${h} hours`;
 }
 
+/** A removed song another copy is being looked for, by hand. */
+export interface Missing {
+  track_id: number;
+  title: string;
+  artist: string | null;
+  duration: number | null;
+}
+
+/** What a search for another copy found. */
+export interface CopySearch {
+  lookup_id: number;
+  /** What was searched for. */
+  query: string;
+  results: Candidate[];
+  /** Sites that didn't answer. */
+  missed: string[];
+}
+
+/** How a copy's length compares with the song's. */
+export function lengthNote(song: number | null, copy: number | null | undefined): string | null {
+  if (song == null || copy == null) return null;
+  const off = Math.round(copy - song);
+  if (Math.abs(off) <= 3) return "Same length";
+  const secs = Math.abs(off);
+  const by = secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+  return `${by} ${off > 0 ? "longer" : "shorter"}`;
+}
+
 export class Resolve {
+  /** The song whose "Find another copy" window is open. */
+  finding = $state<Missing | null>(null);
   items = $state<Troubled[]>([]);
   dismissed = $state<Dismissed[]>([]);
   changed = $state<Changed[]>([]);
@@ -363,13 +393,28 @@ export class Resolve {
 
   /** Plays the song from another copy from now on. */
   useCopy(t: Troubled, c: Choice) {
+    return this.#switch(t, `/api/metadata/resolve/${t.track_id}/copy`, { choice: c.id });
+  }
+
+  #switch(t: { track_id: number; title: string }, path: string, body: unknown) {
     return this.#act(async () => {
-      await post(`/api/metadata/resolve/${t.track_id}/copy`, { choice: c.id });
+      await post(path, body);
       bumpCover(t.track_id);
       this.undo.push(`${t.title} plays from another copy now`, () =>
         this.#undoDetails([t.track_id], `/api/metadata/resolve/${t.track_id}/copy/undo`),
       );
     });
+  }
+
+  /** Searches the sites for copies of a removed song. `query` left out: by
+   * its title and artist; a link is looked up by itself. Changes nothing. */
+  searchCopies(trackId: number, query?: string) {
+    return post<CopySearch>(`/api/metadata/resolve/${trackId}/search`, query == null ? {} : { query });
+  }
+
+  /** Plays the song from the copy the user picked in that search. */
+  pickCopy(t: Missing, lookup: number, c: Candidate) {
+    return this.#switch(t, `/api/metadata/resolve/${t.track_id}/pick`, { lookup_id: lookup, candidate: c.id });
   }
 
   /** Fine as they are: not shown again until it's about something else. */

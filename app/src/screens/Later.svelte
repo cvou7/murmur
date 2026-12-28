@@ -302,7 +302,7 @@
                 label={`Popular songs by ${i.title}`}
                 onArtist={(a, n) => view.openArtist({ ...a, name: n })}
                 onRelease={(k, t) => view.openRelease({ ...k, name: t })}
-                onPlaylist={(p) => view.openPlaylist(p)}
+                onPlaylist={(p, at) => view.openPlaylist(p, at)}
               />
             {/if}
           </section>
@@ -636,7 +636,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

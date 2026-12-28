@@ -15,8 +15,9 @@ const sources = Object.entries(
 
 /** Labels in menu code that are not menu items to look at, or that show their own mark. */
 const NOT_ITEMS = new Set([
-  // A toast button, not a menu item.
+  // Toast buttons, not menu items.
   "Undo",
+  "Cancel",
   // Radio sets show a check mark in the same place; their labels come from data.
   "Whole library",
   "System default",

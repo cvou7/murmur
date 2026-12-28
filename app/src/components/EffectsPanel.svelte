@@ -61,7 +61,7 @@
   {#if react}
     {@render toggle("React to music", react.enabled, "enabled")}
     <fieldset disabled={!react.enabled}>
-      <div class="tiles" class:still={!player.playing || !react.enabled} role="radiogroup" tabindex="-1" aria-label="How strong" onpointerleave={() => react.preview(null)}>
+      <div class="tiles" class:still={!(player.screen?.playing ?? player.playing) || !react.enabled} role="radiogroup" tabindex="-1" aria-label="How strong" onpointerleave={() => react.preview(null)}>
         {#each STRENGTHS as s (s.value)}
           <button
             class="tile {s.value}"
@@ -117,7 +117,8 @@
     max-height: calc(100% - var(--space-5) - var(--control-size) - var(--space-4));
     overflow-y: auto;
     padding: var(--space-3);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-float);

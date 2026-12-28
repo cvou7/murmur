@@ -80,7 +80,7 @@
   {#if lyrics && lyricCount}
     <section>
       {@render heading("Lyrics", "lyrics")}
-      <LyricResults query={view.query} {lyrics} limit={3} onArtist={(a, name) => view.openArtist({ ...a, name })} />
+      <LyricResults query={view.query} {lyrics} limit={3} onOpenPlaylist={(p, at) => view.openPlaylist(p, at)} onArtist={(a, name) => view.openArtist({ ...a, name })} />
     </section>
   {/if}
   {#if shown(artists)}

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import StickyGlass from "../components/StickyGlass.svelte";
+  import { useHighlights } from "../lib/highlights.svelte";
   import { menuAt } from "../lib/menuat";
   import Said from "../components/Said.svelte";
   import { keep, kept } from "../lib/keep";
-  import { progressive } from "../lib/progressive.svelte";
+  import { windowed } from "../lib/windowed.svelte";
   import { untrack } from "svelte";
   import { formatRelease } from "../lib/dates";
   import ColumnHead from "../components/ColumnHead.svelte";
@@ -50,6 +52,7 @@
   import { songMenu, trackSong } from "../lib/songmenu";
   import { libraryGo } from "../lib/goto";
   import { useArtists } from "../lib/artists.svelte";
+  import { artistPlaces } from "../lib/librarylists.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import RemoveSongsDialog from "../components/RemoveSongsDialog.svelte";
   import { carriesSongs, dragging, endSongDrag, startSongDrag } from "../lib/drag.svelte";
@@ -76,6 +79,7 @@
   const ratings = useRatings();
   // Null when neither Last.fm nor ListenBrainz is on: no \"Don't scrobble\" then.
   const privacy = usePrivacy();
+  const highlights = useHighlights();
   // Null when the battle module is off: no "Battle" in the song menu.
   const battles = useBattles();
   // Null when the listen-later module is off: no "Save for later" then.
@@ -97,12 +101,13 @@
 
   const id = $derived(view.playlist?.id ?? null);
 
-  // Opened from a folder's "Show in playlist": scroll to that song and light it up.
+  // Opened at a song ("Show in playlist", "In playlists"): scroll to it and light it up.
   $effect(() => {
     const want = view.focusTrack;
-    if (want == null || slot.state !== "done") return;
+    if (want == null || slot.state !== "done" || slot.data.id !== id) return;
     view.focusTrack = null;
-    void revealRow(document, `[data-track="${want}"]`, 3000);
+    const at = untrack(() => shown.findIndex((e) => e.track.id === want));
+    void (at < 0 ? Promise.resolve() : drawn.show(at)).then(() => revealRow(document, `[data-track="${want}"]`, 3000));
   });
 
   async function load(want: number, quiet: boolean) {
@@ -207,6 +212,7 @@
       sortedColumn(sort),
     ),
   );
+  const placeOf = artistPlaces(artistPages, () => sort?.key === "artist", () => entries);
   const ordered = $derived(
     sortBy(entries, sort, (e) => ({
       ...e.track,
@@ -216,13 +222,26 @@
       released: trackYears.of(e.track.id),
       source: sourceName(e.track.source),
       downloaded: hasFile(e.track),
+      place: placeOf(e.track),
     })),
   );
   /** What's shown: the order above, narrowed by the search. */
   const shown = $derived(
     q ? ordered.filter((e) => matches(q, [e.track.title, e.track.artist, e.track.album])) : ordered,
   );
-  const drawn = progressive(() => shown.length, () => id);
+  const drawn = windowed(() => shown.length, () => list);
+  // "Locate playing song": its row may not be in the page yet.
+  // svelte-ignore state_referenced_locally
+  let locateSeen = view.locating;
+  $effect(() => {
+    const n = view.locating;
+    if (n === locateSeen || !shown.length) return;
+    locateSeen = n;
+    untrack(() => {
+      const at = shown.findIndex((e) => player?.isCurrentSong(e.track));
+      if (at >= 0) void drawn.show(at);
+    });
+  });
   const order = $derived(shown.map((e) => e.entry_id));
   const selection = new Selection<number>();
   // Songs that left the playlist leave the selection.
@@ -257,6 +276,11 @@
    * Plays from that entry on, in the order shown (sorted, if it is). Play
    * and Shuffle also set shuffle; a double-click leaves it.
    */
+  function playHighlights() {
+    const ids = ordered.filter((e) => playable(e.track)).map((e) => e.track.id);
+    if (ids.length) void player?.playHighlights(ids);
+  }
+
   function playFrom(entryId: number | null, shuffle?: boolean) {
     if (!player) return;
     const list = ordered.filter((e) => playable(e.track) || (e.entry_id === entryId && e.track.source_url != null));
@@ -343,6 +367,7 @@
               { label: "Export as M3U…", run: doExport },
             ]
           : []),
+        ...(highlights && player && p && p.track_count > 0 ? [{ label: "Play only highlights", run: playHighlights }] : []),
         ...(p && privacy ? privacy.playlistItems(p.id) : []),
         ...(battles && p && p.track_count > 1
           ? [{ label: "Battle", run: () => void battles.askList(playlists, { playlist: p.id, name: p.name }) }]
@@ -438,6 +463,7 @@
     // Sorted or searched, rows can still go onto a playlist in the panel,
     // but not move within this one.
     if (reorderable) reorder.start(ids);
+    drawn.hold();
     startSongDrag(e, {
       kind: "tracks",
       ids: picked.map((x) => x.track.id),
@@ -514,6 +540,7 @@
   }
 
   function dragEnd() {
+    drawn.release();
     reorder.end();
     endSongDrag();
   }
@@ -595,6 +622,7 @@
     {:else if p}
       <MissingSongs playlist={p} {searchOn} />
       <div class="pinned">
+        <StickyGlass />
       <div class="actions">
         {#if player && entries.length}
           <button class="page-play" title="Play" aria-label={`Play ${name}`} onclick={() => playFrom(ordered[0]?.entry_id ?? null, false)}>
@@ -659,6 +687,7 @@
           class="list"
           aria-label={`${name} songs`}
           bind:this={list}
+          style={drawn.style}
           ondragover={listDragOver}
           ondragleave={(ev) => {
             if (!list?.contains(ev.relatedTarget as Node)) reorder.slot = null;
@@ -668,7 +697,8 @@
           {#if reorder.slot != null}
             <li class="drop" aria-hidden="true" style:transform={`translateY(calc(var(--row-height) * ${reorder.slot}${reorder.slot === shown.length ? " - var(--drop-line)" : ""}))`}></li>
           {/if}
-          {#each shown.slice(0, drawn.count) as e, i (e.entry_id)}
+          {#each shown.slice(drawn.start, drawn.end) as e, k (e.entry_id)}
+            {@const i = drawn.start + k}
             {@const t = e.track}
             {@const current = player?.isCurrentSong(t) ?? false}
             {@const st = status(t)}
@@ -864,7 +894,8 @@
     margin: 0 auto;
     padding: var(--space-2) var(--space-4);
     border-radius: var(--radius-pill);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     box-shadow: var(--shadow-float);
     font-size: var(--font-size-sm);
     color: var(--color-text);
@@ -906,7 +937,7 @@
     height: calc(min(var(--list-bottom) + var(--space-4), var(--screen-bottom) - var(--space-2)) - var(--box-top));
     border-radius: var(--radius-md);
     background: var(--color-surface-hover);
-    mix-blend-mode: screen;
+    mix-blend-mode: var(--glow-blend);
     pointer-events: none;
     z-index: 3;
     opacity: 0;
@@ -921,7 +952,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--color-surface);
+    background: var(--color-sticky);
   }
   .actions {
     display: flex;

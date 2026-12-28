@@ -61,9 +61,11 @@ Murmur is a desktop music player for the library you already have and for everyt
 ### Play
 
 - **Waveform seek bar**, gapless playback, a queue, media keys and a sleep timer.
-- **Lyrics that follow the song**, with romaji or an English translation for some languages. Write and time your own where there are none.
+- **Lyrics that follow the song**, with romaji for some and a translation into your own language. Write and time your own where there are none.
 - **Sound to taste**: 10-band equalizer, playback speed, crossfade and volume normalizing.
 - **Full screen** with effects that move with the music, and music videos.
+- **Highlights:** mark the best parts of a song and play just those.
+- **Make it yours** with themes, and move the parts of the window where you want them.
 
 <p align="center">
   <img src="docs/screenshots/full-screen-effects.webp" alt="The full screen view with its colors and waveform moving to the music" width="720">

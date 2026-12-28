@@ -1,8 +1,9 @@
 <script lang="ts">
+  import StickyGlass from "../components/StickyGlass.svelte";
   import { menuAt } from "../lib/menuat";
   import Said from "../components/Said.svelte";
   import { keep, kept } from "../lib/keep";
-  import { progressive } from "../lib/progressive.svelte";
+  import { windowed } from "../lib/windowed.svelte";
   import { formatRelease } from "../lib/dates";
   import ColumnHead from "../components/ColumnHead.svelte";
   import SortLabel from "../components/SortLabel.svelte";
@@ -46,6 +47,7 @@
   import { songMenu, trackSong } from "../lib/songmenu";
   import { libraryGo } from "../lib/goto";
   import { useArtists } from "../lib/artists.svelte";
+  import { artistPlaces } from "../lib/librarylists.svelte";
   import { endSongDrag, startSongDrag } from "../lib/drag.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import RemoveSongsDialog from "../components/RemoveSongsDialog.svelte";
@@ -145,13 +147,15 @@
     playlist: (pid: number) => playlists?.list.find((p) => p.id === pid)?.name ?? null,
     folder: (fid: number) => playlists?.folders.find((f) => f.id === fid)?.name ?? null,
   });
-  const playable = (t: Track) => hasFile(t) || t.source_url != null;
+  // A removed song is passed over, unless it's the very one asked for.
+  const playable = (t: Track) => (hasFile(t) || t.source_url != null) && !library.isGone(t);
 
   // Search and sort. The list's own order is the rules' sort.
   let findText = $state("");
   const sortKey = $derived(`auto:${id}`);
   const sort = $derived(id != null ? view.sortOf(sortKey) : null);
   const q = $derived(query(findText));
+  const placeOf = artistPlaces(artistPages, () => sort?.key === "artist", () => songs);
   const ordered = $derived(
     sortBy(songs, sort, (t) => ({
       ...t,
@@ -161,6 +165,7 @@
       released: trackYears.of(t.id),
       source: sourceName(t.source),
       downloaded: hasFile(t),
+      place: placeOf(t),
     })),
   );
   // In a narrow main panel the Plays and Added columns step aside, so titles
@@ -196,7 +201,20 @@
     ),
   );
   const shown = $derived(q ? ordered.filter((t) => matches(q, [t.title, t.artist, t.album])) : ordered);
-  const drawn = progressive(() => shown.length, () => id);
+  const drawn = windowed(() => shown.length, () => list);
+  let list: HTMLOListElement | undefined = $state();
+  // "Locate playing song": its row may not be in the page yet.
+  // svelte-ignore state_referenced_locally
+  let locateSeen = view.locating;
+  $effect(() => {
+    const n = view.locating;
+    if (n === locateSeen || !shown.length) return;
+    locateSeen = n;
+    untrack(() => {
+      const at = shown.findIndex((t) => player?.isCurrentSong(t));
+      if (at >= 0) void drawn.show(at);
+    });
+  });
   function setSort(s: Sort | null) {
     if (id != null) view.setSort(sortKey, s);
   }
@@ -214,6 +232,7 @@
   function rowDragStart(e: DragEvent, trackId: number) {
     const ts = picked(trackId);
     if (!ts.length) return;
+    drawn.hold();
     startSongDrag(e, { kind: "tracks", ids: ts.map((t) => t.id), label: ts.length === 1 ? ts[0].title : `${ts.length} songs` });
   }
 
@@ -240,7 +259,7 @@
    * double-click leaves it. */
   function playFrom(trackId: number | null, shuffle?: boolean) {
     if (!player) return;
-    const list = ordered.filter(playable);
+    const list = ordered.filter((t) => playable(t) || (shuffle === undefined && t.id === trackId && t.source_url != null));
     if (!list.length) return;
     if (shuffle !== undefined) player.setShuffle(shuffle);
     const start = shuffle
@@ -411,6 +430,7 @@
       <p class="error" role="alert"><Said text={slot.message} /></p>
     {:else if a}
       <div class="pinned">
+        <StickyGlass />
       <div class="actions">
         {#if player && songs.length > 0}
           <button class="play" title="Play" aria-label={`Play ${name}`} onclick={() => playFrom(ordered[0]?.id ?? null, false)}>
@@ -483,8 +503,9 @@
         {#if shown.length === 0}
           <p class="quiet nothing">Nothing in this list matches “{findText.trim()}”.</p>
         {/if}
-        <ol class="list" aria-label={`${name} songs`}>
-          {#each shown.slice(0, drawn.count) as t, i (t.id)}
+        <ol class="list" aria-label={`${name} songs`} bind:this={list} style={drawn.style}>
+          {#each shown.slice(drawn.start, drawn.end) as t, k (t.id)}
+            {@const i = drawn.start + k}
             {@const current = player?.isCurrentSong(t) ?? false}
             {@const st = status(t)}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -492,11 +513,15 @@
               class="row"
               style:grid-template-columns={cols}
               class:current
+              class:gone={library.isGone(t)}
               class:selected={selection.has(t.id)}
               aria-current={current ? "true" : undefined}
               draggable="true"
               ondragstart={(ev) => rowDragStart(ev, t.id)}
-              ondragend={endSongDrag}
+              ondragend={() => {
+                drawn.release();
+                endSongDrag();
+              }}
               data-row={i}
               onmousedown={(ev) => selection.sweep(ev, i, order)}
               onclick={(ev) => onRowItself(ev) && selection.click(ev, t.id, order)}
@@ -509,7 +534,11 @@
               <Cover trackId={t.id} size="xs" />
               <span class="text">
                 <span class="t" title={t.title}><LibraryTitle track={t} {view} /></span>
-                <span class="a" title={t.artist ?? ""}><LibraryArtists track={t} {view} /></span>
+                {#if library.isGone(t)}
+                  <span class="a" title={library.goneNote(t)}>{t.artist ? `${t.artist} · ` : ""}Removed</span>
+                {:else}
+                  <span class="a" title={t.artist ?? ""}><LibraryArtists track={t} {view} /></span>
+                {/if}
               </span>
               {#if col("album")}<span style:order={view.rank("playlist", "album")} class="dim" title={t.album ?? ""}><LibraryAlbum track={t} {view} /></span>{/if}
               {#if col("year")}<span style:order={view.rank("playlist", "year")} class="dim tabular">{formatRelease(trackYears.of(t.id))}</span>{/if}
@@ -592,6 +621,7 @@
     filter: blur(var(--page-blur));
     transform: scale(1.3);
     opacity: 0.45;
+    mask-image: var(--page-mask);
   }
   /* The play button, search and column heads stay put while the songs
      scroll under them, as on a playlist page. */
@@ -599,7 +629,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--color-surface);
+    background: var(--color-sticky);
   }
   .screen {
     flex: 1;
@@ -623,6 +653,7 @@
     position: absolute;
     inset: 0;
     background: var(--page-fade);
+    mask-image: var(--page-mask);
   }
   .unset {
     display: flex;
@@ -839,6 +870,9 @@
   }
   .num :global(svg) {
     vertical-align: middle;
+  }
+  .row.gone > :not(.icon-button) {
+    opacity: var(--gone-opacity);
   }
   .row.current .t,
   .row.current .num {

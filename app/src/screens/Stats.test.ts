@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import Shell from "../components/Shell.svelte";
 import { View } from "../lib/view.svelte";
 import { resetStatsView } from "../lib/statsview.svelte";
@@ -58,22 +58,18 @@ const some: Report = {
   first_play: now - 1,
 };
 
-/** A screen listed in the top bar's ⋯ menu, opening the menu to find it. */
-async function otherView(name: RegExp) {
-  // No ⋯ at all when every screen has its own icon.
-  await screen.findByRole("navigation", { name: "Views" });
-  const more = screen.queryByRole("button", { name: "Other views" });
-  if (more) await fireEvent.click(more);
-  return screen.queryByRole("menuitem", { name });
+/** A screen's icon in the top bar, or null. */
+async function topIcon(name: RegExp) {
+  return within(await screen.findByRole("navigation", { name: "Views" })).queryByRole("button", { name });
 }
 
 describe("stats screen", () => {
   it("is in the panel only with the stats module", async () => {
     render(Shell, { view: new View(), modules: ["stats"] });
-    expect(await otherView(/Stats/)).toBeTruthy();
+    expect(await topIcon(/Stats/)).toBeTruthy();
     cleanup();
     render(Shell, { view: new View(), modules: ["playback"] });
-    expect(await otherView(/Stats/)).toBeNull();
+    expect(await topIcon(/Stats/)).toBeNull();
   });
 
   it("says so when there's nothing yet, and offers no Wrapped", async () => {

@@ -55,6 +55,7 @@ export function trackRow(t: Track, credits: Credit[] = []): SearchResult {
     plays: null,
     track_number: null,
     local: true,
+    gone: t.source_gone,
   };
 }
 

@@ -35,6 +35,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - run: npm test
+        working-directory: extension
       # Lints design tokens, then builds the UI the shell embeds.
       - run: npm run build
       # The shell bundles the backend, so it has to exist before the shell compiles.

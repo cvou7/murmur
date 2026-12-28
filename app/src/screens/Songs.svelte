@@ -9,6 +9,7 @@
   import SortLabel from "../components/SortLabel.svelte";
   import { hasFile } from "../lib/track";
   import { onMount } from "svelte";
+  import { rowHeight as measureRow, rows as sizes } from "../lib/reorder.svelte";
   import { get } from "../lib/api";
   import { resultStatus, siteOf, sourceMark } from "../lib/search";
   import { matches, query, sortBy, sourceName, type Sort } from "../lib/find";
@@ -37,6 +38,7 @@
   import { songMenu, trackSong } from "../lib/songmenu";
   import { libraryGo } from "../lib/goto";
   import { useArtists } from "../lib/artists.svelte";
+  import { artistPlaces } from "../lib/librarylists.svelte";
   import ListSearch from "../components/ListSearch.svelte";
   import ListTools from "../components/ListTools.svelte";
   import { columnChoices, gridColumns, fitColumns, showing, sortedColumn, type ColumnId } from "../lib/columns";
@@ -80,11 +82,12 @@
   const later = useLater();
   // Null when the playlists module is off.
   const playlists = usePlaylists();
-  let { view, onPlaylist }: { view: View; onPlaylist?: (p: PlaylistRef) => void } = $props();
+  let { view, onPlaylist }: { view: View; onPlaylist?: (p: PlaylistRef, at?: number) => void } = $props();
 
   let findText = $state("");
   const sort = $derived(view.sortOf("songs"));
   const q = $derived(query(findText));
+  const placeOf = artistPlaces(artistPages, () => sort?.key === "artist", () => tracks);
   const ordered = $derived(
     sortBy(tracks, sort, (t) => ({
       ...t,
@@ -94,6 +97,7 @@
       released: trackYears.of(t.id),
       source: sourceName(t.source),
       downloaded: hasFile(t),
+      place: placeOf(t),
     })),
   );
   /** The list as shown: sorted, then narrowed by the search. */
@@ -297,8 +301,12 @@
     }
   }
 
+  $effect(() => {
+    void sizes.sized;
+    rowHeight = measureRow();
+  });
+
   onMount(() => {
-    rowHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 52;
     load();
   });
 </script>

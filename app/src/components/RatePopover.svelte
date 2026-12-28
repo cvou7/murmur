@@ -47,7 +47,8 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-float);

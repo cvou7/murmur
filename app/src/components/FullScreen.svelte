@@ -33,6 +33,8 @@
   import PickVideo from "./PickVideo.svelte";
   import EffectsPanel from "./EffectsPanel.svelte";
   import { useReact } from "../lib/react.svelte";
+  import { piecesIn, type PieceId } from "../lib/layout";
+  import { useLayout } from "../lib/layout.svelte";
   import type { ArtistKey, QueueItem, Track } from "../lib/types";
 
   const GLIDE_MS = 700;
@@ -76,7 +78,18 @@
   const oldArt = keptUnder(() => itemCover(player.current), () => player.fade);
   const artistPages = useArtists();
   const libraryCredits = $derived(artistPages?.queueCredits(cur) ?? []);
-  const lyrics = useLyrics();
+  // The user's layout: the lyrics on the other side or away, the
+  // song away while there are lyrics, and which corner buttons show.
+  const layout = useLayout();
+  const lyricsStore = useLyrics();
+  const lyrics = $derived(layout.isHidden("view.lyrics") ? null : lyricsStore);
+  const swapped = $derived(piecesIn(layout.current, "view")[0] === "view.lyrics");
+  function hasButton(id: PieceId): boolean {
+    if (id === "view.video") return cur != null && videoId != null;
+    if (id === "view.more") return cur != null;
+    // In the middle panel the effects are the React module's only: nothing fades there.
+    return react != null || !mini;
+  }
   const playlists = usePlaylists();
 
   // A song with an official music video gets a "Watch video" button
@@ -90,15 +103,19 @@
     const key = songKey;
     if (!videos || !key || !named) return;
     const item = untrack(() => cur)!;
+    const leave = new AbortController();
     const wait = setTimeout(() => {
-      videos.find(item).then(
+      videos.find(item, leave.signal).then(
         (video) => {
           if (video) found = { key, video };
         },
         () => {},
       );
     }, LOOK_AFTER_MS);
-    return () => clearTimeout(wait);
+    return () => {
+      clearTimeout(wait);
+      leave.abort();
+    };
   });
   const video = $derived(found && found.key === songKey ? found.video : null);
   const videoId = $derived(video?.id ?? null);
@@ -155,7 +172,7 @@
   // play it with its own sound: the song pauses, and going back plays it on
   // from where it was. The video is no part of the queue, so plays and
   // scrobbles stay the song's.
-  let watching = $state<{ uid: number; id: string; resume: boolean; fill: boolean } | null>(null);
+  let watching = $state<{ uid: number; id: string; resume: boolean; fill: boolean; shape?: number } | null>(null);
   /** Stays on for the next songs, until "Off (cover)" is picked. */
   let immersive = $state(false);
   let step = $state<Step>("loading");
@@ -432,7 +449,52 @@
   }}
 />
 
-<section class="full" bind:clientWidth={width} class:narrow={mini && width > 0 && width < NARROW} class:mini class:filling={watching?.fill && videoUp} class:idle aria-label={mini ? "Mini full view" : "Full screen"}>
+<!-- The buttons in the corner, in the user's order. -->
+{#snippet button(id: PieceId)}
+  {#if id === "view.video"}
+      <button
+        class="corner video-button"
+        class:on={way !== "cover"}
+        title="Music video"
+        aria-label="Music video"
+        aria-haspopup="menu"
+        onclick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          videoMenu(r.left, r.bottom);
+        }}
+      >
+        <Icon name="video" size="sm" />
+      </button>
+  {:else if id === "view.more"}
+      <button
+        class="corner song-more"
+        title="More for this song"
+        aria-label="More for this song"
+        aria-haspopup="menu"
+        onclick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          void openMenu(r.left, r.bottom);
+        }}
+      >
+        <Icon name="more" size="sm" filled />
+      </button>
+  {:else if id === "view.effects"}
+    <!-- Its own press doesn't count as a click outside the panel, so it can close it. -->
+    <button
+      class="corner effects"
+      title="Effects"
+      aria-label="Effects"
+      aria-haspopup="dialog"
+      aria-expanded={effectsOpen}
+      onpointerdown={(e) => e.stopPropagation()}
+      onclick={toggleEffects}
+    >
+      <Icon name="effects" size="sm" />
+    </button>
+  {/if}
+{/snippet}
+
+<section class="full" class:night={mini} style:--accent={player.accent} bind:clientWidth={width} class:narrow={mini && width > 0 && width < NARROW} class:mini class:filling={watching?.fill && videoUp} class:idle aria-label={mini ? "Mini full view" : "Full screen"}>
   {#if cur}
     {@const art = itemCover(cur)}
     <div class="backdrop" class:video={glowFrom != null} aria-hidden="true">
@@ -464,57 +526,16 @@
     </div>
   {/if}
   <div class="corners">
-  {#if helps.length && !noLyrics && !(inPlace && watching?.fill)}
+  {#if helps.length && lyrics && !noLyrics && !(inPlace && watching?.fill)}
     <div class="corner helps">
       {#each helps as h (h.label)}
-        <button class="help" class:needs={h.needs} class:busy={h.busy} aria-pressed={h.on} onclick={() => void h.toggle()}>{h.label}{#if h.busy} <Loading label="Translating the lyrics" />{/if}</button>
+        <button class="help" class:needs={h.needs} class:busy={h.busy} aria-pressed={h.on} onclick={() => void h.toggle()}>{h.label}{#if h.percent}, {h.percent}%{/if}{#if h.busy} <Loading label="Translating the lyrics" />{/if}</button>
       {/each}
     </div>
   {/if}
-    {#if cur && videoId}
-      <button
-        class="corner video-button"
-        class:on={way !== "cover"}
-        title="Music video"
-        aria-label="Music video"
-        aria-haspopup="menu"
-        onclick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          videoMenu(r.left, r.bottom);
-        }}
-      >
-        <Icon name="video" size="sm" />
-      </button>
-    {/if}
-    {#if cur}
-      <button
-        class="corner song-more"
-        title="More for this song"
-        aria-label="More for this song"
-        aria-haspopup="menu"
-        onclick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          void openMenu(r.left, r.bottom);
-        }}
-      >
-        <Icon name="more" size="sm" filled />
-      </button>
-    {/if}
-  <!-- In the middle panel the effects are the React module's only: nothing fades there. -->
-  {#if react || !mini}
-    <!-- Its own press doesn't count as a click outside the panel, so it can close it. -->
-    <button
-      class="corner effects"
-      title="Effects"
-      aria-label="Effects"
-      aria-haspopup="dialog"
-      aria-expanded={effectsOpen}
-      onpointerdown={(e) => e.stopPropagation()}
-      onclick={toggleEffects}
-    >
-      <Icon name="effects" size="sm" />
-    </button>
-  {/if}
+  {#each layout.show("viewButtons", hasButton, way !== "cover" ? "view.video" : null) as id (id)}
+    {@render button(id)}
+  {/each}
   {#if mini}
     <button class="corner" title="Close (Esc)" aria-label="Close mini full view" onclick={onClose}>
       <Icon name="close" size="sm" />
@@ -540,7 +561,7 @@
     <p class="step" role="status">{STEP_SAYS[step]}</p>
   {/if}
   {#if cur}
-    <div class="stage" class:with-side={side} class:watching={inPlace} class:immersed={behind}>
+    <div class="stage" class:with-side={side} class:swapped class:solo={side && !inPlace && !behind && layout.isHidden("view.song")} class:watching={inPlace} class:immersed={behind}>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="song" bind:this={song} oncontextmenu={contextMenu}>
         {#if watching && videos}
@@ -548,17 +569,17 @@
             <VideoView {videos} videoId={watching.id} {player} onClose={backToSong} onPlaying={(p) => (videoPlaying = p)} fill={watching.fill} onShown={takeOver} onFailed={() => {
                 videoFailed = true;
                 close();
-              }} item={cur} onClock={(c) => (videoClock = c)} onFollow={(f) => (videoFollow = f)} onElement={(el) => (placedVideo = el)} />
+              }} item={cur} onClock={(c) => (videoClock = c)} onFollow={(f) => (videoFollow = f)} onElement={(el) => (placedVideo = el)} onShape={(r) => watching && (watching.shape = r)} />
           {/key}
         {/if}
         {#if !inPlace && !behind}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="art" draggable={playlists ? "true" : undefined} ondragstart={(e) => startItemDrag(e, cur)} ondragend={endSongDrag}>
-            <Cover src={itemCover(cur)} size="fill" pulse roomy blend={player.fade} />
+            <Cover src={itemCover(cur)} size="fill" pulse roomy blend={player.fade} look={player.coverLook()} />
           </div>
         {/if}
         {#key cur.uid}
-          <div class="names" class:blend-in={player.fade > 0} style:--blend={`${player.fade / 2}s`}>
+          <div class="names" class:blend-in={player.fade > 0} style:--blend={`${player.fade / 2}s`} style:--ratio={inPlace ? watching?.shape : null}>
             <h1 class="title" title={cur.title ?? ""}>
               {#if onTitle && cur.title}
                 <button class="title-link" onclick={() => openTitle(cur)}>{cur.title}</button>
@@ -755,6 +776,23 @@
   .stage.with-side {
     grid-template-columns: var(--full-art) minmax(0, var(--full-lyrics-width));
   }
+  /* The lyrics on the left, the song on the right. */
+  .full:not(.narrow) .stage.with-side.swapped {
+    grid-template-columns: minmax(0, var(--full-lyrics-width)) var(--full-art);
+  }
+  .full:not(.narrow) .stage.watching.with-side.swapped {
+    grid-template-columns: minmax(0, var(--full-lyrics-width)) minmax(0, var(--full-video-side));
+  }
+  .swapped .lyrics {
+    order: -1;
+  }
+  /* Only the lyrics. */
+  .full .stage.with-side.solo {
+    grid-template-columns: minmax(0, var(--full-lyrics-width));
+  }
+  .stage.solo .song {
+    display: none;
+  }
   .song {
     width: var(--full-art);
     display: flex;
@@ -780,6 +818,12 @@
   .watching .song {
     width: var(--full-video);
     gap: var(--space-5);
+  }
+  /* A 4:3 or upright video is narrower than its column: the names keep to the
+     picture's edges, at the same width as VideoView gives it. */
+  .stage.watching .names {
+    width: min(100%, calc(var(--full-video) * 9 / 16 * var(--ratio, 16 / 9)));
+    align-self: center;
   }
   /* The rounding and the shadow belong to the cover itself, so they shrink and swell with it
      (the React module). The frame around it draws nothing, and the cover always keeps the

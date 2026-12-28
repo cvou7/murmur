@@ -622,6 +622,7 @@
     grid-template-rows: minmax(0, 1fr);
     place-items: center;
     background: var(--color-overlay);
+    backdrop-filter: var(--overlay-filter);
   }
   .dialog {
     display: flex;
@@ -629,7 +630,7 @@
     width: min(var(--lookup-width), calc(100% - var(--space-8)));
     height: min(var(--lookup-width), calc(100% - var(--space-8)));
     padding: var(--space-6);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-float);

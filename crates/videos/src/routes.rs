@@ -238,10 +238,19 @@ async fn timing(
     }
 }
 
-/// `GET /waveform/{token}`: the open video's own waveform.
+/// `GET /waveform/{token}`: the open video's own sound, measured: its waveform,
+/// and what React to music follows.
 async fn waveform(State(v): State<Videos>, Path(token): Path<String>) -> Response {
     match v.waveform(&token).await {
-        Ok(Some(peaks)) => Json(json!({ "peaks": peaks })).into_response(),
+        Ok(Some(m)) => Json(json!({
+            "duration": m.duration,
+            "loudness": m.loudness,
+            "peaks": m.peaks,
+            "bass": m.bass,
+            "treble": m.treble,
+            "mid": m.mid,
+        }))
+        .into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "that video is closed"),
         Err(e) => {
             tracing::warn!("videos: {e:#}");

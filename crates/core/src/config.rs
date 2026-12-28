@@ -77,6 +77,9 @@ react = true
 # Equalizer, playback speed and your own loudness target. All off until you
 # turn them on in Settings.
 sound = true
+# Highlights: mark the parts of a song you like (Shift+drag on the seek bar); it then
+# plays from there. Your files are never touched.
+highlights = true
 # Playlists made of rules ("in no playlist", "rated 8 or more") that keep themselves up to
 # date. Reads ratings, plays and playlists when those modules are on.
 autoplaylists = true
@@ -86,6 +89,9 @@ videos = true
 # Ctrl+K: find or do anything from the keyboard (songs, playlists, pages, actions).
 # Off, Ctrl+K goes to the search box.
 palette = true
+# Edit layout: move, hide, dock and float the parts of the window, and keep layouts to
+# switch between (Settings, Appearance). Off, the window keeps its default layout.
+layout = true
 # The Stats page and the yearly Wrapped, from your play log and ratings.
 stats = true
 # Producers, writers and engineers of a song, in Now Playing and Song info: from your files,

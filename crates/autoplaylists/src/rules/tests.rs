@@ -472,3 +472,38 @@ fn a_rule_about_a_module_that_is_off_is_unavailable() {
     // Rules that need nothing else still work.
     assert!(evaluate(&db.conn(), &all(vec![text("title", "contains", "x")]), NOW).is_ok());
 }
+
+#[test]
+fn sorting_by_artist_keeps_an_album_together_in_track_order() {
+    let l = Lib::new();
+    let two = l.song("two", "A, Guest", Some("tides"), 100.0);
+    let one = l.song("one", "A", Some("tides"), 100.0);
+    let other = l.song("other", "A", Some("zoo"), 100.0);
+    let b = l.song("b", "B", None, 100.0);
+    let order = ArtistOrderSlot::default();
+    order.provide(move |_| {
+        let at = |artist: &str, album: &str, at| Place {
+            artist: artist.into(),
+            album: album.into(),
+            group: 0,
+            at,
+        };
+        Ok(HashMap::from([
+            (one, at("A", "tides", 0)),
+            (two, at("A", "tides", 1)),
+            (other, at("A", "zoo", 0)),
+            (b, at("B", "b", 0)),
+        ]))
+    });
+    let mut spec = all(vec![]);
+    spec.sort = SortKey::Artist;
+    spec.limit = Some(10);
+    let run = |spec: &Spec| -> Vec<String> {
+        let found = evaluate_in(&l.db.conn(), spec, NOW, &order).unwrap();
+        found.into_iter().map(|t| t.title).collect()
+    };
+    assert_eq!(run(&spec), ["one", "two", "other", "b"]);
+    // The artists turn round; each album still reads in order.
+    spec.descending = true;
+    assert_eq!(run(&spec), ["b", "one", "two", "other"]);
+}

@@ -79,6 +79,8 @@ struct Standby {
     /// `None` while mpv is still starting.
     mpv: Option<Arc<Mpv>>,
     entry: i64,
+    /// Where it was opened to start.
+    start: f64,
     ready: bool,
     duration: Option<f64>,
     opened: Instant,
@@ -151,7 +153,7 @@ impl Engine {
         if st.fade.active() {
             return;
         }
-        let secs = st.sound.crossfade;
+        let secs = self.fade_secs(st);
         let Some((current, next)) = fade_pair(st, secs) else {
             drop_standby(st);
             return;
@@ -187,7 +189,10 @@ impl Engine {
         let Some(duration) = st.duration else {
             return;
         };
-        let left = (duration - st.position) / st.sound.speed;
+        // A song cut off at its highlight fades out there.
+        let cut = self.cut_short(st);
+        let end = cut.map_or(duration, |c| c.0);
+        let left = (end - st.position) / st.sound.speed;
         let looks_ahead = st
             .queue
             .current()
@@ -197,6 +202,8 @@ impl Engine {
         } else {
             SHORTEST
         };
+        // Never more than half of a short part.
+        let secs = cut.map_or(secs, |c| secs.min(c.1 / (2.0 * st.sound.speed)));
         let secs = secs.max(shortest + 0.5);
         match &st.fade.standby {
             None => {
@@ -213,7 +220,7 @@ impl Engine {
             }
             Some(s) => {
                 if s.ready && left <= secs && left >= shortest {
-                    if self.runs_on(st, next) {
+                    if cut.is_none() && self.runs_on(st, next) {
                         st.fade.skip = Some((current, next));
                         drop_standby(st);
                     } else {
@@ -238,6 +245,7 @@ impl Engine {
             generation,
             mpv: None,
             entry: 0,
+            start: 0.0,
             ready: false,
             duration: None,
             opened: Instant::now(),
@@ -346,8 +354,9 @@ impl Engine {
             return;
         };
         let item = st.queue.items().iter().find(|i| i.uid == uid).cloned();
+        let from = item.as_ref().map_or(0.0, |i| self.start_of(st, i));
         let entry = match (&mpv, item) {
-            (Some(mpv), Some(item)) => match self.source(st, &item, found.as_deref(), 0.0) {
+            (Some(mpv), Some(item)) => match self.source(st, &item, found.as_deref(), from) {
                 Ok((target, options)) => match mpv.set("pause", json!(true)).await {
                     Ok(()) => mpv.load(&target, false, &options).await.ok(),
                     Err(_) => None,
@@ -360,6 +369,7 @@ impl Engine {
             (Some(entry), Some(s)) => {
                 s.mpv = mpv;
                 s.entry = entry;
+                s.start = from;
             }
             _ => {
                 if let Some(mpv) = mpv {
@@ -407,7 +417,7 @@ impl Engine {
         let (Some(incoming), Some(outgoing)) = (standby.mpv, st.mpv.clone()) else {
             return;
         };
-        let secs = st.sound.crossfade;
+        let secs = self.fade_secs(st);
         if standby.duration.is_some_and(|d| d < 2.0 * secs) {
             st.fade.skip = Some((standby.after, standby.uid));
             quit(incoming);
@@ -446,7 +456,8 @@ impl Engine {
         st.picked = None;
         st.loaded = Some(standby.entry);
         st.preloaded = None;
-        st.position = 0.0;
+        st.position = standby.start;
+        self.follow_from(st, standby.start);
         st.duration = standby
             .duration
             .or_else(|| st.queue.current().and_then(|i| i.duration));
@@ -532,6 +543,11 @@ impl Engine {
             tracing::warn!("couldn't preload the next song: {e}");
         }
         Ok(())
+    }
+
+    /// Forgets the standby, so it's opened again.
+    pub(super) fn drop_waiting(&self, st: &mut State) {
+        drop_standby(st);
     }
 
     /// Stops the song going out, if there is one, and forgets the standby:

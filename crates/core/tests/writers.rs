@@ -67,6 +67,10 @@ const ALLOWED: &[(&str, &str)] = &[
         "save: that temporary file, in the system's temp folder, create_new so nothing is overwritten",
     ),
     (
+        "crates/subsonic/src/media.rs",
+        "songs with no file, fetched for a phone app, in their own phone-streams folder in Murmur's data folder; library files are only opened for reading",
+    ),
+    (
         "app/src-tauri/src/lib.rs",
         "renames the web view's own storage folder after the app rename; nothing of the user's",
     ),

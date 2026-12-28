@@ -173,7 +173,7 @@
             keepSite
             onArtist={searchOn ? (a, n) => view.openArtist({ ...a, name: n }) : undefined}
             onRelease={searchOn ? (k, t) => view.openRelease({ ...k, name: t }) : undefined}
-            onPlaylist={(p) => view.openPlaylist(p)}
+            onPlaylist={(p, at) => view.openPlaylist(p, at)}
             extra={(rs) => [{ label: rs.length > 1 ? "Delete plays" : "Delete play", run: () => removeRows(rs) }]}
             onDelete={removeRows}
             group={{ selection, rows: allRows, keys: allKeys, start: day.start }}

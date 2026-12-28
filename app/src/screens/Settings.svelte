@@ -2,12 +2,14 @@
   import Said from "../components/Said.svelte";
   import { formatDateTime } from "../lib/dates";
   import Switch from "../components/Switch.svelte";
-  // Settings of the modules that are on, in four groups: playback,
-  // library, sharing and backup.
-  import { onMount } from "svelte";
+  // Settings of the modules that are on: a list of sections on the left, one
+  // shown at a time, and a search that reads across all of them.
+  import { onMount, untrack } from "svelte";
+  import { searchSettings } from "../lib/settingssearch";
   import { get, post, put } from "../lib/api";
   import { isTauri } from "@tauri-apps/api/core";
   import { useLibrary } from "../lib/library.svelte";
+  import { useSound } from "../lib/sound.svelte";
   import type { OnAdd, OutputDevices } from "../lib/types";
   import { usePlayer } from "../lib/player.svelte";
   import { ApiError } from "../lib/api";
@@ -17,10 +19,14 @@
   import LyricsSettings from "../components/LyricsSettings.svelte";
   import SongCreditsSettings from "../components/SongCreditsSettings.svelte";
   import DiscordSettings from "../components/DiscordSettings.svelte";
+  import ExtensionSettings from "../components/ExtensionSettings.svelte";
+  import SubsonicSettings from "../components/SubsonicSettings.svelte";
   import ReactSettings from "../components/ReactSettings.svelte";
   import SoundSettings from "../components/SoundSettings.svelte";
+  import HighlightsSettings from "../components/HighlightsSettings.svelte";
   import BackupSettings from "../components/BackupSettings.svelte";
   import { startTour } from "../lib/tour.svelte";
+  import AppearanceSettings from "../components/AppearanceSettings.svelte";
   import AboutSettings from "../components/AboutSettings.svelte";
   import RowMenu, { divider, type MenuEntry } from "../components/RowMenu.svelte";
   import type { View } from "../lib/view.svelte";
@@ -38,11 +44,15 @@
     lyricsOn = false,
     songCreditsOn = false,
     discordOn = false,
+    extensionOn = false,
+    subsonicOn = false,
     reactOn = false,
     backupOn = false,
     duplicatesOn = false,
-  }: { view: View; playbackOn?: boolean; searchOn?: boolean; libraryOn?: boolean; organizeOn?: boolean; musicbeeOn?: boolean; lastfmOn?: boolean; listenbrainzOn?: boolean; lyricsOn?: boolean; songCreditsOn?: boolean; discordOn?: boolean; reactOn?: boolean; backupOn?: boolean; duplicatesOn?: boolean } = $props();
+    onLayout,
+  }: { view: View; playbackOn?: boolean; searchOn?: boolean; libraryOn?: boolean; organizeOn?: boolean; musicbeeOn?: boolean; lastfmOn?: boolean; listenbrainzOn?: boolean; lyricsOn?: boolean; songCreditsOn?: boolean; discordOn?: boolean; extensionOn?: boolean; subsonicOn?: boolean; reactOn?: boolean; backupOn?: boolean; duplicatesOn?: boolean; /** Starts editing the layout; absent with that module off. */ onLayout?: () => void } = $props();
   const library = useLibrary();
+  const soundOn = useSound() != null;
 
   interface ScanReport {
     found: number;
@@ -237,77 +247,105 @@
     onAddMenu = { x: r.left, y: r.bottom };
   }
 
-  const playbackGroup = $derived(playbackOn || lyricsOn || songCreditsOn || reactOn);
-  const libraryGroup = $derived(libraryOn || duplicatesOn || musicbeeOn || library.downloadsOn);
-  const sharingGroup = $derived(lastfmOn || listenbrainzOn || discordOn);
-
-  // Jump links: the groups on this page, in order.
-  const groups = $derived(
+  // The sections in the list: only those with something in them.
+  const sections = $derived(
     [
-      { id: "settings-playback", label: "Playback", on: playbackGroup },
-      { id: "settings-library", label: "Library", on: libraryGroup },
-      { id: "settings-sharing", label: "Sharing", on: sharingGroup },
-      { id: "settings-appearance", label: "Appearance", on: true },
-      { id: "settings-backup", label: "Backup", on: backupOn },
-    ].filter((g) => g.on),
+      { id: "playback", label: "Playback", on: playbackOn },
+      { id: "appearance", label: "Appearance", on: true },
+      { id: "lyrics", label: "Lyrics", on: lyricsOn || songCreditsOn },
+      { id: "react", label: "React to music", on: reactOn },
+      { id: "library", label: "Library", on: libraryOn || duplicatesOn || musicbeeOn || library.downloadsOn },
+      { id: "accounts", label: "Accounts", on: lastfmOn || listenbrainzOn || discordOn },
+      { id: "devices", label: "Devices", on: subsonicOn || extensionOn },
+      { id: "backup", label: "Backup and about", on: true },
+    ].filter((x) => x.on),
   );
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const current = $derived(sections.find((x) => x.id === view.settingsSection) ?? sections[0]);
 
-  const TABS = [
-    { all: true, label: "All views" },
-    { all: false, label: "Main views" },
-  ] as const;
-  const tabsName = $derived(TABS.find((t) => t.all === view.allTabs)?.label ?? "All views");
-  let tabsMenu = $state<{ x: number; y: number } | null>(null);
-  const tabsItems = $derived<MenuEntry[]>(
-    TABS.map((t) => ({ label: t.label, checked: t.all === view.allTabs, run: () => view.setAllTabs(t.all) })),
-  );
-  function openTabs(e: MouseEvent) {
+  // Settings sits between the side panels, so its room depends on them and on
+  // the window: the list narrows, and then gives way to a menu above the page.
+  const NARROW_BELOW = 860;
+  const STACKED_BELOW = 500;
+  let width = $state(0);
+  const narrow = $derived(width > 0 && width < NARROW_BELOW);
+  const stacked = $derived(width > 0 && width < STACKED_BELOW);
+  let sectionMenu = $state<{ x: number; y: number } | null>(null);
+  const sectionItems = $derived<MenuEntry[]>(sections.map((x) => ({ label: x.label, checked: x.id === current.id, run: () => choose(x.id) })));
+  function openSections(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    tabsMenu = { x: r.left, y: r.bottom };
+    sectionMenu = { x: r.left, y: r.bottom };
   }
 
-  const CORNERS = [
-    { value: "sharp", label: "Sharp" },
-    { value: "rounded", label: "Rounded" },
-    { value: "rounder", label: "Rounder" },
-  ] as const;
-  const cornersName = $derived(CORNERS.find((c) => c.value === view.corners)?.label ?? "Rounded");
-  let cornersMenu = $state<{ x: number; y: number } | null>(null);
-  const cornersItems = $derived<MenuEntry[]>(
-    CORNERS.map((c) => ({ label: c.label, checked: c.value === view.corners, run: () => view.setCorners(c.value) })),
-  );
-  function openCorners(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    cornersMenu = { x: r.left, y: r.bottom };
+  let query = $state("");
+  let found = $state<Set<string> | null>(null);
+  let pages = $state<HTMLElement>();
+  const searching = $derived(query.trim() !== "");
+  $effect(() => {
+    if (!pages) return;
+    const search = searchSettings(pages, query, (ids) => (found = ids));
+    return () => search.stop();
+  });
+  function choose(id: string) {
+    query = "";
+    view.settingsSection = id;
+    if (pages) pages.scrollTop = 0;
   }
+  // The player bar's sound button: the sound settings are in Playback.
+  untrack(() => {
+    if (view.showSound) view.settingsSection = "playback";
+  });
+
 </script>
 
-<div data-scroll class="screen settings">
-  <h1>Settings</h1>
-  <nav class="jump" aria-label="Settings groups">
-    {#each groups as g (g.id)}
-      <button onclick={() => jump(g.id)}>{g.label}</button>
-    {/each}
-  </nav>
+<div class="screen settings" class:narrow class:stacked bind:clientWidth={width}>
+  <aside>
+    <h1>Settings</h1>
+    <input
+      class="find"
+      type="search"
+      placeholder="Search settings"
+      aria-label="Search settings"
+      spellcheck="false"
+      bind:value={query}
+      onkeydown={(e) => {
+        if (e.key !== "Escape" || !query) return;
+        e.preventDefault();
+        query = "";
+      }}
+    />
+    {#if stacked}
+      <button class="section-pick" aria-haspopup="menu" aria-label={`Section: ${current.label}`} onclick={openSections}>
+        <span>{searching ? "Results" : current.label}</span>
+        <span aria-hidden="true">⌄</span>
+      </button>
+    {:else}
+      <nav aria-label="Settings sections">
+        {#each sections as x (x.id)}
+          <button
+            class:on={!searching && current.id === x.id}
+            class:dim={searching && !found?.has(x.id)}
+            aria-current={!searching && current.id === x.id ? "page" : undefined}
+            onclick={() => choose(x.id)}>{x.label}</button
+          >
+        {/each}
+      </nav>
+    {/if}
+  </aside>
 
-  {#if playbackGroup}
-    <div class="group" id="settings-playback">
-      <h2>Playback</h2>
+  <div data-scroll class="panes" class:searching bind:this={pages}>
+    {#if searching && found && found.size === 0}
+      <p class="none" role="status">No settings match “{query.trim()}”.</p>
+    {/if}
   {#if playbackOn}
+    <div class="pane" data-section="playback" data-name="Playback" hidden={searching ? !found?.has("playback") : current.id !== "playback"}>
+      <h2>Playback</h2>
     <section aria-labelledby="player-heading">
-      <h3 id="player-heading">Player</h3>
-      <div class="toggle-row">
-        <Switch checked={view.wideWaveform} onchange={(on) => view.setWideWaveform(on)}>
-          <span class="label">Full-width waveform</span>
-          <span class="detail">A detailed waveform above the player bar. Click or drag it to seek.</span>
-        </Switch>
-      </div>
+      <h3 id="player-heading" class="twin">Player</h3>
       {#if searchOn && autoplay != null}
         <div class="toggle-row">
           <Switch checked={autoplay} onchange={(on) => void setAutoplay(on)}>
-            <span class="label">Autoplay</span>
-            <span class="detail">When your songs run out, similar ones keep playing from YouTube Music and SoundCloud. Nothing is added to your library or downloaded.</span>
+            <span class="label" data-words="similar songs">Autoplay</span>
+            <span class="detail">When your songs run out, similar ones play from YouTube Music and SoundCloud.</span>
           </Switch>
         </div>
         {#if autoplayError}<p class="error" role="alert"><Said text={autoplayError} /></p>{/if}
@@ -321,24 +359,10 @@
           </Switch>
         </div>
       {/if}
-      {#if searchOn}
-        <div class="toggle-row">
-          <Switch checked={view.waveComments} onchange={(on) => view.setWaveComments(on)}>
-            <span class="label">SoundCloud comments on the waveform</span>
-            <span class="detail">Timed comments show along the full-width waveform. Point at one to read it, click it to play from there.</span>
-          </Switch>
-        </div>
-      {/if}
-      <div class="toggle-row">
-        <Switch checked={view.bassStrip} onchange={(on) => view.setBassStrip(on)}>
-          <span class="label">Bass visualizer</span>
-          <span class="detail">A line in the cover's colour that vibrates with the song's bass, in its own strip. It stays still if your system asks for less motion.</span>
-        </Switch>
-      </div>
       {#if player}
         <div class="setting">
-          <span class="label">Output device</span>
-          <span class="detail">Where Murmur plays. System default follows your computer's sound output.</span>
+          <span class="label" data-words="speakers headphones">Output device</span>
+          <span class="detail">Where Murmur plays.</span>
           {#if devices}
             {@const current = devices.missing ? "System default" : (devices.devices.find((d) => d.name === devices?.chosen)?.description ?? "System default")}
             <button
@@ -362,11 +386,51 @@
         </div>
       {/if}
     </section>
-  {/if}
       <SoundSettings {view} />
-      {#if reactOn}
-        <ReactSettings others={!view.bassOnly} onOthers={(on) => view.setBassOnly(!on)} />
+      <HighlightsSettings />
+    </div>
+  {/if}
+    <div class="pane" data-section="appearance" data-name="Appearance" hidden={searching ? !found?.has("appearance") : current.id !== "appearance"}>
+      <h2>Appearance</h2>
+      <AppearanceSettings {view} {playbackOn} {soundOn} />
+      <section aria-labelledby="around-heading">
+        <h3 id="around-heading">Around the player</h3>
+    {#if playbackOn}
+        <div class="toggle-row">
+          <Switch checked={view.wideWaveform} onchange={(on) => view.setWideWaveform(on)}>
+            <span class="label">Full-width waveform</span>
+            <span class="detail">Above the player bar. Click or drag it to seek.</span>
+          </Switch>
+        </div>
+      {#if searchOn && playbackOn}
+        <div class="toggle-row">
+          <Switch checked={view.waveComments} onchange={(on) => view.setWaveComments(on)}>
+            <span class="label">SoundCloud comments on the waveform</span>
+            <span class="detail">Timed comments along the full-width waveform. Click one to play from there.</span>
+          </Switch>
+        </div>
       {/if}
+        <div class="toggle-row">
+          <Switch checked={view.bassStrip} onchange={(on) => view.setBassStrip(on)}>
+            <span class="label">Bass visualizer</span>
+            <span class="detail">A line that moves with the bass, in the cover's color.</span>
+          </Switch>
+        </div>
+    {/if}
+    {#if onLayout}
+        <div class="setting">
+          <span class="label" id="layout-heading">Layout</span>
+          <span class="detail">Move or hide the panels, buttons and cards, and keep layouts to switch between.</span>
+          <div class="actions">
+            <button class="ghost" onclick={onLayout}>Edit layout…</button>
+          </div>
+        </div>
+    {/if}
+      </section>
+    </div>
+  {#if lyricsOn || songCreditsOn}
+    <div class="pane" data-section="lyrics" data-name="Lyrics" hidden={searching ? !found?.has("lyrics") : current.id !== "lyrics"}>
+      <h2>Lyrics</h2>
       {#if lyricsOn}
         <LyricsSettings />
       {/if}
@@ -375,14 +439,19 @@
       {/if}
     </div>
   {/if}
-
-  {#if libraryGroup}
-    <div class="group" id="settings-library">
+  {#if reactOn}
+    <div class="pane" data-section="react" data-name="React to music" hidden={searching ? !found?.has("react") : current.id !== "react"}>
+      <h2>React to music</h2>
+      <ReactSettings others={!view.bassOnly} onOthers={(on) => view.setBassOnly(!on)} />
+    </div>
+  {/if}
+  {#if libraryOn || duplicatesOn || musicbeeOn || library.downloadsOn}
+    <div class="pane" data-section="library" data-name="Library" hidden={searching ? !found?.has("library") : current.id !== "library"}>
       <h2>Library</h2>
   {#if libraryOn}
     <section aria-labelledby="library-heading">
       <h3 id="library-heading">Library folders</h3>
-      <p class="hint">Music in these folders shows up in Songs, and changes are picked up while Murmur runs. Murmur only changes files it downloaded, or when you ask it to{#if organizeOn}, as with Organize files{/if}. Removing a folder here deletes nothing.</p>
+      <p class="hint">Music in these folders shows up in Songs, and changes are picked up while Murmur runs. Murmur only changes files it downloaded, or when you ask it to{#if organizeOn}, as with Organize files{/if}.</p>
       {#if folders}
         <ul class="entries folders">
           {#each folders.folders as f (f)}
@@ -473,10 +542,9 @@
 
     </div>
   {/if}
-
-  {#if sharingGroup}
-    <div class="group" id="settings-sharing">
-      <h2>Sharing</h2>
+  {#if lastfmOn || listenbrainzOn || discordOn}
+    <div class="pane" data-section="accounts" data-name="Accounts" hidden={searching ? !found?.has("accounts") : current.id !== "accounts"}>
+      <h2>Accounts</h2>
       {#if listenbrainzOn}
         <ScrobbleSettings {view} service="listenbrainz" importOn={true} />
       {/if}
@@ -492,38 +560,22 @@
       {/if}
     </div>
   {/if}
-
-  <div class="group" id="settings-appearance">
-    <h2>Appearance</h2>
-    <section aria-labelledby="corners-heading">
-      <div class="setting">
-        <span class="label" id="corners-heading">Corners</span>
-        <span class="detail">How rounded covers, rows, panels and buttons are.</span>
-        <button class="pick" aria-haspopup="menu" aria-label={`Corners: ${cornersName}`} onclick={openCorners}>
-          <span class="current">{cornersName}</span>
-          <span class="chev" aria-hidden="true">⌄</span>
-        </button>
-      </div>
-    </section>
-    <section aria-labelledby="tabs-heading">
-      <div class="setting">
-        <span class="label" id="tabs-heading">Top bar</span>
-        <span class="detail">Which views have their own button at the top. The others are in the ⋯ menu, and a narrow window always keeps it.</span>
-        <button class="pick" aria-haspopup="menu" aria-label={`Top bar: ${tabsName}`} onclick={openTabs}>
-          <span class="current">{tabsName}</span>
-          <span class="chev" aria-hidden="true">⌄</span>
-        </button>
-      </div>
-    </section>
-  </div>
-
-  {#if backupOn}
-    <div class="group" id="settings-backup">
-      <BackupSettings />
+  {#if subsonicOn || extensionOn}
+    <div class="pane" data-section="devices" data-name="Devices" hidden={searching ? !found?.has("devices") : current.id !== "devices"}>
+      <h2>Devices</h2>
+      {#if subsonicOn}
+        <SubsonicSettings />
+      {/if}
+      {#if extensionOn}
+        <ExtensionSettings />
+      {/if}
     </div>
   {/if}
-
-  <div class="group">
+    <div class="pane" data-section="backup" data-name="Backup and about" hidden={searching ? !found?.has("backup") : current.id !== "backup"}>
+      <h2>Backup and about</h2>
+      {#if backupOn}
+        <BackupSettings />
+      {/if}
     <section aria-labelledby="tour-heading">
       <h3 id="tour-heading">Tour</h3>
       <p class="hint">A short walk through the main parts of Murmur.</p>
@@ -531,16 +583,13 @@
         <button class="ghost" onclick={startTour}>Show the tour</button>
       </div>
     </section>
+      <AboutSettings />
+    </div>
   </div>
-
-  <AboutSettings />
 </div>
 
-{#if tabsMenu}
-  <RowMenu x={tabsMenu.x} y={tabsMenu.y} items={tabsItems} onClose={() => (tabsMenu = null)} />
-{/if}
-{#if cornersMenu}
-  <RowMenu x={cornersMenu.x} y={cornersMenu.y} items={cornersItems} onClose={() => (cornersMenu = null)} />
+{#if sectionMenu}
+  <RowMenu x={sectionMenu.x} y={sectionMenu.y} items={sectionItems} onClose={() => (sectionMenu = null)} />
 {/if}
 {#if deviceMenu}
   <RowMenu x={deviceMenu.x} y={deviceMenu.y} items={deviceItems} onClose={() => (deviceMenu = null)} />
@@ -555,31 +604,113 @@
   .screen {
     flex: 1;
     min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  aside {
+    flex: none;
+    width: var(--settings-list-width);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
     overflow-y: auto;
-    padding: var(--space-6);
+    padding: var(--space-6) var(--space-5);
+    border-right: var(--border-width) solid var(--color-border);
   }
   h1 {
-    margin: 0 0 var(--space-6);
+    margin: 0;
+    padding: 0 var(--space-4);
     font-size: var(--font-size-xxl);
     font-weight: var(--font-weight-heavy);
     line-height: var(--line-height-tight);
   }
-  .jump {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin: calc(-1 * var(--space-3)) 0 var(--space-6);
-  }
-  .jump button {
-    height: var(--pill-height);
+  .find {
+    flex: none;
+    height: var(--button-height);
     padding: 0 var(--space-5);
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    font-size: var(--font-size-sm);
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  nav button {
+    flex: none;
+    height: var(--button-height);
+    padding: 0 var(--space-4);
     border: none;
     border-radius: var(--radius-pill);
-    background: var(--color-surface-raised);
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-weight: var(--font-weight-medium);
+    text-align: left;
+  }
+  nav button:hover {
+    background: var(--color-surface-hover);
     color: var(--color-text);
   }
-  .jump button:hover {
-    background: var(--color-surface-hover);
+  nav button.on {
+    background: var(--color-surface-active);
+    color: var(--color-text);
+  }
+  nav button.dim {
+    color: var(--color-text-tertiary);
+  }
+  .panes {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: var(--space-6) var(--space-7) var(--space-8);
+  }
+  .none {
+    margin: 0;
+    color: var(--color-text-secondary);
+  }
+  .narrow aside {
+    width: var(--settings-list-narrow);
+    padding: var(--space-5) var(--space-3);
+  }
+  .narrow h1 {
+    font-size: var(--font-size-xl);
+  }
+  .narrow .panes {
+    padding: var(--space-5) var(--space-5) var(--space-7);
+  }
+  .stacked {
+    flex-direction: column;
+  }
+  .stacked aside {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    border-right: none;
+    border-bottom: var(--border-width) solid var(--color-border);
+  }
+  .stacked h1 {
+    display: none;
+  }
+  .stacked .find {
+    flex: 1;
+    min-width: 0;
+  }
+  .section-pick {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    height: var(--button-height);
+    padding: 0 var(--space-5);
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-text);
+    font-weight: var(--font-weight-medium);
   }
   .folders.entries li.remove-ask {
     flex-direction: column;

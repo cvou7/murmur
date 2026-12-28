@@ -187,6 +187,21 @@ describe("playlist search and sort", () => {
     expect(names).toEqual(expect.arrayContaining(["Source", "File type", "Downloaded first"]));
   });
 
+  it("an artist sort puts each song under its album's artist, as the library lists say", async () => {
+    const before = globalThis.fetch;
+    const album = { title: "B Side", artist: "Abe", compilation: false, loose: false, kind: null, tracks: [1], added_at: "", released: null };
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/api/artists/library")
+        ? Promise.resolve(new Response(JSON.stringify({ albums: [album], artists: [], durations: {}, reading: false })))
+        : before(input, init),
+    );
+    render(Shell, { view: onGym(), modules: ["playlists", "downloads", "artists"] });
+    await screen.findByText("Don't Stop");
+    await pickSort("Artist");
+    // "Zed"'s song is on Abe's album, so it leads.
+    await waitFor(() => expect(titles()).toEqual(["Don't Stop", "Another One", "Beyoncé Song"]));
+  });
+
   it("sorts by clicking a column heading, and flips on the next click", async () => {
     const v = onGym();
     render(Shell, { view: v, modules: ["playlists", "downloads"] });

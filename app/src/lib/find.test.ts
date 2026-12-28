@@ -101,6 +101,17 @@ describe("sortBy", () => {
     expect(sortBy(items, { key: "artist", desc: false }, (x) => x).map((x) => x.title)).toEqual(["C", "b", "a"]);
     expect(sortBy(items, { key: "artist", desc: true }, (x) => x).map((x) => x.title)).toEqual(["b", "C", "a"]);
   });
+  it("keeps an album together under its main artist, in track order", () => {
+    const on = (title: string, artist: string, at: number) => ({
+      ...s(title, artist, null),
+      place: { artist: "Otuka", album: "Tides", group: 0, at },
+    });
+    const list = [on("z", "Otuka", 0), s("m", "Otuka, Ana", null), on("a", "Otuka, Zed", 1), on("k", "Otuka", 2), s("q", "Ana", null)];
+    const run = (desc: boolean) => sortBy<Sortable>(list, { key: "artist", desc }, (x) => x).map((x) => x.title);
+    // "m" has no place known: its own artist line, after Otuka's.
+    expect(run(false)).toEqual(["q", "z", "a", "k", "m"]);
+    expect(run(true)).toEqual(["m", "z", "a", "k", "q"]);
+  });
   it("sorts lengths and dates, unknown last", () => {
     expect(sortBy(items, { key: "length", desc: true }, (x) => x).map((x) => x.title)).toEqual(["b", "C", "a"]);
     expect(sortBy(items, { key: "added", desc: true }, (x) => x).map((x) => x.title)).toEqual(["C", "b", "a"]);

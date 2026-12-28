@@ -1,13 +1,15 @@
 /* The one look of the Settings page: every part of it uses these,
    so headings, rows, buttons and fields match. Everything is scoped to
    `.settings section`, so menus and dialogs keep their own styles. */
-.settings .group {
+.settings .pane {
   max-width: var(--content-max);
 }
-.settings .group + .group {
+.settings .pane[hidden],
+.settings [data-miss] {
+  display: none !important;
+}
+.settings .panes.searching .pane + .pane {
   margin-top: var(--space-7);
-  padding-top: var(--space-7);
-  border-top: var(--border-width) solid var(--color-border);
 }
 .settings h2 {
   margin: 0 0 var(--space-5);
@@ -16,7 +18,11 @@
   line-height: var(--line-height-tight);
 }
 .settings section + section {
-  margin-top: var(--space-7);
+  margin-top: var(--space-6);
+}
+/* A heading that only repeats its section's name. */
+.settings .panes:not(.searching) h3.twin {
+  display: none;
 }
 .settings h3 {
   margin: 0 0 var(--space-3);
@@ -45,25 +51,72 @@
   color: var(--color-warning);
 }
 
-/* One setting under another: a switch row, or a name with its control. */
+/* One setting a row: its words on the left, its switch or control on the right. */
 .settings section .toggle-row,
 .settings section .setting {
-  margin: var(--space-4) 0 0;
+  margin: 0;
+  padding: var(--space-4) 0;
+  border: none;
+  border-bottom: var(--border-width) solid var(--color-border);
 }
 .settings section .toggle-row .toggle {
   width: 100%;
-  align-items: flex-start;
-  gap: var(--space-4);
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-5);
   color: var(--color-text);
 }
-.settings section .toggle-row .track {
-  margin-top: var(--space-1);
+.settings section .toggle-row .text {
+  flex: 1;
 }
 .settings section .setting {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-5);
+  row-gap: var(--space-1);
+}
+.settings section .setting > * {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.settings section .setting > .label,
+.settings section .setting > .detail {
+  grid-column: 1;
+}
+.settings section .setting > .pick {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.settings section .setting > .actions {
+  margin-top: 0;
+}
+.settings section .setting > .slider,
+.settings section .setting > .bands {
+  justify-self: stretch;
+}
+.settings section .setting > input[type="text"] {
+  justify-self: stretch;
+}
+
+/* Things used now and then, folded away. */
+.settings section details.advanced {
+  margin-top: var(--space-4);
+}
+.settings section details.advanced > summary {
+  padding: var(--space-3) 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.settings section details.advanced > summary:hover {
+  color: var(--color-text);
+}
+.settings section details.advanced > summary .detail {
+  display: inline;
+  margin-left: var(--space-3);
 }
 
 /* A line of controls. */

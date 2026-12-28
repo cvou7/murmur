@@ -23,6 +23,7 @@ pub mod related;
 pub mod releases;
 mod routes;
 mod saved;
+mod sc_dns;
 pub mod sccomments;
 pub mod scpages;
 pub mod ytbrowse;
@@ -32,6 +33,7 @@ pub mod ytmusic;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -198,6 +200,11 @@ pub trait Backend: Send + Sync {
     }
     /// Runs yt-dlp with these arguments and returns its JSON.
     fn yt_dlp(&self, args: Vec<OsString>) -> BoxFuture<'_, anyhow::Result<Value>>;
+    /// Runs yt-dlp on one of SoundCloud's paged lists (an artist's tracks or
+    /// albums), which it fetches differently from everything else.
+    fn sc_listing(&self, args: Vec<OsString>) -> BoxFuture<'_, anyhow::Result<Value>> {
+        self.yt_dlp(args)
+    }
     /// Whether yt-dlp can be run, and if not, why.
     fn yt_dlp_problem(&self) -> Option<String>;
     /// yt-dlp's version and where it came from, for `/health`.
@@ -210,6 +217,8 @@ struct Live {
     http: reqwest::Client,
     yt_dlp: String,
     tools: Arc<Tools>,
+    /// Set once SoundCloud's lists have needed the lookup proxy.
+    sc_proxy_first: AtomicBool,
 }
 
 impl Live {
@@ -279,6 +288,17 @@ impl Backend for Live {
         })
     }
 
+    fn sc_listing(&self, args: Vec<OsString>) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async move {
+            let path = self.yt_dlp_path().map_err(|e| anyhow::anyhow!(e))?;
+            let result = sc_dns::run(args, &self.sc_proxy_first, |a| ytdlp::run(&path, a)).await;
+            if let Err(e) = &result {
+                self.tools.yt_dlp_failed(&path, &e.to_string());
+            }
+            result
+        })
+    }
+
     fn yt_dlp_problem(&self) -> Option<String> {
         self.yt_dlp_path()
             .err()
@@ -324,6 +344,7 @@ impl Search {
             http: ytmusic::client(),
             yt_dlp: cfg.yt_dlp.clone(),
             tools: ctx.tools.clone(),
+            sc_proxy_first: AtomicBool::new(false),
         };
         if let Some(p) = backend.yt_dlp_problem() {
             tracing::warn!("{p}");

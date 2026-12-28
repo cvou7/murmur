@@ -8,9 +8,9 @@
 
 html,
 body {
-  /* Native controls (radio buttons, text boxes, pickers) drawn for the dark
-     theme, not as light boxes. */
-  color-scheme: dark;
+  /* Native controls (radio buttons, text boxes, pickers) drawn for the
+     theme, not as light boxes on a dark page. */
+  color-scheme: var(--color-scheme);
   margin: 0;
   height: 100%;
   /* clip, not hidden: nothing can scroll the window itself, even by focus. */
@@ -23,6 +23,43 @@ body {
   line-height: var(--line-height-normal);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+
+/* The glass backdrop lies between the page and everything on it. */
+:root:is([data-surface="frosted"], [data-surface="liquid"]) body {
+  background: transparent;
+}
+
+/* Always the dark theme's colors, whatever the app's are (tokens.css). */
+.night {
+  color-scheme: var(--color-scheme);
+  color: var(--color-text);
+}
+
+/* The window's big panels: the library, the page, Now Playing and the queue. */
+.sheet {
+  background: var(--color-surface);
+  border: var(--panel-border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+/* Liquid glass: light along a panel's edge. The page's own pictures would cover
+   it, so there it lies over them. */
+:root[data-surface="liquid"] .sheet {
+  border-color: transparent;
+  box-shadow: var(--panel-rim);
+}
+:root[data-surface="liquid"] main.sheet {
+  position: relative;
+  box-shadow: none;
+}
+:root[data-surface="liquid"] main.sheet::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--panel-border-width));
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: var(--panel-rim);
+  pointer-events: none;
 }
 
 #app {
@@ -130,7 +167,7 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--color-surface-raised);
+  background: var(--color-float);
   border: var(--border-width) solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   color: var(--color-text);

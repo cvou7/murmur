@@ -54,7 +54,8 @@ pub fn build_router(app: App) -> Router {
         app.ctx.config.port,
         &app.ctx.config.allowed_origins,
         app.key.clone(),
-    );
+    )
+    .with_gate(app.modules.iter().find_map(|m| m.gate()));
     router.layer(axum::middleware::from_fn_with_state(g, guard))
 }
 

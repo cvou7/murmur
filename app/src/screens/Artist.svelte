@@ -503,7 +503,7 @@
   const relatedList = $derived(onSite && related.state === "done" ? related.data : []);
   const shownRelated = $derived(relatedList.slice(0, allRelated ? relatedList.length : 6));
   /** What Play and Shuffle play: the popular songs, else the uploads; on a library page, every song. */
-  const playable = $derived(fromLibrary ? localRows : popular.length ? popular : allTracks);
+  const playable = $derived((fromLibrary ? localRows : popular.length ? popular : allTracks).filter((r) => !library.isGone({ source_gone: r.gone })));
 
   const spec = (r: SearchResult): ItemSpec => rowSpec(r);
 
@@ -782,7 +782,7 @@
       {#if localPopular.length}
         <section>
           <h2>Popular</h2>
-          <TrackList showSite={page?.site === "local"} tracks={shownLocalPopular} showPlays label="Your most played" here={page} onArtist={openArtist} onPlaylist={(p) => view.openPlaylist(p)} />
+          <TrackList showSite={page?.site === "local"} tracks={shownLocalPopular} showPlays label="Your most played" here={page} onArtist={openArtist} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
           {#if localPopular.length > 5}
             <button class="more" onclick={() => (morePopular = !morePopular)}>{morePopular ? "Show less" : "Show more"}</button>
           {/if}
@@ -844,7 +844,7 @@
       {#if localRows.length}
         <section>
           <h2>Songs</h2>
-          <TrackList showSite={page?.site === "local"} tracks={shownSongs} label="Songs" here={page} onArtist={openArtist} onPlaylist={(p) => view.openPlaylist(p)} />
+          <TrackList showSite={page?.site === "local"} tracks={shownSongs} label="Songs" here={page} onArtist={openArtist} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
           {#if localRows.length > 10}
             <button class="more" onclick={() => (allSongs = !allSongs)}>
               {allSongs ? "Show less" : `Show all ${localRows.length}`}
@@ -866,7 +866,7 @@
     {#if popular.length}
       <section>
         <h2>Popular</h2>
-        <TrackList showSite={page?.site === "local"} tracks={shownPopular} showPlays={popular.some((t) => t.plays)} label="Popular songs" here={page} onArtist={openArtist} onRelease={openRelease} onPlaylist={(p) => view.openPlaylist(p)} />
+        <TrackList showSite={page?.site === "local"} tracks={shownPopular} showPlays={popular.some((t) => t.plays)} label="Popular songs" here={page} onArtist={openArtist} onRelease={openRelease} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
         {#if popular.length > 5}
           <button class="more" onclick={() => (morePopular = !morePopular)}>{morePopular ? "Show less" : "Show more"}</button>
         {/if}
@@ -883,7 +883,7 @@
         {:else if allTracks.length === 0}
           <p class="quiet">No uploads.</p>
         {:else}
-          <TrackList showSite={page?.site === "local"} tracks={shownUploads} label="Tracks" here={page} onArtist={openArtist} onRelease={openRelease} onPlaylist={(p) => view.openPlaylist(p)} />
+          <TrackList showSite={page?.site === "local"} tracks={shownUploads} label="Tracks" here={page} onArtist={openArtist} onRelease={openRelease} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
           {#if allTracks.length > 10}
             <button class="more" onclick={() => (allUploads = !allUploads)}>
               {allUploads ? "Show less" : `Show all ${allTracks.length}`}
@@ -1049,7 +1049,7 @@
     display: flex;
     align-items: flex-end;
     overflow: hidden;
-    background: var(--color-surface-raised);
+    background: var(--color-hero);
   }
   .banner {
     position: absolute;
@@ -1058,6 +1058,7 @@
     height: 100%;
     object-fit: cover;
     object-position: center 30%;
+    mask-image: var(--page-mask);
   }
   .banner.blurred {
     filter: blur(var(--page-blur));
@@ -1068,6 +1069,7 @@
     position: absolute;
     inset: 0;
     background: var(--page-fade);
+    mask-image: var(--page-mask);
   }
   .hero-text {
     position: relative;
@@ -1088,6 +1090,7 @@
     inset: calc(-1 * var(--banner-shade-rise)) 0 0;
     background: linear-gradient(to bottom, transparent, var(--color-banner-shade) calc(var(--banner-shade-rise) * 2));
     pointer-events: none;
+    mask-image: var(--shade-mask);
   }
   .avatar {
     flex: none;
@@ -1429,7 +1432,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

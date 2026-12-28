@@ -157,6 +157,19 @@ describe("music videos in the full view", () => {
     await waitFor(() => expect(bar().getAttribute("aria-valuemax")).toBe("200"));
   });
 
+  it("keeps the names to the edges of a picture narrower than a wide screen", async () => {
+    open();
+    await pick("In the cover's place");
+    await waitFor(() => expect(document.querySelector(".screen video")).toBeTruthy());
+    const video = document.querySelector<HTMLVideoElement>(".screen video")!;
+    Object.defineProperty(video, "videoWidth", { value: 1440 });
+    Object.defineProperty(video, "videoHeight", { value: 1080 });
+    await fireEvent(video, new Event("loadedmetadata"));
+    await fireEvent(video, new Event("playing"));
+    const names = () => document.querySelector<HTMLElement>(".watching .names");
+    await waitFor(() => expect(Number(names()?.style.getPropertyValue("--ratio"))).toBeCloseTo(4 / 3));
+  });
+
   it("takes over at the song's moment, and gives it back where the video got to", async () => {
     segments = [{ from: 0, to: 200, shift: 5 }];
     open();
@@ -189,6 +202,17 @@ describe("music videos in the full view", () => {
     expect(asked("/api/playback/pause")).toBe(0);
     await pick("Off (cover)");
     expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("runs the muted picture at the song's speed behind the lyrics", async () => {
+    Object.assign(STATE, { speed: 1.25 });
+    try {
+      open();
+      await pick("Behind the lyrics");
+      await waitFor(() => expect(document.querySelector("video")?.playbackRate).toBe(1.25), { timeout: 3000 });
+    } finally {
+      delete (STATE as { speed?: number }).speed;
+    }
   });
 
   it("has the song's menu", async () => {

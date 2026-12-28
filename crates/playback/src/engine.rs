@@ -10,6 +10,7 @@
 //! Looking up a stream's address takes seconds and never holds it.
 
 mod fade;
+mod parts;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use murmur_core::other_copy;
 use murmur_core::related::RelatedSlot;
 use murmur_core::sound::{Sound, SoundBus};
 use murmur_core::tools::{Tool, Tools};
-use murmur_core::{merge, source_url, tracks, Database};
+use murmur_core::{merge, source_url, track_sources, tracks, Database};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, Mutex, OnceCell, Semaphore};
@@ -49,6 +50,13 @@ const POSITION_EVERY: Duration = Duration::from_millis(250);
 /// How often the position is saved while playing.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// One song to queue, as the UI sends it: a library track or a stream link.
+/// Whether a queued song plays from its site and not from a file.
+fn streams(item: &Item, t: &tracks::Track) -> bool {
+    matches!(item.source, Source::Stream { .. })
+        || t.file_path.is_none()
+        || tracks::is_missing(t.file_path.as_deref())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemSpec {
@@ -124,6 +132,8 @@ pub struct PlayerView {
     /// to the next song, ready to play). Cleared once it has stopped, or
     /// when another song is played.
     pub stop_after: bool,
+    /// Only highlights are played (see [`Engine::set_highlights_only`]).
+    pub highlights_only: bool,
     /// The playback speed; 1.0 is normal.
     pub speed: f64,
     /// While one song fades into the next, how many seconds that takes.
@@ -291,6 +301,11 @@ pub(crate) struct State {
     /// Every mpv started gets the next number, which tags its events.
     spawned: u64,
     pub(crate) similar: bool,
+    /// Where highlights come from, when something keeps them.
+    parts: Option<murmur_core::parts::PartsSlot>,
+    /// The playing song's parts, while they're being followed.
+    following: Option<parts::Following>,
+    only_highlights: bool,
 }
 
 /// A song on its way to mpv.
@@ -355,6 +370,8 @@ impl Engine {
             .unwrap_or(autoplay::ON_BY_DEFAULT);
         let similar_on =
             murmur_core::settings::get::<bool>(&db.conn(), similar::KEY)?.unwrap_or(false);
+        let only_on =
+            murmur_core::settings::get::<bool>(&db.conn(), parts::ONLY_KEY)?.unwrap_or(false);
         let (mpv_events, mut mpv_rx) = mpsc::unbounded_channel();
         let engine = Engine {
             state: Arc::new(Mutex::new(State {
@@ -399,6 +416,9 @@ impl Engine {
                 fade: fade::Fade::default(),
                 spawned: 0,
                 similar: similar_on,
+                parts: None,
+                following: None,
+                only_highlights: only_on,
                 coming: None,
             })),
             shared: Arc::new(Shared {
@@ -595,14 +615,20 @@ impl Engine {
     /// Measures the playing stream's waveform again; false when `url` isn't
     /// the stream that's playing.
     pub async fn retry_stream_waveform(&self, url: &str) -> bool {
-        let st = self.state.lock().await;
-        match st.queue.current().map(|i| &i.source) {
-            Some(Source::Stream { url: playing }) if playing == url => {
-                self.shared.waveforms.prepare_stream(url);
-                true
-            }
-            _ => false,
+        let playing = self.is_current_stream(url).await;
+        if playing {
+            self.shared.waveforms.prepare_stream(url);
         }
+        playing
+    }
+
+    /// Whether this stream is the song in the queue that's on now.
+    pub async fn is_current_stream(&self, url: &str) -> bool {
+        let st = self.state.lock().await;
+        matches!(
+            st.queue.current().map(|i| &i.source),
+            Some(Source::Stream { url: playing }) if playing == url
+        )
     }
 
     pub async fn state(&self) -> FullState {
@@ -634,7 +660,7 @@ impl Engine {
         from: Option<Value>,
         picked: bool,
     ) -> Result<(), PlayError> {
-        self.play_list_at(specs, start, at, preview, from, picked, None)
+        self.play_list_at(specs, start, at, preview, from, picked, None, false)
             .await
     }
 
@@ -650,6 +676,7 @@ impl Engine {
         from: Option<Value>,
         picked: bool,
         more: Option<u64>,
+        highlights: bool,
     ) -> Result<(), PlayError> {
         if !at.is_finite() || at < 0.0 {
             return Err(PlayError::Invalid(
@@ -666,6 +693,10 @@ impl Engine {
         let State { queue, rng, .. } = &mut *st;
         queue.replace(items, start, rng);
         st.coming = more;
+        // A new list starts as it says. A preview leaves the switch alone.
+        if !preview && st.only_highlights != highlights {
+            self.keep_only(&mut st, highlights);
+        }
         let picked = picked || st.queue.len() == 1;
         let picked = st.queue.current().map(|i| i.uid).filter(|_| picked);
         fresh_start(&mut st, picked);
@@ -911,8 +942,9 @@ impl Engine {
 
     pub async fn previous(&self) -> Result<(), PlayError> {
         let mut st = self.state.lock().await;
-        let r = match st.queue.previous(st.position) {
-            Previous::Restart => self.seek_locked(&mut st, 0.0).await,
+        let from = self.begins_at(&st);
+        let r = match st.queue.previous(st.position - from) {
+            Previous::Restart => self.seek_locked(&mut st, from).await,
             Previous::Go(i) => {
                 st.queue.set_current_index(i);
                 // Skipping on from a song gone back to would only return to
@@ -1263,6 +1295,8 @@ impl Engine {
         if let Some(l) = st.listen.as_mut() {
             l.jumped();
         }
+        // Into a part and they're followed from there; outside, it plays whole.
+        self.follow_from(st, position);
         let r = match (&st.mpv, st.loaded) {
             (Some(mpv), Some(_)) => mpv
                 .command(json!(["seek", position, "absolute"]))
@@ -1377,6 +1411,36 @@ impl Engine {
         true
     }
 
+    /// Asks for the current library song's link to be looked at soon (see
+    /// `track_sources::look_soon`). After a start (`played`), only a song
+    /// marked as removed is worth it.
+    fn doubt_source(&self, st: &State, played: bool) {
+        let Some(item) = st.queue.current() else {
+            return;
+        };
+        let conn = self.shared.db.conn();
+        let track = match &item.source {
+            Source::Track { track_id } => merge::resolve(&conn, *track_id),
+            Source::Stream { url } => tracks::find_by_source_url(&conn, url),
+        };
+        let asked = track.and_then(|t| match t {
+            // A downloaded song plays its file, whatever its site did.
+            Some(t)
+                if if played {
+                    t.source_gone
+                } else {
+                    streams(item, &t)
+                } =>
+            {
+                track_sources::look_soon(&conn, t.id)
+            }
+            _ => Ok(()),
+        });
+        if let Err(e) = asked {
+            tracing::warn!("a song's link wasn't queued for a look: {e}");
+        }
+    }
+
     /// What mpv opens for an item: the file, or the cleaned stream link.
     fn target(&self, item: &Item) -> Result<String, PlayError> {
         match &item.source {
@@ -1483,12 +1547,18 @@ impl Engine {
             self.end_fade(st).await;
             return Ok(());
         };
+        let start = if start == 0.0 {
+            self.start_of(st, &item)
+        } else {
+            start
+        };
         st.autoplay.waiting = None;
         st.playing = play;
         st.loading = true;
         st.awaiting_start = true;
         st.buffering = false;
         st.position = start;
+        self.follow_from(st, start);
         st.duration = item.duration.or_else(|| {
             item.track_id()
                 .and_then(|id| self.shared.waveforms.ready(id))
@@ -1695,7 +1765,8 @@ impl Engine {
         if let Some(id) = next.track_id() {
             self.shared.waveforms.prepare(id);
         }
-        let Ok((target, options)) = self.source(st, &next, found.as_deref(), 0.0) else {
+        let from = self.start_of(st, &next);
+        let Ok((target, options)) = self.source(st, &next, found.as_deref(), from) else {
             // Unplayable (file gone): playback stops after the current song.
             return Ok(());
         };
@@ -1793,7 +1864,8 @@ impl Engine {
                 st.picked = None;
                 st.loaded = Some(entry);
                 st.preloaded = None;
-                st.position = 0.0;
+                st.position = st.queue.current().map_or(0.0, |i| self.start_of(st, i));
+                self.follow_from(st, st.position);
                 st.duration = st.queue.current().and_then(|i| i.duration);
                 st.loading = true;
                 st.awaiting_start = false;
@@ -1813,6 +1885,8 @@ impl Engine {
                 st.retried = None;
                 st.picked = None;
                 st.failed_in_row = 0;
+                // It plays after all: its "removed" mark may be out of date.
+                self.doubt_source(st, true);
                 // Only a song that really started asks for more, so songs
                 // that fail can never keep Autoplay going by themselves.
                 self.top_up(st);
@@ -1839,7 +1913,12 @@ impl Engine {
                     _ => self.publish_player(st),
                 }
             }
-            Event::Property { name, value } => self.on_property(st, &name, value),
+            Event::Property { name, value } => {
+                self.on_property(st, &name, value);
+                if name == "time-pos" {
+                    self.follow_tick(st).await;
+                }
+            }
             Event::Gone => {
                 let was_playing = st.playing;
                 st.mpv = None;
@@ -1927,6 +2006,10 @@ impl Engine {
             // user picked this one, or so many have failed that the
             // trouble is probably the connection or the site itself.
             start_failed = is_stream && st.loading;
+            // The site may have taken it down.
+            if st.loading && !protected {
+                self.doubt_source(st, false);
+            }
             if start_failed {
                 st.failed_in_row = st.failed_in_row.saturating_add(1);
             }
@@ -2353,13 +2436,7 @@ impl Engine {
         let written = plays::log(&self.shared.db.conn(), l, kind);
         match written {
             Ok(id) if kind == plays::Kind::Play => {
-                self.shared
-                    .listens
-                    .publish(ListenEvent::Played(listen_song(l)));
-                let _ = self.shared.changes.send(Change::Played(PlayedView {
-                    track_id: l.song.track_id,
-                    url: l.song.url.clone(),
-                }));
+                self.tell_played(l);
                 Some(id)
             }
             Ok(id) => Some(id),
@@ -2367,6 +2444,39 @@ impl Engine {
                 tracing::error!("couldn't write the play log: {e}");
                 None
             }
+        }
+    }
+
+    /// Tells scrobblers and open windows about a play that was just logged.
+    fn tell_played(&self, l: &Listen) {
+        self.shared
+            .listens
+            .publish(ListenEvent::Played(listen_song(l)));
+        let _ = self.shared.changes.send(Change::Played(PlayedView {
+            track_id: l.song.track_id,
+            url: l.song.url.clone(),
+        }));
+    }
+
+    /// Counts a library song played on another device. False when it was
+    /// counted before or is too short to; an error when there's no such song.
+    pub fn played_elsewhere(&self, track_id: i64, started: i64) -> Result<bool, PlayError> {
+        let logged = {
+            let conn = self.shared.db.conn();
+            merge::resolve(&conn, track_id).and_then(|t| {
+                t.map(|t| plays::log_elsewhere(&conn, &t, started))
+                    .transpose()
+            })
+        };
+        match logged {
+            Ok(Some(l)) => {
+                if let Some(l) = &l {
+                    self.tell_played(l);
+                }
+                Ok(l.is_some())
+            }
+            Ok(None) => Err(PlayError::NotFound(format!("no song {track_id}"))),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -2523,6 +2633,7 @@ fn player_view(st: &State, related: bool) -> PlayerView {
         queue_version: st.queue_version,
         error: st.error.clone(),
         stop_after: st.stop_after,
+        highlights_only: st.only_highlights,
         speed: st.sound.speed,
         fade: st.fade.length(),
         sleep_ends_at: st.sleep.map(|s| s.1),

@@ -86,12 +86,40 @@ pub fn next_due(conn: &Connection, skip: &[i64]) -> rusqlite::Result<Option<(i64
                       WHEN s.gone_since IS NULL THEN '-30 days'
                       WHEN datetime(s.gone_since) > datetime('now', '-14 days') THEN '-1 day'
                       ELSE '-7 days' END))
-          ORDER BY t.file_path IS NOT NULL, s.track_id IS NOT NULL, s.checked_at, t.id
+          ORDER BY s.checked_at IS NOT ?2, t.file_path IS NOT NULL,
+                   s.track_id IS NOT NULL, s.checked_at, t.id
           LIMIT 1",
-        [serde_json::to_string(skip).expect("json")],
+        params![serde_json::to_string(skip).expect("json"), SOON],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
+}
+
+/// `checked_at` of a link someone has reason to doubt: it's looked at next.
+const SOON: &str = "1970-01-01T00:00:00Z";
+
+/// Puts a song's link at the front of the queue to be looked at: it just
+/// failed to play, or played though it was marked as gone. This only asks for
+/// a look; the mark is the look's to set or take away. A link looked at in
+/// the last few hours is left alone, so replaying a song asks nothing extra.
+pub fn look_soon(conn: &Connection, track_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE track_sources SET checked_at = ?2
+          WHERE track_id = ?1 AND datetime(checked_at) <= datetime('now', '-6 hours')
+            AND source_url = (SELECT source_url FROM tracks WHERE id = ?1)",
+        params![track_id, SOON],
+    )?;
+    // Never looked at, or looked at on a link it no longer has.
+    conn.execute(
+        "INSERT OR REPLACE INTO track_sources (track_id, source_url, checked_at)
+         SELECT t.id, t.source_url, ?2 FROM tracks t
+          WHERE t.id = ?1 AND t.source_url IS NOT NULL
+            AND t.source IN ('youtube', 'soundcloud')
+            AND NOT EXISTS (SELECT 1 FROM track_sources s
+                             WHERE s.track_id = t.id AND s.source_url = t.source_url)",
+        params![track_id, SOON],
+    )?;
+    Ok(())
 }
 
 /// Another copy of a song to play it from.
@@ -265,6 +293,33 @@ mod tests {
         save(&conn, streaming, &known("zzzzzzzzzzz", Some("2026-12-01"))).unwrap();
         assert!(!gone(streaming));
         assert_eq!(get(&conn, streaming).unwrap(), None);
+    }
+
+    #[test]
+    fn a_doubted_link_is_looked_at_next_but_not_over_and_over() {
+        let db = Database::open_in_memory().unwrap();
+        let conn = db.conn();
+        let first = song(&conn, "aaaaaaaaaaa", None);
+        let failed = song(&conn, "bbbbbbbbbbb", None);
+        let next = || next_due(&conn, &[]).unwrap().map(|d| d.0);
+        assert_eq!(next(), Some(first));
+        // Never looked at: straight to the front.
+        look_soon(&conn, failed).unwrap();
+        assert_eq!(next(), Some(failed));
+        save(&conn, failed, &known("bbbbbbbbbbb", None)).unwrap();
+        assert_eq!(next(), Some(first));
+        // Just looked at: failing again asks nothing extra.
+        look_soon(&conn, failed).unwrap();
+        assert_eq!(next(), Some(first));
+        conn.execute(
+            "UPDATE track_sources SET checked_at = datetime('now', '-7 hours')",
+            [],
+        )
+        .unwrap();
+        look_soon(&conn, failed).unwrap();
+        assert_eq!(next(), Some(failed));
+        // Asking says nothing about the song itself.
+        assert!(!tracks::get(&conn, failed).unwrap().unwrap().source_gone);
     }
 
     #[test]

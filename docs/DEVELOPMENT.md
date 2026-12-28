@@ -14,6 +14,8 @@ Stack: a Rust backend that runs as a local server (SQLite, mpv for playback, yt-
 | `crates/library` (`murmur-library`) | Library module: reads the music already in your folders into the library, read-only |
 | The other folders in `crates/` | One module each, such as playlists, lyrics, search, stats or the tag editor; each description is in its `Cargo.toml` |
 | `crates/server` (`murmur`) | The binary: loads config, turns modules on, serves HTTP on `127.0.0.1` |
+| `crates/extension` (`murmur-extension`) | Browser extension module: connects a browser with a code and limits what it may ask for |
+| `extension/` | The browser extension (Chrome, Edge and other Chromium browsers), plain JavaScript with no build step |
 | `app/` | The desktop app: Svelte UI in `app/src`, Tauri shell in `app/src-tauri` (its own Cargo workspace). A client of the backend; it keeps only view state |
 
 Modules depend only on `murmur-core`, never on each other. A module switched off in the config isn't loaded and has no routes.
@@ -59,6 +61,22 @@ Only for that: the development server gives its pages, key included, to anything
 
 App checks: `npm run lint` (design tokens: every color and size comes from `app/src/lib/tokens.css`), `npm run check` (types), `npm test`.
 
+## Browser extension
+
+Held back from 1.1, along with phone apps (Subsonic): the backend doesn't start either module (`BROWSER_AND_PHONES` in `crates/server/src/main.rs`).
+
+`extension/` adds a Murmur button to YouTube, YouTube Music and SoundCloud: download, add to library, add to playlist, save for later. It isn't in any extension store:
+
+1. Open `chrome://extensions` (`edge://extensions` in Edge), turn on Developer mode, press **Load unpacked** and pick the `extension` folder.
+2. In Murmur, open Settings, find Browser extension and press **Connect a browser…**.
+3. Click Murmur's icon in the browser's toolbar and type the code.
+
+The button is in the row under a song, in the player bar on YouTube Music and SoundCloud, and in Share windows; when a site's layout has changed it floats in the corner. The toolbar icon has the same choices, the right-click menu works on links on any site, and Alt+right-click on a link downloads a song (or saves an artist or album for later) at once.
+
+How it's kept safe: only the extension's background script talks to Murmur. A code works once, for five minutes, and ends after five wrong tries. It's traded for a random key tied to that extension, and the backend lets the key use only the routes in `ALLOWED` (`crates/extension/src/lib.rs`): adding things, a download's progress, playlist names, and whether a given link is in the library. Websites are refused by their `Origin` whatever they send. It's never given the app's own key (see [API](#api)), and anything without either key is refused, so another extension gets nowhere even if it may rewrite request headers to pass for the app. Disconnecting in Settings ends the key at once.
+
+Tests: `npm test` in `extension/`, and `crates/server/tests/extension.rs`.
+
 ## Bundled tools
 
 The installer brings mpv, ffmpeg (with ffprobe), yt-dlp and Deno (yt-dlp's JavaScript runtime for YouTube), so an installed Murmur works on a PC with nothing else installed. They're Windows x64 builds from their official release pages, pinned with SHA-256 hashes in `app/scripts/tools.json`. `npm run tools` downloads them, checks every hash, and unpacks them into `app/src-tauri/binaries/tools/` (git-ignored), which the installer copies to `tools\` next to `murmur-backend.exe`. To update one, change its version, links and hashes in `tools.json`.
@@ -73,13 +91,13 @@ yt-dlp breaks whenever YouTube or SoundCloud change, so on first run the bundled
 
 Licenses: mpv is GPL-2.0-or-later, this ffmpeg build is GPL-3.0, yt-dlp is Unlicense (its Windows build bundles Python; see its `THIRD_PARTY_LICENSES.txt`), Deno is MIT. Murmur runs them as separate programs. Each one's license file is in its folder under `tools\` in the install, and `tools\README.txt` lists where each one's source code is.
 
-Romaji for Japanese lyrics uses the NAIST-jdic dictionary (BSD-3-Clause), built into the backend; its notice is `crates/lyrics/NAIST-JDIC-COPYING.txt`, installed under `licenses\`. Pinyin comes from pinyin-data (MIT). Machine translation uses `fxtranslate` and Mozilla's Firefox Translations models (both MPL-2.0); the models aren't shipped, they download when asked for. Timing lyrics automatically downloads, when asked: ONNX Runtime (MIT), the UVR-MDX-NET Voc FT voice model from Ultimate Vocal Remover (MIT, with credit to UVR and its developers) and Meta's Omnilingual ASR (Apache-2.0), the last two from the sherpa-onnx project's releases. Japanese and Russian lyrics add, from Hugging Face, a Japanese HuBERT phoneme model (air-air's, built on rinna's and prj-beatrice's HuBERT; Apache-2.0) or GigaAM v3 (MIT, sherpa-onnx's conversion).
+Romaji for Japanese lyrics uses the NAIST-jdic dictionary (BSD-3-Clause), built into the backend; its notice is `crates/lyrics/NAIST-JDIC-COPYING.txt`, installed under `licenses\`. Pinyin comes from pinyin-data (MIT). Machine translation uses `fxtranslate` and Mozilla's Firefox Translations models (both MPL-2.0); the models aren't shipped, they download when asked for. A song's language is recognized with the help of `whatlang` (MIT). Timing lyrics automatically downloads, when asked: ONNX Runtime (MIT), the UVR-MDX-NET Voc FT voice model from Ultimate Vocal Remover (MIT, with credit to UVR and its developers) and Meta's Omnilingual ASR (Apache-2.0), the last two from the sherpa-onnx project's releases. Japanese and Russian lyrics add, from Hugging Face, a Japanese HuBERT phoneme model (air-air's, built on rinna's and prj-beatrice's HuBERT; Apache-2.0) or GigaAM v3 (MIT, sherpa-onnx's conversion).
 
 ## API
 
 The main routes. All on `http://127.0.0.1:8643` (8653 for development builds). Requests sent from a web page (with an `Origin` header that isn't the desktop app's and isn't listed in `allowed_origins`) or addressed to another host name are refused.
 
-**Every request needs the app's key,** or it's answered `401` with `"code": "app_key"`. The backend makes it on its first start and keeps it in `config.key`, beside its config file; the app reads it from there. It stays out of logs and backups. To get a new one, close Murmur and delete the file. Send it in an `X-Murmur-Key` header. Pictures, video and event streams can't send headers, so a `GET` may carry the first half of the key in its address instead (`?murmur_key=`), which can't change anything. How it works: `crates/core/src/app_key.rs` and `http.rs`.
+**Every request needs the app's key** (only a connected browser extension has its own, for the few things it may do), or it's answered `401` with `"code": "app_key"`. The backend makes it on its first start and keeps it in `config.key`, beside its config file; the app reads it from there. It stays out of logs and backups. To get a new one, close Murmur and delete the file. Send it in an `X-Murmur-Key` header. Pictures, video and event streams can't send headers, so a `GET` may carry the first half of the key in its address instead (`?murmur_key=`), which can't change anything. How it works: `crates/core/src/app_key.rs` and `http.rs`.
 
 Backend flags: `--config <path>`, `--stop-with-stdin` (stop when standard input closes; the app uses this), `--allow-origin <origin>` (allow one more origin for this run).
 

@@ -6,8 +6,9 @@
   // MusicBrainz (genres, links; with the artists module). A card with
   // nothing to show isn't shown at all.
   import { useMenus } from "../lib/entitymenu.svelte";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { get } from "../lib/api";
+  import { Asking } from "../lib/asking";
   import { openLink } from "../lib/open";
   import { nameKey, useArtists, type Identity } from "../lib/artists.svelte";
   import { useLibrary } from "../lib/library.svelte";
@@ -45,7 +46,11 @@
   // The artist, not the object naming them: every pause hands over a fresh
   // queue item, and that must not empty the card and fold its text again.
   const key = $derived(`${page.site}:${page.id}`);
+  type Run = { gone: boolean; leave: AbortSignal };
   let shown = "";
+  // For the slow lookups about the artist on show.
+  let leave = new AbortController();
+  onDestroy(() => leave.abort());
   $effect(() => {
     const k = key;
     void artists?.changed;
@@ -53,20 +58,22 @@
     return untrack(() => {
       if (k !== shown) {
         shown = k;
+        leave.abort();
+        leave = new AbortController();
         profile = null;
         expanded = false;
       }
-      const run = { gone: false };
+      const run = { gone: false, leave: leave.signal };
       void load(run, { site: page.site, id: page.id }, name, on);
       return () => (run.gone = true);
     });
   });
 
-  async function load(run: { gone: boolean }, p: ArtistKey, n: string, on: boolean) {
+  async function load(run: Run, p: ArtistKey, n: string, on: boolean) {
     if (p.site === "youtube" || p.site === "soundcloud") {
       // What's saved first, as on the artist's page; the whole answer after it.
       if (artists && !artists.knows(p.site, p.id)) artists.identity(p.site, p.id, n, false, true).catch(() => {});
-      artists?.identity(p.site, p.id, n).catch(() => {});
+      artists?.identity(p.site, p.id, n, false, false, run.leave).catch(() => {});
       if (on) await readProfile(run, [{ site: p.site, id: p.id }]);
       return;
     }
@@ -87,7 +94,7 @@
         (i) => void (whole ?? use(i)),
         () => {},
       );
-    whole = await artists.identity(p.site, p.id, n).catch(() => null);
+    whole = await artists.identity(p.site, p.id, n, false, false, run.leave).catch(() => null);
     if (run.gone || !whole) return;
     // Not waited for: a picture that's slow to come would hold up the look below.
     void use(whole);
@@ -100,7 +107,7 @@
     const local = await artists.local(whole.local_names.length ? whole.local_names : [p.id]).catch(() => null);
     const titles = local?.tracks.map((t) => t.title) ?? [];
     if (run.gone) return;
-    for (const site of missing) void artists.findAccount(site, p.id, whole.name, titles);
+    for (const site of missing) void artists.findAccount(site, p.id, whole.name, titles, run.leave);
   }
 
   /** The site pages to take the picture and description from (YouTube first). */
@@ -112,10 +119,10 @@
   }
 
   /** Shows the first of these pages that opens. */
-  async function readProfile(run: { gone: boolean }, sites: { site: Site; id: string }[]) {
+  async function readProfile(run: Run, sites: { site: Site; id: string }[]) {
     for (let tries = 0; ; tries++) {
       for (const s of sites) {
-        const a = await profileOf(s.site, s.id).catch(() => null);
+        const a = await profileOf(s.site, s.id, run.leave).catch(() => null);
         if (run.gone) return;
         if (a) return void (profile = a);
       }
@@ -140,16 +147,17 @@
 
 <script module lang="ts">
   // Site pages asked for while the app runs, so changing songs is quick.
-  const profiles = new Map<string, Promise<Artist>>();
-  function profileOf(site: Site, id: string): Promise<Artist> {
+  const profiles = new Map<string, Asking<Artist>>();
+  function profileOf(site: Site, id: string, leave: AbortSignal): Promise<Artist> {
     const key = `${site}:${id}`;
-    let p = profiles.get(key);
-    if (!p) {
-      p = get<Artist>(`/api/search/artist?site=${site}&id=${encodeURIComponent(id)}`);
-      profiles.set(key, p);
-      p.catch(() => profiles.delete(key));
+    let asking = profiles.get(key);
+    if (!asking || asking.dropped) {
+      const made = new Asking((stop) => get<Artist>(`/api/search/artist?site=${site}&id=${encodeURIComponent(id)}`, stop), leave);
+      profiles.set(key, made);
+      made.answer.catch(() => profiles.get(key) === made && profiles.delete(key));
+      asking = made;
     }
-    return p;
+    return asking.join(leave);
   }
 </script>
 

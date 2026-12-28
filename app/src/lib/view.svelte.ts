@@ -4,12 +4,16 @@
 // history, the library panel's width and which right-hand panel shows.
 // Saved locally so the app reopens where it was left.
 
+import type { CoverLook } from "./coverlooks";
+import type { Measure } from "./waveform";
+import { CUSTOM_ACCENT, CUSTOM_MAIN, SURFACES, THEMES, type Surface, type Theme, type Tuning } from "./theme";
 import type { SpecificQuery } from "./specific";
 import type { SongSource } from "./search";
 import type { ScreenId } from "./modules";
 import type { ArtistKey, SearchSource, Site, ReleaseKind } from "./types";
 import type { Sort } from "./find";
 import type { AlbumShow, AlbumSort, ArtistSort, LibraryTab, LibraryStyle, PlaylistSort } from "./librarylists";
+import type { Look } from "./layout";
 import { arranged, DEFAULT_HIDDEN, type ColumnId, type ListKind } from "./columns";
 
 /** The artist or release a page shows. The name is shown while it loads. */
@@ -58,6 +62,17 @@ export type Corners = "sharp" | "rounded" | "rounder";
 
 interface Saved {
   corners?: Corners;
+  /** "glass" was a theme before surfaces were their own setting. */
+  theme?: Theme | "glass";
+  surface?: Surface;
+  /** Each surface's sliders, only those the user moved. */
+  tuning?: Tuning;
+  customMain?: string;
+  /** null: the playing cover's color. */
+  customAccent?: string | null;
+  coverLook?: CoverLook;
+  waveMeasure?: Measure;
+  /** From before Edit layout decided this: every view had its own icon. */
   allTabs?: boolean;
   screen?: ScreenId;
   panelWidth?: number;
@@ -156,8 +171,19 @@ export class View {
   /** Artists who are only ever featured are listed too. */
   featuredArtists = $state(false);
   corners = $state<Corners>("rounded");
-  /** Every view has its own button in the top bar, not only the main ones. */
-  allTabs = $state(true);
+  /** The app's colors. */
+  theme = $state<Theme>("dark");
+  /** What its panels are made of. */
+  surface = $state<Surface>("solid");
+  tuning = $state.raw<Tuning>({});
+  customMain = $state(CUSTOM_MAIN);
+  customAccent = $state<string | null>(CUSTOM_ACCENT);
+  /** How one song's cover turns into the next one's. */
+  coverLook = $state<CoverLook>("fade");
+  /** What the waveform's height stands for. */
+  waveMeasure = $state<Measure>("level");
+  /** The old "Top bar" setting, if one was picked; the layout takes it over once. */
+  #allTabs: boolean | undefined;
   /** SoundCloud comments along that waveform. Off until turned on. */
   waveComments = $state(false);
   /** The bass visualizer's strip. Off until turned on. */
@@ -255,7 +281,16 @@ export class View {
     this.artistSort = saved.artistSort ?? "name";
     this.featuredArtists = saved.featuredArtists ?? false;
     this.corners = saved.corners ?? "rounded";
-    this.allTabs = saved.allTabs ?? true;
+    const theme = saved.theme === "glass" ? "dark" : saved.theme;
+    this.theme = THEMES.some((t) => t.value === theme) ? (theme as Theme) : "dark";
+    const surface = saved.surface ?? (saved.theme === "glass" ? "frosted" : "solid");
+    this.surface = SURFACES.some((s) => s.value === surface) ? surface : "solid";
+    this.tuning = saved.tuning ?? {};
+    this.customMain = saved.customMain ?? CUSTOM_MAIN;
+    this.customAccent = saved.customAccent === undefined ? CUSTOM_ACCENT : saved.customAccent;
+    this.coverLook = saved.coverLook ?? "fade";
+    this.waveMeasure = saved.waveMeasure ?? "level";
+    this.#allTabs = saved.allTabs;
     this.waveComments = saved.waveComments ?? false;
     this.bassStrip = saved.bassStrip ?? false;
     this.bassOnly = saved.bassOnly ?? false;
@@ -403,13 +438,55 @@ export class View {
     this.#save();
   }
 
-  setAllTabs(on: boolean) {
-    this.allTabs = on;
+  setCorners(corners: Corners) {
+    this.corners = corners;
     this.#save();
   }
 
-  setCorners(corners: Corners) {
-    this.corners = corners;
+  setCoverLook(look: CoverLook) {
+    this.coverLook = look;
+    this.#save();
+  }
+
+  setWaveMeasure(measure: Measure) {
+    this.waveMeasure = measure;
+    this.#save();
+  }
+
+  /** What the old "Top bar" setting asked for. Answers once. */
+  takeTopPages(): "all" | "main" | null {
+    if (this.#allTabs === undefined) return null;
+    const asked = this.#allTabs ? "all" : "main";
+    this.#allTabs = undefined;
+    this.#save();
+    return asked;
+  }
+
+  setTheme(theme: Theme) {
+    this.theme = theme;
+    this.#save();
+  }
+
+  setSurface(surface: Surface) {
+    this.surface = surface;
+    this.#save();
+  }
+
+  /** Moves one slider of a surface; null puts them all back where they start. */
+  tune(surface: Surface, id: string | null, value = 0) {
+    const { [surface]: was, ...rest } = this.tuning;
+    this.tuning = id == null ? rest : { ...rest, [surface]: { ...was, [id]: value } };
+    this.#save();
+  }
+
+  setCustomMain(color: string) {
+    this.customMain = color;
+    this.#save();
+  }
+
+  /** null: the playing cover's color. */
+  setCustomAccent(color: string | null) {
+    this.customAccent = color;
     this.#save();
   }
 
@@ -606,7 +683,9 @@ export class View {
   }
 
   /** Opens a playlist (a step in the history). */
-  openPlaylist(p: PlaylistRef) {
+  openPlaylist(p: PlaylistRef, at?: number) {
+    // A song to scroll to and light up there.
+    if (at != null) this.focusTrack = at;
     if (this.screen === "playlist" && this.playlist?.id === p.id && !this.libraryExpanded) return this.setMiniFull(false);
     this.#leave();
     this.screen = "playlist";
@@ -678,6 +757,9 @@ export class View {
     this.organizeSongs = ids?.length ? [...ids] : null;
     this.go("organize");
   }
+
+  /** The section Settings shows, kept while the app is open. */
+  settingsSection = $state("playback");
 
   /** Settings should open at its Sound part. */
   showSound = false;
@@ -763,6 +845,24 @@ export class View {
     this.#show(next);
     this.arrived = { top: this.#scrolled.get(next) ?? 0 };
     this.#sync();
+  }
+
+  /** The panels and strips showing, for a saved layout. */
+  look(): Look {
+    return {
+      panelHidden: this.panelHidden,
+      panelRail: this.panelRail,
+      panelWidth: this.panelWidth,
+      nowPlaying: this.nowPlaying,
+      rightWidth: this.rightWidth,
+      wideWaveform: this.wideWaveform,
+      bassStrip: this.bassStrip,
+    };
+  }
+
+  setLook(look: Look) {
+    Object.assign(this, look);
+    this.#save();
   }
 
   setPanelWidth(w: number) {
@@ -874,7 +974,14 @@ export class View {
       featuredArtists: this.featuredArtists || undefined,
       waveComments: this.waveComments || undefined,
       corners: this.corners === "rounded" ? undefined : this.corners,
-      allTabs: this.allTabs ? undefined : false,
+      theme: this.theme === "dark" ? undefined : this.theme,
+      surface: this.surface === "solid" ? undefined : this.surface,
+      tuning: Object.keys(this.tuning).length ? this.tuning : undefined,
+      customMain: this.customMain === CUSTOM_MAIN ? undefined : this.customMain,
+      customAccent: this.customAccent === CUSTOM_ACCENT ? undefined : this.customAccent,
+      coverLook: this.coverLook === "fade" ? undefined : this.coverLook,
+      waveMeasure: this.waveMeasure === "level" ? undefined : this.waveMeasure,
+      allTabs: this.#allTabs,
       bassStrip: this.bassStrip || undefined,
       bassOnly: this.bassOnly || undefined,
       idleFade: this.idleFade,

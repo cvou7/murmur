@@ -32,6 +32,8 @@
   import type { AutoPlaylist } from "../lib/autorules";
   import { autoPictureUrl } from "../lib/api";
   import { openPage } from "../lib/open";
+  import { useLayout } from "../lib/layout.svelte";
+  import LayoutPiece from "./LayoutPiece.svelte";
 
   let {
     screens,
@@ -122,7 +124,8 @@
     addOnly?: boolean;
   } = $props();
 
-  const tabs = $derived<{ id: LibraryTab; label: string }[]>([
+  const layout = useLayout();
+  const allTabs = $derived<{ id: LibraryTab; label: string }[]>([
     ...(playlists || autos ? [{ id: "playlists" as const, label: "Playlists" }] : []),
     ...(browse
       ? [
@@ -131,6 +134,11 @@
         ]
       : []),
   ]);
+  const tabPiece = (id: LibraryTab) => `tab.${id}` as const;
+  /** The lists in the user's order, without the ones they hid. */
+  const tabs = $derived(
+    layout.show("tabs", (p) => allTabs.some((t) => tabPiece(t.id) === p)).map((p) => allTabs.find((t) => tabPiece(t.id) === p)!),
+  );
   /** The list showing: the one last picked, if its module is still on. */
   const tab = $derived(tabs.find((t) => t.id === browse?.libraryTab)?.id ?? tabs[0]?.id ?? null);
 
@@ -675,7 +683,7 @@
   </span>
 {:else if !screensOnly || screens.length}
 <aside
-  class="panel"
+  class="panel sheet"
   class:compact
   class:listOnly
   class:over={over === "panel"}
@@ -735,9 +743,10 @@
   {/if}
 
   {#if !screensOnly}
-    {#if browse && !compact}
-      <div class="tabs" role="group" aria-label="Library lists">
+    {#if browse && !compact && tabs.length}
+      <div class="tabs" role="group" aria-label="Library lists" data-zone="tabs" data-dir="x">
         {#each tabs as t (t.id)}
+          <LayoutPiece id={tabPiece(t.id)} zone="tabs">
           <button
             class="tab"
             class:on={tab === t.id}
@@ -750,11 +759,15 @@
           >
             {t.label}
           </button>
+          </LayoutPiece>
         {/each}
       </div>
     {/if}
 
-    {#if browse && (tab === "albums" || tab === "artists")}
+    <div class="lists" inert={layout.editing}>
+    {#if browse && !tabs.length}
+      <!-- The user hid every list. -->
+    {:else if browse && (tab === "albums" || tab === "artists")}
       {#key tab}
         <div class="browse"><LibraryBrowse kind={tab} view={browse} {compact} /></div>
       {/key}
@@ -828,6 +841,7 @@
         <p class="empty">Make one with +: a playlist that fills itself from rules.</p>
       {/if}
     {/if}
+    </div>
   {/if}
 </aside>
 {/if}
@@ -861,9 +875,6 @@
     height: 100%;
     overflow-y: auto;
     padding: var(--space-5) var(--space-3);
-    background: var(--color-surface);
-    border: var(--border-width) solid var(--color-border);
-    border-radius: var(--radius-lg);
   }
   .head {
     display: flex;
@@ -957,6 +968,14 @@
   .panel .tabs .tab.on {
     background: var(--color-primary-bg);
     color: var(--color-primary-text);
+  }
+  /* As wide while the layout is edited. */
+  .tabs :global(.piece) {
+    flex: 1 1 auto;
+  }
+  /* Nothing of its own: the lists sit in the panel as if it weren't there. */
+  .lists {
+    display: contents;
   }
   .section.over {
     background: var(--color-surface-active);

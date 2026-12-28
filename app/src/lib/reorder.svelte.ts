@@ -16,6 +16,10 @@ export interface ReorderGeometry {
   inset?: number;
 }
 
+/** Goes up by one when the size of lists changes (Edit layout), so a list that
+ *  draws only the rows in view measures them again. */
+export const rows = $state({ sized: 0 });
+
 export function rowHeight(): number {
   return (
     parseFloat(

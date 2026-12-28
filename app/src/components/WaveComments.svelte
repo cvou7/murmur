@@ -19,13 +19,14 @@
     const id = songId;
     if (!id) return;
     let cancelled = false;
+    const leave = new AbortController();
     void (async () => {
       let all: TimedComment[] = [];
       let offset: string | null = null;
       for (let page = 0; page < PAGES && !cancelled; page++) {
         const q: URLSearchParams = new URLSearchParams({ id });
         if (offset) q.set("offset", offset);
-        const r: { comments: TimedComment[]; next: string | null } = await get(`/api/search/song/comments?${q}`);
+        const r: { comments: TimedComment[]; next: string | null } = await get(`/api/search/song/comments?${q}`, leave.signal);
         if (cancelled) return;
         all = [...all, ...r.comments];
         read = { id, comments: all };
@@ -33,7 +34,10 @@
         if (!offset) break;
       }
     })().catch(() => {});
-    return () => (cancelled = true);
+    return () => {
+      cancelled = true;
+      leave.abort();
+    };
   });
 
   let width = $state(0);
@@ -118,7 +122,8 @@
     margin: 0;
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     box-shadow: var(--shadow-float);
     font-size: var(--font-size-sm);
     overflow-wrap: anywhere;

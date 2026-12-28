@@ -3,6 +3,7 @@
   // tiny cover, title and artist, plays, length, status and actions. Playing
   // a song queues the rest of the list after it, the way an album plays.
   // Rows can be picked with Ctrl and Shift for the menu and dragging.
+  import StickyGlass from "./StickyGlass.svelte";
   import { fitRow } from "../lib/rowfit";
   import type { Snippet } from "svelte";
   import { hasFile } from "../lib/track";
@@ -68,7 +69,7 @@
     /** The release this list is, so queued songs link back to it. */
     release?: ArtistKey;
     /** Opens a playlist ("In playlists"). */
-    onPlaylist?: (p: PlaylistRef) => void;
+    onPlaylist?: (p: PlaylistRef, at?: number) => void;
     /** The site mark on each row; off where every song is from one site. */
     showSite?: boolean;
     /** Narrowing keeps the site mark and drops plays and rating first. */
@@ -162,11 +163,15 @@
 
   /** Songs that can play: a playlist's grayed-out songs are only shown. */
   const playable = $derived(tracks.filter((r) => !r.unavailable));
+  /** A library song its source removed: dimmed, passed over, still tried
+   * when it's the one asked for. */
+  const removed = (r: SearchResult) => library.isGone({ source_gone: r.gone });
 
   function play(i: number) {
-    const at = playable.indexOf(tracks[i]);
+    const list = playable.filter((r) => !removed(r) || r === tracks[i]);
+    const at = list.indexOf(tracks[i]);
     if (at < 0) return;
-    player?.playItems(playable.map(spec), at, undefined, true);
+    player?.playItems(list.map(spec), at, undefined, true);
   }
 
   /** Rates a song; one that isn't in the library yet goes in first. */
@@ -274,6 +279,7 @@
 
 {#if headed}
   <div class="row head-row" style:grid-template-columns={cols}>
+    <StickyGlass />
     <span class="right">#</span>
     <span></span>
     <span>Title · Artist</span>
@@ -313,6 +319,8 @@
       class:current
       class:missing={dimMissing && !r.library}
       class:selected={selection.has(rowKey(r, i))}
+      class:removed={removed(r)}
+      title={removed(r) ? library.goneNote({ source: sourceFromUrl(r.url) ?? "youtube" }) : undefined}
       aria-current={current ? "true" : undefined}
       draggable={playlists ? "true" : undefined}
       ondragstart={(ev) => rowDragStart(ev, r, i)}
@@ -413,7 +421,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--color-surface);
+    background: var(--color-sticky);
     height: var(--button-height);
     border-bottom: var(--border-width) solid var(--color-border);
     border-radius: 0;
@@ -421,7 +429,7 @@
     color: var(--color-text-tertiary);
   }
   .head-row:hover {
-    background: var(--color-surface);
+    background: var(--color-sticky);
   }
   .row.plays {
     grid-template-columns: var(--art-xs) minmax(0, 3fr) minmax(0, 1fr) var(--space-8) var(--status-width-sm) calc(var(--control-size) * 2);
@@ -452,6 +460,9 @@
   }
   .row.gone .lead {
     filter: grayscale(1);
+  }
+  .row.removed > :global(:not(.actions)) {
+    opacity: var(--gone-opacity);
   }
   /* Everything but the buttons that add it. */
   .row.missing > :global(:not(.actions)) {
@@ -495,7 +506,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

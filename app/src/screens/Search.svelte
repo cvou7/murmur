@@ -59,6 +59,8 @@
   );
   const isActive = (id: SearchSource) => (id === "songs" ? isSongSource(view.source) : view.source === id);
   let lyricCount = $state<number | null>(null);
+  /** How many library songs have the words in their lyrics (the Library pill). */
+  let lyricMine = $state(0);
   let libraryCount = $state<number | null>(null);
   // A pill remembered from when its module was on isn't there now.
   $effect(() => {
@@ -352,9 +354,12 @@
       {/key}
     {:else if view.source === "library"}
       <OwnCards {view} artists={ownArtists} albums={ownAlbums} playlists={ownPlaylists} />
-      <LibraryResults query={view.query} {view} onCount={(n) => (libraryCount = n)} />
+      <LibraryResults query={view.query} {view} inLyrics={!!lyrics && !!lyricMine} onCount={(n) => (libraryCount = n)} />
+      {#if lyrics}
+        <LyricResults query={view.query} {lyrics} libraryOnly onMine={(n) => (lyricMine = n)} onOpenPlaylist={(p, at) => view.openPlaylist(p, at)} onArtist={(a, name) => view.openArtist({ ...a, name })} />
+      {/if}
     {:else if view.source === "lyrics" && lyrics}
-      <LyricResults query={view.query} {lyrics} online={lists.songs.songs} onArtist={(a, name) => view.openArtist({ ...a, name })} onCount={(n) => (lyricCount = n)} />
+      <LyricResults query={view.query} {lyrics} online={lists.songs.songs} onOpenPlaylist={(p, at) => view.openPlaylist(p, at)} onArtist={(a, name) => view.openArtist({ ...a, name })} onCount={(n) => (lyricCount = n)} />
     {:else if view.source === "artists"}
       <SearchCards kind="artists" {view} lists={lists.artists} {saved} sites={cardSites} />
     {:else if view.source === "albums"}

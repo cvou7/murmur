@@ -9,6 +9,7 @@
   import Said from "./Said.svelte";
   import { formatDate } from "../lib/dates";
   import { onMount } from "svelte";
+  import StickyGlass from "./StickyGlass.svelte";
   import Loading from "./Loading.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { usePlayer } from "../lib/player.svelte";
@@ -209,6 +210,7 @@
         {/if}
       {/if}
       <div class="go">
+        <StickyGlass />
         <button class="primary" disabled={step !== "" || !player || !outcome || outcome.added === 0} onclick={doImport}>
           {step === "working" ? `Importing…${progress ? ` ${n(progress.done)} of ${n(progress.total)}` : ""}` : "Import"}
         </button>
@@ -302,7 +304,7 @@
     margin-top: var(--space-6);
     padding: var(--space-4) 0;
     border-top: var(--border-width) solid var(--color-border);
-    background: var(--color-surface);
+    background: var(--color-sticky);
   }
   .ghost,
   .primary {

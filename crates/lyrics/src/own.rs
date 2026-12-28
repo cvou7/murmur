@@ -273,7 +273,9 @@ pub fn searchable(conn: &Connection) -> rusqlite::Result<Vec<Searchable>> {
             cover_url: r.get(5)?,
             source: SOURCE.into(),
             plain: l.plain,
-            synced: l.synced,
+            synced: l
+                .synced
+                .map(|s| serde_json::to_string(&s).expect("lines serialize")),
         })
     })?;
     rows.collect()

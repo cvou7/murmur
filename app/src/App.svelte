@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { connect } from "./lib/backend";
   import { View } from "./lib/view.svelte";
+  import { Appearance, layTokens, provideAppearance } from "./lib/appearance.svelte";
   import TopBar from "./components/TopBar.svelte";
   import Connecting from "./components/Connecting.svelte";
   import Shell from "./components/Shell.svelte";
@@ -10,6 +11,7 @@
   import UpdateNotice from "./components/UpdateNotice.svelte";
 
   const view = new View();
+  const appearance = provideAppearance(new Appearance(view));
   let modules = $state<string[] | null>(null);
   let error = $state<string | null>(null);
 
@@ -23,9 +25,12 @@
     }
   }
 
-  // Corner rounding is one attribute on the page; the tokens do the rest.
-  $effect(() => {
+  // The look is tokens on the page. Before anything draws, so what paints with
+  // them (the waveform) already finds the new ones.
+  $effect.pre(() => {
+    document.documentElement.dataset.surface = view.surface;
     document.documentElement.dataset.corners = view.corners;
+    layTokens(appearance.look.tokens);
   });
 
   onMount(start);
@@ -33,7 +38,7 @@
 
 <BrowserGuard />
 
-<div class="app">
+<div class="app" class:night={appearance.night}>
   {#if modules}
     <Shell {view} {modules} />
     <!-- A new install's first start. Changed folders reload the lists. -->

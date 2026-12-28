@@ -158,6 +158,53 @@ describe("leaving the expanded library", () => {
   });
 });
 
+describe("cover change and waveform", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("start plain, and are remembered", () => {
+    const v = new View();
+    expect([v.coverLook, v.waveMeasure]).toEqual(["fade", "level"]);
+    v.setCoverLook("onion");
+    v.setWaveMeasure("heard");
+    const again = new View();
+    expect([again.coverLook, again.waveMeasure]).toEqual(["onion", "heard"]);
+  });
+});
+
+describe("theme", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("is dark until another is picked, and is remembered", () => {
+    expect(new View().theme).toBe("dark");
+    new View().setTheme("cocoa");
+    expect(new View().theme).toBe("cocoa");
+  });
+
+  it("frosted glass, once a theme, is a surface under the dark theme now", () => {
+    localStorage.setItem("strata.view", JSON.stringify({ theme: "glass" }));
+    const v = new View();
+    expect([v.theme, v.surface]).toEqual(["dark", "frosted"]);
+  });
+
+  it("a theme or surface it doesn't know leaves the app as it starts", () => {
+    localStorage.setItem("strata.view", JSON.stringify({ theme: "neon", surface: "grain" }));
+    const v = new View();
+    expect([v.theme, v.surface]).toEqual(["dark", "solid"]);
+  });
+
+  it("keeps the custom colors and each surface's sliders", () => {
+    const v = new View();
+    v.setCustomMain("#204060");
+    v.setCustomAccent(null);
+    v.tune("frosted", "blur", 30);
+    v.tune("frosted", "see", 40);
+    v.tune("outline", "line", 2);
+    v.tune("outline", null);
+    const again = new View();
+    expect([again.customMain, again.customAccent, again.tuning]).toEqual(["#204060", null, { frosted: { blur: 30, see: 40 } }]);
+  });
+});
+
 describe("a playlist picked inside the expanded library", () => {
   beforeEach(() => localStorage.clear());
 

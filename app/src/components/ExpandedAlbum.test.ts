@@ -47,7 +47,7 @@ const { addMany, playItems } = vi.hoisted(() => ({
   addMany: vi.fn(async (list: unknown[]) => list.map((_, i) => ({ id: 100 + i, file_path: null }))),
   playItems: vi.fn(),
 }));
-vi.mock("../lib/library.svelte", () => ({ useLibrary: () => ({ version: 0, downloads: {}, downloadsOn: false, say() {}, addMany }) }));
+vi.mock("../lib/library.svelte", () => ({ useLibrary: () => ({ version: 0, downloads: {}, downloadsOn: false, say() {}, addMany, isGone: () => false }) }));
 vi.mock("../lib/player.svelte", async (actual) => ({
   ...(await actual<typeof import("../lib/player.svelte")>()),
   usePlayer: () => ({ setShuffle() {}, playItems, isCurrentSong: () => false, current: null, playing: false }),

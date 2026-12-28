@@ -169,12 +169,14 @@ pub fn app() -> App {
     let related = RelatedSlot::default();
     related.provide(Arc::new(Fake(sites.clone())));
     let ctx = CoreContext {
+        parts: Default::default(),
         config: Arc::new(Config::parse(std::path::Path::new("x.toml"), "").unwrap()),
         db: db.clone(),
         tools: murmur_core::Tools::path_only(),
         listens: Default::default(),
         related,
         catalog,
+        artist_order: Default::default(),
         sound: Default::default(),
     };
     let d = murmur_discovery::Discovery::start(&ctx)

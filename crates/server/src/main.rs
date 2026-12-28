@@ -97,6 +97,11 @@ async fn terminated() {
     std::future::pending().await
 }
 
+/// The browser extension and phone apps are built but held back from this
+/// release: neither has been tried with a real browser or phone. `true` brings
+/// both back (with their lines in the default config and the changelog).
+const BROWSER_AND_PHONES: bool = false;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -136,6 +141,7 @@ async fn main() -> Result<()> {
         m.update_on_start();
     }
     let ctx = CoreContext {
+        parts: Default::default(),
         sound: Default::default(),
         config: config.clone(),
         db,
@@ -143,6 +149,7 @@ async fn main() -> Result<()> {
         listens: Default::default(),
         related: Default::default(),
         catalog: Default::default(),
+        artist_order: Default::default(),
     };
 
     let mut modules: Vec<Arc<dyn Module>> = Vec::new();
@@ -214,8 +221,15 @@ async fn main() -> Result<()> {
     if config.module_enabled(murmur_discord::NAME) {
         modules.push(Arc::new(murmur_discord::Discord::start(&ctx)?));
     }
+    if BROWSER_AND_PHONES && config.module_enabled(murmur_extension::NAME) {
+        modules.push(Arc::new(murmur_extension::Extension::start(&ctx)?));
+    }
     if config.module_enabled(murmur_backup::NAME) {
         modules.push(Arc::new(murmur_backup::Backup::start(&ctx)?));
+    }
+    // Before playback, so the first song already starts at its highlight.
+    if config.module_enabled(murmur_highlights::NAME) {
+        modules.push(Arc::new(murmur_highlights::Parts::start(&ctx)?));
     }
     // Before playback, so the first song already sounds as chosen.
     if config.module_enabled(murmur_sound::NAME) {
@@ -233,6 +247,9 @@ async fn main() -> Result<()> {
     if config.module_enabled(murmur_palette::NAME) {
         modules.push(Arc::new(murmur_palette::Palette));
     }
+    if config.module_enabled(murmur_layout::NAME) {
+        modules.push(Arc::new(murmur_layout::Layout::start(&ctx)));
+    }
     if config.module_enabled(murmur_stats::NAME) {
         modules.push(Arc::new(murmur_stats::Stats::start(&ctx)));
     }
@@ -244,6 +261,12 @@ async fn main() -> Result<()> {
         let discovery = murmur_discovery::Discovery::start(&ctx)?;
         discovery.keep_fresh();
         modules.push(Arc::new(discovery));
+    }
+    let mut phones = None;
+    if BROWSER_AND_PHONES && config.module_enabled(murmur_subsonic::NAME) {
+        let m = murmur_subsonic::Subsonic::start(&ctx)?;
+        phones = Some(m.clone());
+        modules.push(Arc::new(m));
     }
     for m in &modules {
         tracing::info!(module = m.name(), "module on");
@@ -266,14 +289,20 @@ async fn main() -> Result<()> {
     })?;
     // Only now that the port is this backend's: another one with the same
     // config would have stopped above.
+    let key = murmur_core::AppKey::load_or_create(&murmur_core::AppKey::path_for(&config.path))?;
     let app = App {
         ctx,
         modules: modules.clone(),
         bin: Arc::new(murmur_core::files::SystemBin),
-        key: murmur_core::AppKey::load_or_create(&murmur_core::AppKey::path_for(&config.path))?,
+        key: key.clone(),
     };
     let router = build_router(app);
     tracing::info!("listening on http://{addr}");
+    // Phone apps get a listener of their own, only while the user has that
+    // on in Settings. This one stays on loopback.
+    if let Some(m) = phones {
+        m.open(router.clone(), key).await;
+    }
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     let server = axum::serve(listener, router).with_graceful_shutdown(async move {
         let _ = stop_rx.changed().await;

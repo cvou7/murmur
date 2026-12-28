@@ -1,9 +1,17 @@
 /*
  * Design tokens. Every color, size, radius, font and shadow in the UI comes
  * from here; `npm run lint` fails on raw values anywhere else.
- * One dark theme for now. Another theme is another set of these values.
+ * The dark theme is the default. Any other theme is worked out from one or two
+ * colors in lib/theme.ts and laid over the first block, on the page itself.
  */
-:root {
+
+/* Colors, and what is made of them. `.night` keeps these inside a colored or
+   light theme: the full view, Stats' story and Wrapped are always dark. */
+:root,
+.night {
+  /* Drawn by the browser itself: text boxes, date pickers. */
+  --color-scheme: dark;
+
   /* Color: true black, surfaces as faint lifts with hairline borders. */
   --color-bg: #000000;
   --color-surface: #0b0b0c;
@@ -14,6 +22,18 @@
   --color-border-strong: #2e2e33;
   /* The row "Locate playing song" lights up for a moment. */
   --color-locate: #34343a;
+
+  /* What floats over the page: menus, dialogs, toasts, tips. */
+  --color-float: var(--color-surface-raised);
+  /* Bars that stay put while a list scrolls under them (with StickyGlass). */
+  --color-sticky: var(--color-surface);
+  /* An artist page's top, behind or without a banner. */
+  --color-hero: var(--color-surface-raised);
+  /* Behind the words on the bass strip, so the line doesn't run through them. */
+  --color-strip-note: var(--color-bg);
+  /* Frost behind each of those, and behind an open dialog. Off in this theme. */
+  --float-filter: none;
+  --overlay-filter: none;
 
   /* Text: soft white, stepped down. */
   --color-text: #e8e6e3;
@@ -57,6 +77,11 @@
   --color-overlay: rgba(0, 0, 0, 0.55);
   /* Lighter: the tour leaves the app to be seen and used. */
   --color-tour-dim: rgba(0, 0, 0, 0.3);
+  /* Over a picture whatever the theme: the play mark on a cover under the
+     pointer, and a mix's name. */
+  --color-art-overlay: rgba(0, 0, 0, 0.55);
+  --color-on-overlay: #e8e6e3;
+  --text-shadow-on-overlay: 0 2px 12px rgba(0, 0, 0, 0.6);
   /* Discs behind small icons on artwork, so they read on any picture. */
   --color-art-disc: rgba(0, 0, 0, 0.4);
   --color-art-disc-hover: rgba(0, 0, 0, 0.55);
@@ -72,11 +97,49 @@
   /* How far above the text a banner's shade starts to come in. */
   --banner-shade-rise: 64px;
 
+  /* Full screen's floating panels: mostly solid, with a hint of the art through. */
+  --color-frost: rgba(20, 20, 22, 0.86);
+  /* Only two shadows: floating elements and large artwork (and the tour's dimming). */
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6);
+  /* The ring around the panel while something is held over it; its colour follows it. */
+  --shadow-ring: inset 0 0 0 2px;
+  --shadow-art: 0 4px 16px rgba(0, 0, 0, 0.5);
+  /* Everything but what the tour points at: a shadow big enough to dim the window. */
+  --shadow-spot: 0 0 0 100vmax var(--color-tour-dim);
+  --page-fade: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 35%,
+    var(--color-surface) 100%
+  );
+  /* On a see-through page a banner can't fade into the page's color, so these
+     fade the picture itself, and the shade behind its text. */
+  --page-mask: none;
+  --shade-mask: none;
+  --text-shadow-on-art: 0 2px 12px rgba(0, 0, 0, 0.6);
+  --shadow-full-art: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --lyric-glow: 0 0 24px rgba(255, 255, 255, 0.22);
+  --color-lyric-rest-big: rgba(255, 255, 255, 0.32);
+  /* A sung line's words not reached yet (karaoke). */
+  --color-lyric-word-rest: rgba(255, 255, 255, 0.4);
+  --shadow-story-text: 0 2px 24px var(--color-bg);
+  /* A line around the cards in the Now Playing panel, on the Outline surface. */
+  --card-ring: none;
+  /* Light along the edge of a pane of liquid glass. */
+  --panel-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.16), inset 1.5px 1.5px 1px rgba(255, 255, 255, 0.36),
+    inset -1.5px -1.5px 1px rgba(255, 255, 255, 0.18);
+  /* How the React module's light mixes into the page. */
+  --glow-blend: screen;
+}
+
+:root {
   /* Type: one typeface; hierarchy from size and weight. */
   --font-family:
     "Manrope Variable", "Manrope", "Segoe UI", "Yu Gothic UI", "Malgun Gothic",
     system-ui, sans-serif;
   --font-size-xs: 11px;
+  /* A number tucked under an icon (the speed on the Sound button). */
+  --font-size-badge: 10px;
   --font-size-sm: 12px;
   --font-size-md: 14px;
   --font-size-lg: 16px;
@@ -107,13 +170,6 @@
   --radius-pill: 999px;
   --border-width: 1px;
 
-  /* Only two shadows: floating elements and large artwork (and the tour's dimming). */
-  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6);
-  /* The ring around the panel while something is held over it; its colour follows it. */
-  --shadow-ring: inset 0 0 0 2px;
-  --shadow-art: 0 4px 16px rgba(0, 0, 0, 0.5);
-  /* Everything but what the tour points at: a shadow big enough to dim the window. */
-  --shadow-spot: 0 0 0 100vmax var(--color-tour-dim);
 
   /* Layout. */
   --titlebar-height: 36px;
@@ -122,6 +178,13 @@
   --topbar-side: 340px;
   --topbar-side-all: 450px;
   --search-min: 220px;
+  --search-small: 320px;
+  /* Settings and the window's buttons. */
+  --topbar-end: 200px;
+  /* The list of sections in Settings. */
+  --settings-list-width: 232px;
+  /* The same list where the page is short of room. */
+  --settings-list-narrow: 176px;
   --library-panel-width: 280px;
   /* The smallest cover in the panel's grid view. */
   --library-tile: 88px;
@@ -134,6 +197,8 @@
   --library-panel-min: 200px;
   --library-panel-max: 420px;
   --panel-gap: 8px;
+  /* The line around the window's big panels (.sheet). */
+  --panel-border-width: var(--border-width);
   --row-height: 52px;
   /* A song its source removed, in its place in a list. */
   --gone-opacity: 0.4;
@@ -174,6 +239,11 @@
   --activity-bar: 2px;
   --scrollbar-width: 10px;
   --player-height: 84px;
+  /* Its other heights (Edit layout), with the cover and Play in the tall one. */
+  --player-height-slim: 60px;
+  --player-height-tall: 116px;
+  --art-tall: 84px;
+  --control-main-tall: 44px;
   --art-md: 56px;
   --now-playing-width: 320px;
   --now-playing-min: 260px;
@@ -181,6 +251,8 @@
   /* The main panel keeps at least this much room: in a narrow window the
      side panels give way first (down to their minimums). */
   --content-min-width: 400px;
+  /* The page while the layout is edited: narrower, so every panel stays in sight. */
+  --edit-page-min-width: 340px;
   /* Dragged this far under the minimum, the right panel hides. */
   --now-playing-hide-slack: 160px;
   --control-size: 32px;
@@ -191,15 +263,19 @@
   --wave-comment: 16px;
   --waveform-bar: 2px;
   --waveform-gap: 1px;
+  /* A highlight under the seek bar: its line, and its ends while editing. */
+  --highlight-line: 2px;
+  --highlight-mark: 7px;
+  --highlight-grip: 5px;
+  --highlight-room: 8px;
   --bass-strip-height: 52px;
   --loading-dot: 4px;
   --volume-width: 96px;
+  --volume-width-narrow: 72px;
   --menu-width: 180px;
   --effects-width: 270px;
   --queue-pop-width: 320px;
   --queue-pop-height: 360px;
-  /* Full screen's floating panels: mostly solid, with a hint of the art through. */
-  --color-frost: rgba(20, 20, 22, 0.86);
   --menu-max-height: 320px;
   /* The songs-not-found list on a playlist page; more scroll. */
   --missing-list-height: 50vh;
@@ -216,6 +292,27 @@
   --prompt-width: 440px;
   --prompt-art: 104px;
   --prompt-text: 340px;
+  /* Find another copy */
+  --copy-width: 660px;
+  --copy-height: 70vh;
+  /* Settings, Appearance: a card showing what a choice looks like, the drawn
+     app in it, and the color picker. */
+  --look-width: 1060px;
+  --sample-panel: 30px;
+  --sample-side: 5px;
+  --sample-line: 3px;
+  --sample-foot: 20px;
+  --sample-cover: 22px;
+  --sample-glow: 14px;
+  --glass-sample: linear-gradient(135deg, #4781dc 0 38%, #c93b80 38% 62%, #101a44 62%);
+  --look-slider: 340px;
+  --picker-width: 262px;
+  --picker-height: 150px;
+  --picker-strip: 10px;
+  --picker-dot: 14px;
+  --picker-shades: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  --picker-hues: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  --picker-ring: 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 0 0 2px #fff;
   --switch-width: 32px;
   --switch-height: 18px;
   --pill-height: 32px;
@@ -247,13 +344,6 @@
   --site-icon: 20px;
   --page-play: 52px;
   --page-blur: 48px;
-  --page-fade: linear-gradient(
-    to bottom,
-    transparent 0%,
-    transparent 35%,
-    var(--color-surface) 100%
-  );
-  --text-shadow-on-art: 0 2px 12px rgba(0, 0, 0, 0.6);
   --about-width: 720px;
   /* Resolve metadata: room for the actions beside each song. */
   --resolve-width: 960px;
@@ -265,6 +355,9 @@
   --sound-width: 480px;
   --band-width: 20px;
   --band-height: 128px;
+  /* The player bar's Sound popup: its width, and shorter bands. */
+  --sound-popup-width: 340px;
+  --band-height-compact: 96px;
   /* The full-screen Now Playing view: its cover, and how wide the lyrics run. */
   --full-art: min(52vh, 34vw);
   /* A music video in the cover's place: 16:9, leaving room for the names and the player bar. */
@@ -308,7 +401,17 @@
   --mini-full-gap: clamp(24px, 5cqw, 64px);
   --mini-full-blur: 60px;
   --mini-full-video: min(100cqw - 48px, 100cqh);
-  --shadow-full-art: 0 24px 64px rgba(0, 0, 0, 0.55);
+  /* The frosted glass theme's backdrop: what shows with nothing playing, the
+     look of the blurred cover, and the shade over it, deepest under the player
+     bar, whose text has no panel behind it. */
+  --glass-idle: radial-gradient(ellipse 90% 80% at 25% 15%, #2b2c31, #0e0e10 80%);
+  --glass-cover: blur(24px) saturate(1.6) brightness(0.52);
+  --glass-shade: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.5) 0%,
+    rgba(0, 0, 0, 0.25) 45%,
+    rgba(0, 0, 0, 0.6) 100%
+  );
   --full-shade: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0.25) 0%,
@@ -323,13 +426,9 @@
   /* The last part of the pause it brightens over (0.2 = the final fifth). */
   --lyric-coming-window: 0.5;
   --lyric-rest-scale-big: 0.9;
-  --lyric-glow: 0 0 24px rgba(255, 255, 255, 0.22);
   --lyric-far-blur: 1.5px;
   /* Room beside full-screen lyrics for the glow to fade out in. */
   --lyric-glow-room-big: 48px;
-  --color-lyric-rest-big: rgba(255, 255, 255, 0.32);
-  /* A sung line's words not reached yet (karaoke). */
-  --color-lyric-word-rest: rgba(255, 255, 255, 0.4);
   /* Masks that fade synced lyrics out at the top and bottom edges. */
   --lyrics-fade: linear-gradient(to bottom, transparent 0%, #000 10%, #000 85%, transparent 100%);
   --mask-solid: #000;
@@ -353,7 +452,6 @@
   --story-number: clamp(80px, 28cqw, 220px);
   --story-info: 170px;
   --story-info-width: 340px;
-  --shadow-story-text: 0 2px 24px var(--color-bg);
 
   /* Motion: moderate and smooth. */
   --duration-fast: 120ms;
@@ -369,6 +467,27 @@
   --duration-sweep: 1400ms;
   --duration-bounce: 1200ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* How much room lists and panels take (Edit layout). */
+:root[data-density="compact"] {
+  --row-height: 40px;
+  --art-xs: 28px;
+  --art-sm: 34px;
+  --art-panel: 28px;
+  --panel-gap: 6px;
+  --space-4: 10px;
+  --space-5: 12px;
+  --space-6: 18px;
+}
+:root[data-density="roomy"] {
+  --row-height: 64px;
+  --art-xs: 48px;
+  --art-sm: 54px;
+  --art-panel: 48px;
+  --panel-gap: 12px;
+  --space-5: 20px;
+  --space-6: 30px;
 }
 
 /* A low window keeps its room for the lists. */
@@ -404,4 +523,49 @@
   --radius-art: 10px;
   --radius-md: 14px;
   --radius-lg: 18px;
+}
+
+/* Frosted glass and liquid glass (Settings, Appearance, Surface): the full view's look in the whole app.
+   The playing song's cover, blurred, lies behind everything (GlassBackdrop),
+   and surfaces are see-through. Panels need no blur of their own, because what
+   is behind them is blurred already; only what lies over text gets one. */
+:root:is([data-surface="frosted"], [data-surface="liquid"]),
+:root:is([data-surface="frosted"], [data-surface="liquid"]) .night:not(.sample) {
+  /* Darken the cover behind panels, lift what sits on them. */
+  --color-surface: rgba(10, 10, 12, 0.42);
+  --color-surface-raised: rgba(255, 255, 255, 0.08);
+  --color-surface-hover: rgba(255, 255, 255, 0.1);
+  --color-surface-active: rgba(255, 255, 255, 0.13);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
+  --color-locate: rgba(255, 255, 255, 0.24);
+  --color-float: rgba(28, 28, 32, 0.86);
+  --color-sticky: transparent;
+  --color-hero: transparent;
+  --color-strip-note: var(--color-frost);
+  --float-filter: blur(14px);
+  --overlay-filter: blur(16px);
+
+  /* The greys are lighter: they have to read over any cover. */
+  --color-text-secondary: #cbc9c6;
+  --color-text-tertiary: #bebcb9;
+  --color-text-on-art: #dcdad7;
+
+  --color-progress-track: rgba(255, 255, 255, 0.16);
+  --color-volume-track: rgba(255, 255, 255, 0.24);
+  --color-scrollbar: rgba(255, 255, 255, 0.2);
+  --color-placeholder-art: rgba(255, 255, 255, 0.08);
+
+  --page-fade: linear-gradient(transparent, transparent);
+  --page-mask: linear-gradient(to bottom, #000 30%, transparent 88%);
+  --shade-mask: linear-gradient(to bottom, #000 60%, transparent 100%);
+}
+
+/* Liquid glass: clearer, with rounder panels that catch light along their edge.
+   GlassBackdrop bends the picture there. */
+:root[data-surface="liquid"][data-corners="rounded"] {
+  --radius-lg: 20px;
+}
+:root[data-surface="liquid"][data-corners="rounder"] {
+  --radius-lg: 26px;
 }

@@ -16,6 +16,11 @@
 //!   read from a title need `"read": {"title", "artists"}`, the names the
 //!   user went through, and are taken only if they're still the same.
 //! - `POST /{track_id}/copy` `{"choice"}`: plays the song from another copy.
+//! - `POST /{track_id}/search` `{"query"}`: copies of a removed song to pick
+//!   from, by the user's own words or a pasted link. `query` left out: the
+//!   song's title and artist.
+//! - `POST /{track_id}/pick` `{"lookup_id", "candidate"}`: plays the song
+//!   from one of those.
 //! - `POST /{track_id}/copy/undo`: back to the link it had.
 //! - `POST /{track_id}/dismiss` `{"kinds": [..]}`: fine as it is.
 //! - `POST /{track_id}/show` `{"kinds": [..]}`: takes that back.
@@ -38,10 +43,11 @@ use serde_json::{json, Value};
 
 use crate::apply::{self, Snapshot};
 use crate::candidate::{Candidate, Field};
+use crate::copies::{self, SearchError};
 use crate::problems::{self, Kind, Problem, Troubled};
 use crate::routes::{check_cover, internal, record};
 use crate::suggest::{self, Choice, Found};
-use crate::{store, watch, Metadata};
+use crate::{sources, store, watch, Metadata};
 
 const MAX_SONGS: usize = 5000;
 /// Changes shown under Recently changed.
@@ -58,6 +64,8 @@ pub fn router(m: Metadata) -> Router {
         .route("/{track_id}/apply", post(apply_one))
         .route("/{track_id}/copy", post(copy))
         .route("/{track_id}/copy/undo", post(undo_copy))
+        .route("/{track_id}/search", post(search))
+        .route("/{track_id}/pick", post(pick))
         .route("/{track_id}/dismiss", post(dismiss))
         .route("/{track_id}/show", post(show))
         .with_state(m)
@@ -494,6 +502,32 @@ fn moving(e: MoveError) -> Response {
     }
 }
 
+/// Plays the song from `c` from now on, remembering where it was for Undo.
+fn switch(m: &Metadata, track_id: i64, c: &Candidate) -> Result<Value, Response> {
+    let to = new_source(c).ok_or_else(expired)?;
+    let conn = m.db.conn();
+    // Moved twice: Undo still goes back to where it was at first.
+    let first: Option<String> = conn
+        .query_row(
+            "SELECT m.before FROM metadata_moves m JOIN tracks t ON t.id = m.track_id
+              WHERE m.track_id = ?1 AND m.to_url = t.source_url",
+            [track_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    let old = track_sources::move_to(&conn, track_id, &to).map_err(moving)?;
+    let before = first.unwrap_or_else(|| serde_json::to_string(&old).expect("json"));
+    conn.execute(
+        "INSERT OR REPLACE INTO metadata_moves (track_id, before, to_url, label)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![track_id, before, to.source_url, c.source_label],
+    )
+    .map_err(internal)?;
+    let track = tracks::get(&conn, track_id).map_err(internal)?;
+    Ok(json!({ "track": track }))
+}
+
 async fn copy(
     State(m): State<Metadata>,
     Path(track_id): Path<i64>,
@@ -508,28 +542,90 @@ async fn copy(
                 .iter()
                 .find(|c| c.id == b.choice)
                 .ok_or_else(expired)?;
-            let to = new_source(&c.candidate).ok_or_else(expired)?;
-            let conn = m.db.conn();
-            // Moved twice: Undo still goes back to where it was at first.
-            let first: Option<String> = conn
-                .query_row(
-                    "SELECT m.before FROM metadata_moves m JOIN tracks t ON t.id = m.track_id
-                      WHERE m.track_id = ?1 AND m.to_url = t.source_url",
-                    [track_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)?;
-            let old = track_sources::move_to(&conn, track_id, &to).map_err(moving)?;
-            let before = first.unwrap_or_else(|| serde_json::to_string(&old).expect("json"));
-            conn.execute(
-                "INSERT OR REPLACE INTO metadata_moves (track_id, before, to_url, label)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![track_id, before, to.source_url, c.candidate.source_label],
-            )
-            .map_err(internal)?;
-            let track = tracks::get(&conn, track_id).map_err(internal)?;
-            Ok(Json(json!({ "track": track })))
+            switch(&m, track_id, &c.candidate).map(Json)
+        })
+        .await
+    };
+    reply(run.await)
+}
+
+/// A song that needs another copy: removed at its source, with no file.
+/// Also one marked as fine, which is still removed.
+fn removed(m: &Metadata, track_id: i64) -> Result<tracks::Track, Response> {
+    tracks::get(&m.db.conn(), track_id)
+        .map_err(internal)?
+        .filter(|t| t.source_gone)
+        .ok_or_else(|| error(StatusCode::CONFLICT, "this song isn't removed any more"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchBody {
+    query: Option<String>,
+}
+
+async fn search(
+    State(m): State<Metadata>,
+    Path(track_id): Path<i64>,
+    b: Body<SearchBody>,
+) -> Response {
+    let run = async {
+        let b = body(b)?;
+        let t = removed(&m, track_id)?;
+        let query = b.query.unwrap_or_else(|| {
+            let title = sources::search_title(&t.title);
+            match &t.artist {
+                Some(a) => format!("{a} {title}"),
+                None => title,
+            }
+            .chars()
+            .take(copies::MAX_QUERY)
+            .collect()
+        });
+        let mut got = copies::search(&m, &query).await.map_err(|e| {
+            let status = match e {
+                SearchError::Offline => StatusCode::BAD_GATEWAY,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            error(status, e.to_string())
+        })?;
+        // Never the link that's gone.
+        got.found.retain(|c| {
+            new_source(c).is_some_and(|n| {
+                Some(&n.source_url) != t.source_url.as_ref()
+                    && (n.source_id.is_none() || n.source_id != t.source_id)
+            })
+        });
+        copies::rank(&mut got.found, &t.title, t.duration);
+        let lookup_id = m.remember_lookup(track_id, got.found.clone());
+        Ok(Json(json!({
+            "lookup_id": lookup_id,
+            "query": query,
+            "results": got.found,
+            "missed": got.missed,
+        })))
+    };
+    reply(run.await)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickBody {
+    lookup_id: u64,
+    candidate: String,
+}
+
+async fn pick(State(m): State<Metadata>, Path(track_id): Path<i64>, b: Body<PickBody>) -> Response {
+    let run = async {
+        let b = body(b)?;
+        blocking(move || {
+            removed(&m, track_id)?;
+            let c = m
+                .looked(b.lookup_id)
+                .filter(|l| l.track_id == track_id)
+                .and_then(|l| l.candidates.into_iter().find(|c| c.id == b.candidate))
+                .ok_or_else(|| error(StatusCode::GONE, "that search is too old; search again"))?;
+            switch(&m, track_id, &c).map(Json)
         })
         .await
     };

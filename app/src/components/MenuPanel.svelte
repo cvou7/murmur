@@ -235,7 +235,7 @@
           aria-expanded={entry.items ? open?.item === entry : undefined}
           onclick={(e) => pick(entry, e)}
           onpointerenter={(e) => hover(entry, e.currentTarget)}
-          >{#if entry.checked !== undefined && !choices}<span class="mark" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{:else if entry.checked !== undefined}{:else}{@const icon = entry.icon ?? menuIcon(entry.label)}{#if icon}<span class="mark" aria-hidden="true"><Icon name={icon} size="sm" /></span>{/if}{/if}<span class="label">{entry.label}</span>{#if choices}<span class="mark tick" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{/if}{#if entry.items}<span class="chev"><Icon name="forward" size="sm" /></span>{/if}{#if entry.on !== undefined}<span
+          >{#if entry.checked !== undefined && !choices}<span class="mark" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{:else if entry.checked !== undefined}{:else}{@const icon = entry.icon ?? menuIcon(entry.label)}{#if icon}<span class="mark" aria-hidden="true"><Icon name={icon} size="sm" /></span>{/if}{/if}<span class="label">{entry.label}</span>{#if entry.already}{@const has = entry.already()}{#if has}<span class="already" class:all={has.all} title={has.text}>{#if has.all}<span role="img" aria-label={has.text}><Icon name="check" size="sm" /></span>{:else}{has.text}{/if}</span>{/if}{/if}{#if choices}<span class="mark tick" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{/if}{#if entry.items}<span class="chev"><Icon name="forward" size="sm" /></span>{/if}{#if entry.on !== undefined}<span
               class="switch"
               class:on={entry.on}
               aria-hidden="true"><span class="knob"></span></span
@@ -266,12 +266,23 @@
     min-width: var(--menu-width);
     max-width: var(--dialog-width);
     padding: var(--space-2);
-    background: var(--color-surface-raised);
+    background: transparent;
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-float);
     outline: none;
     visibility: hidden;
+  }
+  /* The fill is a layer behind: a blur on the menu itself would pin the
+     lists that open beside it to the menu. */
+  .menu::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
   }
   .menu.placed {
     visibility: visible;
@@ -328,6 +339,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* "Already in here", at the end of a playlist in "Add to playlist". */
+  .already {
+    display: inline-flex;
+    flex: none;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-tertiary);
+  }
+  .already.all {
+    color: var(--color-text-secondary);
   }
   .chev {
     display: inline-flex;

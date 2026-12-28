@@ -3,7 +3,7 @@
 // one album; the user's ratings and plays come from their own modules, so
 // sorting by them happens here.
 
-import { matches, query } from "./find";
+import { matches, query, type Place } from "./find";
 import { localAlbumId, localSingleId } from "./pages";
 import type { ReleaseKind, Track } from "./types";
 
@@ -103,6 +103,13 @@ export function artistAlbums(artist: LibraryArtist, albums: LibraryAlbum[]): { a
   }
   on.sort((a, b) => most(a.released, b.released) || byText(a.title, b.title));
   return { albums: on, others: artist.tracks.filter((id) => left.has(id)) };
+}
+
+/** Each song's place in a list sorted by artist, from the albums as listed. */
+export function albumPlaces(albums: LibraryAlbum[]): Map<number, Place> {
+  const out = new Map<number, Place>();
+  albums.forEach((a, group) => a.tracks.forEach((id, at) => out.set(id, { artist: a.artist, album: a.title, group, at })));
+  return out;
 }
 
 /** What the user's modules know about a song; absent ones are off. */

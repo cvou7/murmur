@@ -11,6 +11,7 @@
   import Said from "./Said.svelte";
   import { formatDateTime } from "../lib/dates";
   import { onDestroy, onMount, tick } from "svelte";
+  import StickyGlass from "./StickyGlass.svelte";
   import Loading from "./Loading.svelte";
   import Cover from "./Cover.svelte";
   import ImportRow from "./ImportRow.svelte";
@@ -346,6 +347,7 @@
     {/if}
 
     <div class="go">
+      <StickyGlass />
       <button
         class="primary"
         disabled={working || c.matched === 0 || !name.trim()}
@@ -508,7 +510,7 @@
     margin-top: var(--space-4);
     padding: var(--space-4) 0;
     border-top: var(--border-width) solid var(--color-border);
-    background: var(--color-surface);
+    background: var(--color-sticky);
   }
   .ghost,
   .primary {

@@ -111,6 +111,7 @@ describe("find duplicates", () => {
       const v = new View();
       v.go("settings");
       render(Shell, { view: v, modules });
+      await fireEvent.click(await screen.findByRole("button", { name: "Library" }));
       await fireEvent.click(await screen.findByRole("button", { name: "Find duplicates…" }));
       expect(v.screen).toBe("resolve");
       expect((await screen.findByRole("tab", { name: "Duplicates 3" })).getAttribute("aria-selected")).toBe("true");

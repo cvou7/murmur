@@ -7,16 +7,17 @@
 
   let {
     error,
+    below = 0,
     onRetry,
     onSkip,
     onDismiss,
-  }: { error: string; onRetry: () => void; onSkip: () => void; onDismiss: () => void } = $props();
+  }: { error: string; /** Pixels under the panels it stays clear of. */ below?: number; onRetry: () => void; onSkip: () => void; onDismiss: () => void } = $props();
 
   const f = $derived(friendlyError(error));
   let details = $state(false);
 </script>
 
-<div class="card" role="alert">
+<div class="card" role="alert" style:--below={`${below}px`}>
   <div class="text">
     <strong>{f.title}</strong>
     {#if f.reason}<span class="reason">{f.reason}</span>{/if}
@@ -34,7 +35,7 @@
   .card {
     position: fixed;
     left: 50%;
-    bottom: calc(var(--player-height) + var(--space-6));
+    bottom: calc(var(--below) + var(--space-6));
     transform: translateX(-50%);
     z-index: 15;
     width: max-content;
@@ -43,7 +44,8 @@
     align-items: center;
     gap: var(--space-5);
     padding: var(--space-4) var(--space-5);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-float);

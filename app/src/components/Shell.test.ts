@@ -91,12 +91,11 @@ describe("shell", () => {
     expect(screen.getByRole("button", { name: "Songs" })).toBeTruthy();
   });
 
-  it("lists Downloads under ⋯ in the top bar when the module is on", async () => {
+  it("has Downloads in the top bar when the module is on", async () => {
     render(Shell, { view: new View(), modules: ["downloads"] });
-    await fireEvent.click(screen.getByRole("button", { name: "Other views" }));
-    expect(screen.getByRole("menuitem", { name: "Downloads" })).toBeTruthy();
-    // The screens are no longer listed in the library panel.
-    expect(screen.queryByRole("button", { name: "Downloads" })).toBeNull();
+    // Once: the screens are no longer listed in the library panel too.
+    expect(screen.getAllByRole("button", { name: "Downloads" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Other views" })).toBeNull();
   });
 
   it("leaves no trace of playback when the module is off", async () => {

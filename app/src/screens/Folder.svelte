@@ -2,7 +2,7 @@
   import { menuAt } from "../lib/menuat";
   import Said from "../components/Said.svelte";
   import { keep, kept } from "../lib/keep";
-  import { progressive } from "../lib/progressive.svelte";
+  import { windowed } from "../lib/windowed.svelte";
   import { formatRelease } from "../lib/dates";
   import ColumnHead from "../components/ColumnHead.svelte";
   import SortLabel from "../components/SortLabel.svelte";
@@ -14,7 +14,7 @@
   // A song in two of them shows once. Deleting the folder keeps its playlists.
   // Rows can be picked with Ctrl and Shift and dragged onto playlists
   // .
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { ApiError, get } from "../lib/api";
   import { formatTime, usePlayer } from "../lib/player.svelte";
   import { useLibrary } from "../lib/library.svelte";
@@ -40,6 +40,7 @@
   import { songMenu, trackSong } from "../lib/songmenu";
   import { libraryGo } from "../lib/goto";
   import { useArtists } from "../lib/artists.svelte";
+  import { artistPlaces } from "../lib/librarylists.svelte";
   import { endSongDrag, startSongDrag } from "../lib/drag.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import ListSearch from "../components/ListSearch.svelte";
@@ -146,6 +147,7 @@
   const sortKey = $derived(`folder:${id}`);
   const sort = $derived(id != null ? view.sortOf(sortKey) : null);
   const q = $derived(query(findText));
+  const placeOf = artistPlaces(artistPages, () => sort?.key === "artist", () => songs);
   const ordered = $derived(
     sortBy(songs, sort, (t) => ({
       ...t,
@@ -155,6 +157,7 @@
       released: trackYears.of(t.id),
       source: sourceName(t.source),
       downloaded: hasFile(t),
+      place: placeOf(t),
     })),
   );
   /** Plays and Rating are columns only when their modules are on. */
@@ -189,7 +192,20 @@
     ),
   );
   const shown = $derived(q ? ordered.filter((t) => matches(q, [t.title, t.artist, t.album])) : ordered);
-  const drawn = progressive(() => shown.length, () => id);
+  const drawn = windowed(() => shown.length, () => list);
+  let list: HTMLOListElement | undefined = $state();
+  // "Locate playing song": its row may not be in the page yet.
+  // svelte-ignore state_referenced_locally
+  let locateSeen = view.locating;
+  $effect(() => {
+    const n = view.locating;
+    if (n === locateSeen || !shown.length) return;
+    locateSeen = n;
+    untrack(() => {
+      const at = shown.findIndex((t) => player?.isCurrentSong(t));
+      if (at >= 0) void drawn.show(at);
+    });
+  });
   function setSort(s: Sort | null) {
     if (id != null) view.setSort(sortKey, s);
   }
@@ -207,6 +223,7 @@
   function rowDragStart(e: DragEvent, trackId: number) {
     const ts = picked(trackId);
     if (!ts.length) return;
+    drawn.hold();
     startSongDrag(e, { kind: "tracks", ids: ts.map((t) => t.id), label: ts.length === 1 ? ts[0].title : `${ts.length} songs` });
   }
 
@@ -461,8 +478,9 @@
         {#if shown.length === 0}
           <p class="quiet nothing">Nothing in this folder matches “{findText.trim()}”.</p>
         {/if}
-        <ol class="list" aria-label={`${name} songs`}>
-          {#each shown.slice(0, drawn.count) as t, i (t.id)}
+        <ol class="list" aria-label={`${name} songs`} bind:this={list} style={drawn.style}>
+          {#each shown.slice(drawn.start, drawn.end) as t, k (t.id)}
+            {@const i = drawn.start + k}
             {@const current = player?.isCurrentSong(t) ?? false}
             {@const st = status(t)}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -476,7 +494,10 @@
               aria-current={current ? "true" : undefined}
               draggable="true"
               ondragstart={(ev) => rowDragStart(ev, t.id)}
-              ondragend={endSongDrag}
+              ondragend={() => {
+                drawn.release();
+                endSongDrag();
+              }}
               data-row={i}
               onmousedown={(ev) => selection.sweep(ev, i, order)}
               onclick={(ev) => onRowItself(ev) && selection.click(ev, t.id, order)}
@@ -583,11 +604,13 @@
     filter: blur(var(--page-blur));
     transform: scale(1.3);
     opacity: 0.45;
+    mask-image: var(--page-mask);
   }
   .fade {
     position: absolute;
     inset: 0;
     background: var(--page-fade);
+    mask-image: var(--page-mask);
   }
   .cover {
     position: relative;

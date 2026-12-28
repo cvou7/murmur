@@ -139,6 +139,27 @@ describe("command palette", () => {
     }
   });
 
+  it("finds the settings of the features that are on", async () => {
+    const all = ["downloads", "playback", "palette", "highlights", "subsonic", "extension", "sound"];
+    render(Shell, { modules: all, view: new View() });
+    await ctrlK();
+    for (const [typed, title] of [
+      ["highlights", "Highlights settings"],
+      ["phone", "Phone apps settings"],
+      ["extension", "Browser extension settings"],
+      ["frosted", "Surface"],
+      ["mosaic", "Cover change"],
+    ]) {
+      await fireEvent.input(box(), { target: { value: typed } });
+      await waitFor(() => expect(options().join("|")).toContain(title));
+    }
+    cleanup();
+    render(Shell, { modules: ["downloads", "palette"], view: new View() });
+    await ctrlK();
+    await fireEvent.input(box(), { target: { value: "highlights" } });
+    await waitFor(() => expect(options()).toEqual([]));
+  });
+
   it("works with an empty library", async () => {
     library = [];
     render(Shell, { view: new View(), modules: ["palette", "playback", "playlists", "search"] });

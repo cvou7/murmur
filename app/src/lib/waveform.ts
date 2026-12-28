@@ -1,5 +1,22 @@
 // Turning stored peaks into the bars the seek bar draws.
 
+/** What the bars' height stands for (Settings, Appearance). The backend measures it. */
+export type Measure = "level" | "tops" | "heard";
+export const MEASURES: readonly { value: Measure; label: string }[] = [
+  { value: "level", label: "Average level" },
+  { value: "tops", label: "Peaks" },
+  { value: "heard", label: "Heard loudness" },
+];
+
+/** Where a song's waveform is, measured that way. */
+export function waveformPath(song: { kind: "track"; track_id: number } | { kind: "stream"; url: string }, measure: Measure): string {
+  const query = new URLSearchParams();
+  if (song.kind === "stream") query.set("url", song.url);
+  if (measure !== "level") query.set("measure", measure);
+  const path = song.kind === "track" ? `/api/playback/waveform/${song.track_id}` : "/api/playback/waveform/stream";
+  return query.size ? `${path}?${query}` : path;
+}
+
 /**
  * Groups peaks into `bars`, scaled so the tallest is 1. A stored peak is a
  * slice's power next to the song's loudest. A bar averages the power of its

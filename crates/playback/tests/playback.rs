@@ -950,6 +950,43 @@ async fn a_stream_that_wont_start_is_skipped_within_limits_with_mpv() {
     p.shutdown().await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_library_stream_that_wont_start_has_its_link_looked_at_next_with_mpv() {
+    use murmur_core::track_sources;
+
+    let Some(cfg) = with_mpv() else {
+        eprintln!("mpv not installed; skipping");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("t.db")).unwrap());
+    let add = |id: &str| {
+        let song = NewTrack {
+            source: "youtube".into(),
+            source_id: Some(id.into()),
+            source_url: Some(format!("https://www.youtube.com/watch?v={id}")),
+            title: id.into(),
+            ..Default::default()
+        };
+        tracks::insert_or_get(&db.conn(), &song).unwrap().0.id
+    };
+    let (_first, bad) = (add("good0000001"), add("bad00000001"));
+    let cfg = fake_site(dir.path(), cfg).await;
+    let p = Playback::start_with(db.clone(), cfg).await.unwrap();
+    call(
+        &p,
+        "POST",
+        "/play",
+        Some(json!({ "items": [{ "track_id": bad }] })),
+    )
+    .await;
+    wait_for(&p, "a stop", |s| s["error"].is_string()).await;
+    let due = track_sources::next_due(&db.conn(), &[]).unwrap().unwrap();
+    assert_eq!(due.0, bad);
+    p.shutdown().await;
+}
+
 #[tokio::test]
 async fn the_sound_settings_are_taken_by_mpv_before_and_during_songs() {
     let Some(cfg) = with_mpv() else {

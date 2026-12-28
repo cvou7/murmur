@@ -1,9 +1,12 @@
 // The panel's album and artist lists as last read, shared so switching tabs
 // shows them at once while they're read again.
 
+import { untrack } from "svelte";
 import { loadTotals } from "./albumcounts.svelte";
 import { get } from "./api";
-import type { LibraryLists } from "./librarylists";
+import type { Artists } from "./artists.svelte";
+import type { Place } from "./find";
+import { albumPlaces, type LibraryLists } from "./librarylists";
 
 /** How soon to ask again while the backend is still reading file tags. */
 const AGAIN = 2000;
@@ -38,3 +41,25 @@ export class Lists {
 }
 
 export const libraryLists = new Lists();
+
+/**
+ * For a song list sorted by artist: where each song goes. While `on`, the
+ * albums are read, again when `songs` changes. A song on no listed album goes
+ * under its first credited artist. Nothing with the artists module off.
+ */
+export function artistPlaces(
+  artists: Artists | null,
+  on: () => boolean,
+  songs: () => unknown,
+): (track: { id: number; title: string }) => Place | null {
+  $effect(() => {
+    songs();
+    if (artists && on()) untrack(() => void libraryLists.load());
+  });
+  const listed = $derived(artists && on() ? albumPlaces(libraryLists.data?.albums ?? []) : null);
+  return (t) => {
+    if (!listed) return null;
+    const first = artists?.credits[t.id]?.[0];
+    return listed.get(t.id) ?? (first ? { artist: first, album: t.title, group: 0, at: 0 } : null);
+  };
+}

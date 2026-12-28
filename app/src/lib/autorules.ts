@@ -164,7 +164,7 @@ export function opLabel(field: RuleField, op: RuleOp): string {
 export const SOURCES = [
   { value: "youtube", label: "YouTube" },
   { value: "soundcloud", label: "SoundCloud" },
-  { value: "local", label: "A file on this PC" },
+  { value: "local", label: "A file on this computer" },
 ] as const;
 
 export const STORED = [

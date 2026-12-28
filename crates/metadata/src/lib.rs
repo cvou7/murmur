@@ -23,6 +23,7 @@ pub mod album;
 pub mod apply;
 pub mod candidate;
 pub mod catalogs;
+mod copies;
 pub mod lookup;
 pub mod problems;
 pub mod releases;

@@ -4,6 +4,7 @@
 
 import { getContext, setContext } from "svelte";
 import { get, put } from "./api";
+import { Asking } from "./asking";
 import type { QueueItem } from "./types";
 
 const KEY = Symbol("songcredits");
@@ -55,7 +56,7 @@ export function creditsKey(song: CreditsSong): string {
 export class SongCreditsStore {
   /** The switch in Settings; null until read. */
   enabled = $state<boolean | null>(null);
-  #asked = new Map<string, Promise<SongCreditsAnswer>>();
+  #asked = new Map<string, Asking<SongCreditsAnswer>>();
 
   async load() {
     try {
@@ -70,10 +71,10 @@ export class SongCreditsStore {
   }
 
   /** A song's credits; `fresh` looks again. */
-  credits(song: CreditsSong, fresh = false): Promise<SongCreditsAnswer> {
+  credits(song: CreditsSong, fresh = false, leave?: AbortSignal): Promise<SongCreditsAnswer> {
     const key = creditsKey(song);
     const had = this.#asked.get(key);
-    if (had && !fresh) return had;
+    if (had && !had.dropped && !fresh) return had.join(leave);
     const q = new URLSearchParams();
     if (song.kind === "track") q.set("track_id", String(song.track_id));
     else {
@@ -83,13 +84,11 @@ export class SongCreditsStore {
       if (song.duration != null) q.set("duration", String(song.duration));
     }
     if (fresh) q.set("refresh", "1");
-    const p = get<SongCreditsAnswer>(`/api/song_credits/song?${q}`);
-    this.#asked.set(key, p);
+    const asking = new Asking((stop) => get<SongCreditsAnswer>(`/api/song_credits/song?${q}`, stop), leave);
+    this.#asked.set(key, asking);
+    const drop = () => this.#asked.get(key) === asking && this.#asked.delete(key);
     // A failure, or an answer with a source missing, is asked for again next time.
-    p.then(
-      (a) => a.unreachable.length && this.#asked.delete(key),
-      () => this.#asked.delete(key),
-    );
-    return p;
+    asking.answer.then((a) => a.unreachable.length && drop(), drop);
+    return asking.join(leave);
   }
 }

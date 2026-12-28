@@ -100,6 +100,7 @@ beforeEach(() => {
       else if (url.endsWith("/apply") || url.endsWith("/undo") || url.endsWith("/copy")) body = { note: null };
       else if (url.endsWith("/dismiss") || url.endsWith("/show")) return new Response(null, { status: 204 });
       else if (url.endsWith("/find") || url.endsWith("/stop")) body = IDLE;
+      else if (url.endsWith("/search")) body = { lookup_id: 1, query: "bleood gone song", results: [], missed: [] };
       else if (url.endsWith("/api/metadata/resolve")) body = page;
       else if (url.includes("/api/library/")) body = { missing: [] };
       else if (url.endsWith("/api/duplicates")) body = { groups: [] };
@@ -127,16 +128,25 @@ function open(modules = ["metadata"]) {
 }
 const sent = (end: string) => calls.find((c) => c.method === "POST" && c.url.endsWith(end))?.body;
 
-/** A screen listed in the top bar's ⋯ menu, opening the menu to find it. */
-async function otherView(name: RegExp) {
-  // No ⋯ at all when every screen has its own icon.
-  await screen.findByRole("navigation", { name: "Views" });
-  const more = screen.queryByRole("button", { name: "Other views" });
-  if (more) await fireEvent.click(more);
-  return screen.queryByRole("menuitem", { name });
+/** A screen's icon in the top bar, or null. */
+async function topIcon(name: RegExp) {
+  return within(await screen.findByRole("navigation", { name: "Views" })).queryByRole("button", { name });
 }
 
 describe("Resolve metadata", () => {
+  it("offers another copy from a removed song's menu, and only there", async () => {
+    tracks = [track(1, "gone song", { source_gone: true }), track(2, "other")];
+    render(Shell, { view: new View(), modules: ["metadata"] });
+    await fireEvent.contextMenu((await screen.findByText("other")).closest(".row")!);
+    expect(screen.queryByRole("menuitem", { name: /Find another copy/ })).toBeNull();
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.contextMenu(screen.getByTitle("Not on YouTube any more"));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: /Find another copy/ }));
+    expect(await screen.findByRole("dialog", { name: "Find another copy" })).toBeTruthy();
+    await waitFor(() => expect(sent("/resolve/1/search")).toEqual({}));
+    expect(calls.some((c) => c.url.endsWith("/pick"))).toBe(false);
+  });
+
   it("leaves no trace when its modules are off: no entry, no calls, nothing dimmed", async () => {
     tracks = [track(1, "gone song", { source_gone: true })];
     render(Shell, { view: new View(), modules: [] });
@@ -151,8 +161,7 @@ describe("Resolve metadata", () => {
     page.items = [troubled(1, "pain")];
     render(Shell, { view: new View(), modules: ["metadata"] });
     const entry = await waitFor(async () => {
-      const item = await otherView(/Resolve metadata/);
-      if (!item) await fireEvent.keyDown(document.body, { key: "Escape" });
+      const item = await topIcon(/Resolve metadata/);
       expect(item).toBeTruthy();
       return item!;
     });

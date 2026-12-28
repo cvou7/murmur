@@ -108,6 +108,25 @@ describe("Reactor", () => {
     }
   });
 
+  it("follows a video's sound while it plays in the song's place, but not over the whole screen", async () => {
+    const video = {
+      playing: true,
+      whole: false,
+      duration: 200,
+      heard: () => 50.05,
+      sounding: () => true,
+      measured: async () => ({ peaks, duration: 200 }),
+    };
+    // The song is paused, somewhere it wouldn't move anything.
+    const player = { ...fakePlayer(120, false), screen: video };
+    const r = await run(player);
+    expect(react()).toBeGreaterThan(0.5);
+    video.whole = true;
+    step(50);
+    expect(react()).toBe(0);
+    r.stop();
+  });
+
   it("does nothing when nothing plays or it's switched off", async () => {
     const paused = await run(fakePlayer(50.05, false));
     expect(react()).toBe(0);

@@ -340,7 +340,7 @@
           onArtist={openArtist}
           onName={(n, r) => lookUp(n, r.url)}
           onDelete={(rs) => takeOut(rs.map(songOf).filter((s) => s != null), true)}
-          onPlaylist={(p) => view.openPlaylist(p)}
+          onPlaylist={(p, at) => view.openPlaylist(p, at)}
         >
           {#snippet noteCell(r)}
             <ReasonText reason={songOf(r)?.reason ?? ""} onArtist={(n) => lookUp(n, r.url)} />

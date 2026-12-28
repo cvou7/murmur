@@ -87,8 +87,9 @@ async fn a_machine_translation_asks_for_its_model_first() {
     lyrics.set_own(&song, Some(lines), false).unwrap();
 
     let t = lyrics.translated(&song).await.unwrap();
-    assert_eq!((t.state, t.model.lang), ("needs_model", "ru"));
-    assert!(t.model.size > 20_000_000 && !t.model.installed);
+    assert_eq!((t.state, t.needs.len()), ("needs_model", 1));
+    assert_eq!(t.needs[0].name, "Russian to English");
+    assert!(t.needs[0].size > 20_000_000 && !t.needs[0].installed);
 
     // A download that fails says so and leaves nothing behind.
     let ru = model("ru").unwrap();
@@ -101,4 +102,41 @@ async fn a_machine_translation_asks_for_its_model_first() {
     }
     let info = lyrics.models().info(ru);
     assert!(info.error.is_some() && !info.installed);
+}
+
+#[tokio::test]
+async fn into_the_owners_language() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let nowhere = "http://127.0.0.1:9";
+    let lyrics = Lyrics::start_with(db, nowhere, nowhere, nowhere, Duration::ZERO).unwrap();
+    let song = SongRef {
+        url: Some("https://music.youtube.com/watch?v=abcdefghijk".into()),
+        title: Some("Song".into()),
+        ..Default::default()
+    };
+    let set = |text: &[&str]| {
+        let lines: Vec<OwnLine> = text
+            .iter()
+            .map(|t| OwnLine {
+                text: t.to_string(),
+                time: None,
+            })
+            .collect();
+        lyrics.set_own(&song, Some(lines), false).unwrap().0
+    };
+    let mut settings = lyrics.settings().unwrap();
+    assert_eq!(settings.translate_into, "en", "English unless picked");
+    settings.translate = true;
+    settings.translate_into = "ru".into();
+    lyrics.set_settings(settings).unwrap();
+
+    // Already in it: nothing to show.
+    assert!(set(&["Город засыпает", "Я жду"]).translation.is_none());
+    // Two steps, through English.
+    let offer = set(&["君の声", "夜の空"]).translation.unwrap();
+    assert_eq!((offer.source, offer.into.code), ("machine", "ru"));
+    let t = lyrics.translated(&song).await.unwrap();
+    assert_eq!((t.from.code, t.into.code), ("ja", "ru"));
+    let ids: Vec<&str> = t.needs.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["ja", "en-ru"]);
 }

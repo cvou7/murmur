@@ -240,6 +240,32 @@ describe("picking songs in a list", () => {
       expect(calls.find((c) => c.url.endsWith("/api/playlists/3/entries/remove"))?.body).toEqual({ entry_ids: [10, 12] }),
     );
   });
+
+  it("says a song is already there, even while an earlier add's Undo is still up", async () => {
+    const real = globalThis.fetch;
+    let adds = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await real(input, init);
+        if (!String(input).endsWith("/api/playlists/3/tracks") || init?.method !== "POST") return res;
+        const first = adds++ === 0;
+        const body = { added: first ? 1 : 0, already: first ? 0 : 1, added_ids: first ? [1] : [], playlist: GYM };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    render(Shell, { view: onSongs(), modules: MODULES });
+    const addToGym = async () => {
+      await fireEvent.contextMenu(await rowOf("Alpha"));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Add to playlist" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Gym" }));
+    };
+    await addToGym();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+    await addToGym();
+    expect(await screen.findByText("Already in Gym")).toBeTruthy();
+    expect(calls.some((c) => c.url.includes("/entries/remove"))).toBe(false);
+  });
 });
 
 describe("the song menu", () => {

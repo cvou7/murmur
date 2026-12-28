@@ -5,10 +5,11 @@
   // reduced motion there is no work to speak of. It reads the bass the backend
   // already measured with the waveform; a song without it gets a still line and
   // says why, never made-up movement.
+  import { useAppearance } from "../lib/appearance.svelte";
   import { onMount, untrack } from "svelte";
   import { ApiError, get } from "../lib/api";
   import { bassLine, colourNext, VIBRATE_HZ } from "../lib/basswave";
-  import { bassCurve, bassShape } from "../lib/beats";
+  import { bassShape } from "../lib/beats";
   import type { Player } from "../lib/player.svelte";
 
   let {
@@ -19,6 +20,7 @@
     /** The React module's Sync, so both answer the music at the same moment. */
     offsetMs?: number;
   } = $props();
+  const appearance = useAppearance();
 
   /** A point of the line every so many px. */
   const STEP = 4;
@@ -60,9 +62,8 @@
       : `/api/playback/waveform/stream?url=${encodeURIComponent(c.url)}`;
   });
   // A music video in the song's place has its own clock and sound,
-  // so the line moves to those instead. Only its overall loudness is measured.
-  type Screen = { readonly time: number; readonly duration: number; readonly playing: boolean; peaks(): Promise<number[]> };
-  const screen = $derived((player as Player & { screen?: Screen | null }).screen ?? null);
+  // so the line moves to those instead.
+  const screen = $derived(player.screen);
 
   const readyKey = $derived.by(() => {
     const c = player.current;
@@ -84,15 +85,17 @@
     if (reduced) return;
     if (video) {
       let off = false;
-      video.peaks().then(
-        (peaks) => {
+      video.measured().then(
+        (m) => {
           if (off) return;
-          if (!peaks.length || !(video.duration > 0)) return void (note = "Nothing to follow in this video");
-          step = video.duration / peaks.length;
-          curve = bassCurve(peaks, step);
+          const duration = m.duration ?? video.duration;
+          if (!m.bass?.length || !(duration > 0)) return void (note = "No bass data for this video");
+          const shape = bassShape(m.bass, m.peaks, duration, m.loudness);
+          step = shape.dt;
+          curve = shape.curve;
           loaded++;
         },
-        () => !off && (note = "Nothing to follow in this video"),
+        () => !off && (note = "No bass data for this video"),
       );
       return () => {
         off = true;
@@ -183,7 +186,7 @@
     const on = sounding() && curve != null;
     fade = on ? Math.min(1, fade + dt / FADE_IN) : Math.max(0, fade - dt / FADE_OUT);
     phase = (phase + dt * VIBRATE_HZ * 2 * Math.PI) % (2 * Math.PI);
-    const tallest = curve ? bassLine(points, curve, step, (screen ? screen.time : player.positionNow()) - offsetMs / 1000, width, phase, fade) : 0;
+    const tallest = curve ? bassLine(points, curve, step, (screen ? screen.heard() : player.positionNow()) - offsetMs / 1000, width, phase, fade) : 0;
     if (!curve) points.fill(0);
     sinceBass = tallest > 0 ? 0 : sinceBass + dt;
     const was = lit;
@@ -210,6 +213,7 @@
   $effect(() => {
     if (!canvas || width <= 0) return;
     void player.accent;
+    void appearance?.painted;
     void loaded;
     void reduced;
     const style = getComputedStyle(canvas);
@@ -266,7 +270,7 @@
     top: 50%;
     transform: translate(-50%, -50%);
     padding: 0 var(--space-2);
-    background: var(--color-bg);
+    background: var(--color-strip-note);
     font-size: var(--font-size-xs);
     color: var(--color-text-tertiary);
     white-space: nowrap;

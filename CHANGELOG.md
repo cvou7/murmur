@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0
+
+- Themes (Dark, Light, Cocoa, Slate, Match the cover, or your own colors) and surfaces for the panels, with previews in Settings.
+- Arrange the window your way: move, hide, dock or float its parts, and switch between saved layouts.
+- Any part of Now Playing, such as the lyrics or the queue, can have a panel of its own, beside, above or below the others. Lists and the player bar come in three sizes, and there are four ready-made layouts to start from.
+- Settings shows one section at a time, with search.
+- Translate lyrics into your own language.
+- Highlights: play songs from the parts you like.
+- A **Sound** button on the player bar opens the equalizer, speed and crossfade.
+- Settings opens between your library and Now Playing, so a playlist is one click away.
+- Sorting by artist keeps each album's songs together.
+- SoundCloud track and album lists load on a VPN that stops the site's name from being looked up, and a list that still fails says so plainly.
+- In **Add to playlist**, a playlist that already has the song says so.
+- Every slider now looks and behaves like the volume slider.
+- Removed songs can be given another copy by hand and are dimmed everywhere.
+- Faster library lyric search that plays from the line, and lighter long playlists.
+- Every view has its own top bar icon, new cover changes and three ways to measure the waveform.
+- React to music now works with a music video in the cover's place, following the video's own sound. The picture stays still, and the whole screen stays clean.
+- Behind the lyrics, the video keeps in step at other playback speeds.
+- With a 4:3 or upright video in the cover's place, the title and artist line up with the picture's edges.
+
 ## 1.0.2
 
 - Murmur shows how far an update's download is.

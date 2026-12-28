@@ -73,7 +73,6 @@
 </script>
 
 {#if info}
-  <div class="group">
     <section aria-labelledby="about-heading">
       <h3 id="about-heading">About</h3>
       <p class="hint">Murmur {info.version}</p>
@@ -108,5 +107,4 @@
         </div>
       {/if}
     </section>
-  </div>
 {/if}

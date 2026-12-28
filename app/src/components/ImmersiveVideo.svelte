@@ -4,6 +4,7 @@
   // the song wherever the video's sound has it; anywhere else it drifts on,
   // softer, and says it isn't in step rather than pretend. A video that
   // matches nowhere plays as it is, with the same note.
+  import { urgent } from "../lib/asking";
   import { onMount, untrack } from "svelte";
   import type { Player } from "../lib/player.svelte";
   import type { Segment, VideoStore, VideoStreams } from "../lib/videos.svelte";
@@ -73,7 +74,8 @@
       step = "in";
     } else if (segments) step = segments.length ? "out" : "never";
     else step = "lining";
-    video.playbackRate = rate;
+    // At the song's speed, which the picture has to keep up with.
+    video.playbackRate = rate * (player.view?.speed ?? 1);
     // Shown once the sound has been matched and the right moment is loaded.
     if (segments && video.readyState >= 3 && !video.seeking) shown = true;
     if (playing && video.paused) void Promise.resolve(video.play()).catch(() => {});
@@ -95,9 +97,14 @@
     open();
   }
 
+  // The video on show is being waited for, so it doesn't queue.
+  let leave = urgent();
+
   function open() {
+    leave.abort();
+    leave = urgent();
     const song = untrack(() => item);
-    videos.open(videoId, song).then(
+    videos.open(videoId, song, leave.signal).then(
       (s) => {
         if (gone) return;
         streams = s;
@@ -123,6 +130,7 @@
     const timer = setInterval(follow, 250);
     return () => {
       gone = true;
+      leave.abort();
       clearInterval(timer);
       onShown(false);
     };

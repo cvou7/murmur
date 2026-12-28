@@ -32,7 +32,12 @@
   import type { Track } from "../lib/types";
   import type { View } from "../lib/view.svelte";
 
-  let { query, view, onCount }: { query: string; view: View; onCount?: (n: number | null) => void } = $props();
+  let {
+    query,
+    view,
+    inLyrics = false,
+    onCount,
+  }: { query: string; view: View; inLyrics?: boolean; onCount?: (n: number | null) => void } = $props();
 
   const player = usePlayer();
   const library = useLibrary();
@@ -132,7 +137,7 @@
         later,
         play: one ? () => play(one.id) : () => player?.playTracks(ts.filter(playable).map((s) => s.id)),
         ...libraryGo(one, view, artists),
-        inPlaylists: one && playlists ? await playlists.inMenu(one.id, (p) => view.openPlaylist(p)) : null,
+        inPlaylists: one && playlists ? await playlists.inMenu(one.id, (p, at) => view.openPlaylist(p, at)) : null,
       },
     );
     menu = { x, y, items, title: selectionTitle(ts.length) };
@@ -144,7 +149,9 @@
 {:else if error}
   <p class="error" role="alert"><Said text={error} /></p>
 {:else if result.total === 0}
-  <p class="quiet">Nothing in your library for “{query}”.</p>
+  <p class="quiet">
+    {inLyrics ? `No titles, artists or albums of yours match “${query}”.` : `Nothing in your library for “${query}”.`}
+  </p>
 {:else}
   <div class="head row" aria-hidden="true">
     <span></span>
@@ -295,7 +302,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

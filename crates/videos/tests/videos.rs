@@ -346,7 +346,7 @@ async fn a_video_is_lined_up_with_the_songs_file_by_sound() {
         .unwrap();
     assert!((mid.shift - 5.0).abs() < 0.2, "{found:?}");
     // The video's own waveform, its length and not the song's.
-    let shape = v.waveform(&token).await.unwrap().unwrap();
+    let shape = v.waveform(&token).await.unwrap().unwrap().peaks;
     assert_eq!(shape.len(), 2000);
     assert_eq!(shape.iter().max(), Some(&255));
     assert!(v.waveform("closed").await.unwrap().is_none());

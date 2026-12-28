@@ -3,20 +3,21 @@
   // in plain words keeps its technical text behind Details.
   import { rawOf } from "../lib/plainerror";
 
-  let { text, onDone, action }: { text: string; onDone: () => void; action?: { label: string; run: () => void } } = $props();
+  let { text, below = 0, onDone, action, stay = false }: { text: string; /** Pixels under the panels it stays clear of. */ below?: number; onDone: () => void; action?: { label: string; run: () => void }; /** Stays until it's answered. */ stay?: boolean } = $props();
 
   const raw = $derived(rawOf(text));
   /** The text whose details are open: it stays until it's closed. */
   let opened = $state<string | null>(null);
 
   $effect(() => {
-    if (opened === text) return;
+    void text;
+    if (stay || opened === text) return;
     const t = setTimeout(onDone, 6000);
     return () => clearTimeout(t);
   });
 </script>
 
-<div class="toast" role="alert">
+<div class="toast" role="alert" style:--below={`${below}px`}>
   <span class="said">{text}{#if raw && opened === text}<code>{raw}</code>{/if}</span>
   {#if raw}
     <button class="action" onclick={() => (opened = opened === text ? null : text)} aria-expanded={opened === text}>Details</button>
@@ -29,12 +30,13 @@
   .toast {
     position: fixed;
     left: 50%;
-    bottom: calc(var(--player-height) + var(--space-6));
+    bottom: calc(var(--below) + var(--space-6));
     transform: translateX(-50%);
     z-index: 15;
     max-width: var(--dialog-width);
     padding: var(--space-3) var(--space-5);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-float);

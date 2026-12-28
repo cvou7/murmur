@@ -9,8 +9,9 @@
     searchOn,
     ratingsOn,
     paletteOn,
+    partsOn = false,
     onClose,
-  }: { playerOn: boolean; searchOn: boolean; ratingsOn: boolean; paletteOn: boolean; onClose: () => void } = $props();
+  }: { playerOn: boolean; searchOn: boolean; ratingsOn: boolean; paletteOn: boolean; partsOn?: boolean; onClose: () => void } = $props();
 
   interface Row {
     keys: string[];
@@ -27,6 +28,7 @@
           { keys: ["Ctrl ←", "Ctrl →"], does: "Previous or next song" },
           { keys: ["Ctrl L"], does: "Find the playing song in its list" },
           { keys: ["R"], does: "Rate the playing song", on: ratingsOn },
+          { keys: ["Shift drag"], does: "Mark a highlight on the seek bar", on: partsOn },
         ].filter((r) => playerOn && r.on !== false),
       },
       {
@@ -100,6 +102,7 @@
     display: grid;
     place-items: center;
     background: var(--color-overlay);
+    backdrop-filter: var(--overlay-filter);
   }
   .dialog {
     width: var(--dialog-width);
@@ -107,7 +110,7 @@
     max-height: calc(100% - var(--space-8));
     overflow-y: auto;
     padding: var(--space-6);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-float);

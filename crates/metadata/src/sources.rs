@@ -39,7 +39,8 @@ const MAX_JSON: usize = 4 * 1024 * 1024;
 pub trait Sources: Send + Sync {
     /// yt-dlp's details for one song page (no audio).
     fn page(&self, url: String) -> BoxFuture<'_, anyhow::Result<Value>>;
-    /// yt-dlp's flat listing of a release page (titles and lengths).
+    /// yt-dlp's flat listing of a release page (titles and lengths), or of a
+    /// search (`ytsearch5:…`, `scsearch5:…`).
     fn listing(&self, url: String) -> BoxFuture<'_, anyhow::Result<Value>>;
     /// One MusicBrainz request (`path` under ws/2). `None` for 404.
     fn musicbrainz(

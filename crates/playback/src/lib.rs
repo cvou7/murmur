@@ -78,6 +78,7 @@ impl Playback {
             p.engine.drop_autoplay().await;
         }
         p.engine.follow_sound(&ctx.sound).await;
+        p.engine.follow_parts(&ctx.parts).await;
         Ok(p)
     }
 

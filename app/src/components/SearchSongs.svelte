@@ -6,6 +6,7 @@
   // shows only the first few, without paging.
   import { formatRelease } from "../lib/dates";
   import { hasFile } from "../lib/track";
+  import StickyGlass from "./StickyGlass.svelte";
   import Loading from "./Loading.svelte";
   import Skeleton from "./Skeleton.svelte";
   import { songArt } from "../lib/api";
@@ -31,6 +32,7 @@
   import { sourceFromUrl } from "../lib/jobs";
   import PossibleMatch from "./PossibleMatch.svelte";
   import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
+  import { heldBy } from "../lib/held.svelte";
   import { Selection, onRowItself, selectionKeys, selectionTitle } from "../lib/selection.svelte";
   import { resultSong, songMenu } from "../lib/songmenu";
   import { years } from "../lib/years.svelte";
@@ -92,20 +94,11 @@
     view.openRelease({ site: k.site, id: k.id, name: title });
   }
 
-  const openPlaylist = (p: PlaylistRef) => view.openPlaylist(p);
+  const openPlaylist = (p: PlaylistRef, at?: number) => view.openPlaylist(p, at);
 
-  // Which playlists hold each shown song, for the tooltip of its saved mark
-  // . Songs not in the library can't be in a playlist.
-  let held = $state<Record<number, PlaylistRef[]>>({});
-  $effect(() => {
-    if (!playlists) return;
-    void playlists.version;
-    const ids = results.map((r) => r.library?.track_id).filter((id): id is number => id != null);
-    playlists.membership(ids).then(
-      (m) => (held = m),
-      () => (held = {}),
-    );
-  });
+  // Which playlists hold each shown song: for the saved
+  // mark's tooltip.
+  const heldIn = heldBy(playlists, () => results.map((r) => r.library?.track_id).filter((id): id is number => id != null));
 
   // Picking results: the selection is by link, in the order shown, and lets
   // go when the results change (another pill or query).
@@ -158,6 +151,7 @@
 
 {#snippet header()}
   <div class="head row" class:album={showAlbum} class:tight aria-hidden="true">
+    <StickyGlass />
     <span></span>
     <span>Title</span>
     {#if showAlbum}<span>Album</span>{/if}
@@ -237,7 +231,7 @@
                 status={st}
                 site={siteOf(sourceFromUrl(r.url))}
                 title={r.title}
-                playlists={r.library ? (held[r.library.track_id] ?? []).map((p) => p.name) : []}
+                playlists={heldIn(r.library?.track_id).map((p) => p.name ?? "")}
                 onDownload={library.downloadsOn ? () => library.download(r.url, r.title, songArt(r)) : undefined}
               />
             {:else if r.possible}<PossibleMatch {r} />{/if}
@@ -371,7 +365,7 @@
     height: var(--button-height);
     border-bottom: var(--border-width) solid var(--color-border);
     border-radius: 0;
-    background: var(--color-surface);
+    background: var(--color-sticky);
     font-size: var(--font-size-sm);
     color: var(--color-text-tertiary);
   }
@@ -416,7 +410,8 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--color-overlay);
+    background: var(--color-art-overlay);
+    color: var(--color-on-overlay);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease);
   }

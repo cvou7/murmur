@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+use murmur_core::artist_order::Place;
 use murmur_core::tracks::{self, Track};
 use murmur_core::{tags, Database, Migration};
 use rusqlite::{params, Connection};
@@ -423,15 +424,8 @@ pub fn read_tags(db: &Database) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The two lists, from what's known now. New and changed files are read in
-/// the background; `reading` says some have never been read.
-pub fn lists(db: &Arc<Database>) -> rusqlite::Result<LibraryLists> {
-    let (songs, idx, reading) = {
-        let conn = db.conn();
-        let idx = Index::load(&conn)?;
-        let unread = files(&conn)?.iter().any(|f| f.2.is_none());
-        (songs(&conn, &idx)?, idx, unread)
-    };
+/// Reads new and changed files' tags, unless that's already going on.
+pub fn read_in_background(db: &Arc<Database>) {
     if !READING.swap(true, Ordering::SeqCst) {
         let db = db.clone();
         std::thread::spawn(move || {
@@ -441,6 +435,51 @@ pub fn lists(db: &Arc<Database>) -> rusqlite::Result<LibraryLists> {
             READING.store(false, Ordering::SeqCst);
         });
     }
+}
+
+/// Each song's place in a list sorted by artist: the albums as the lists
+/// group them.
+pub fn places(conn: &Connection) -> rusqlite::Result<HashMap<i64, Place>> {
+    let songs = songs(conn, &Index::load(conn)?)?;
+    Ok(places_of(&songs))
+}
+
+fn places_of(songs: &[Song]) -> HashMap<i64, Place> {
+    let mut out = HashMap::new();
+    for (group, a) in albums(songs).into_iter().enumerate() {
+        for (at, id) in a.tracks.into_iter().enumerate() {
+            let place = Place {
+                artist: a.artist.clone(),
+                album: a.title.clone(),
+                group,
+                at,
+            };
+            out.insert(id, place);
+        }
+    }
+    // A file with no album tag is on no listed album.
+    for s in songs {
+        if let Some(first) = s.names.first() {
+            out.entry(s.id).or_insert_with(|| Place {
+                artist: first.clone(),
+                album: s.title.clone(),
+                ..Place::default()
+            });
+        }
+    }
+    out
+}
+
+/// The two lists, from what's known now. New and changed files are read in
+/// the background; `reading` says some have never been read.
+pub fn lists(db: &Arc<Database>) -> rusqlite::Result<LibraryLists> {
+    let (songs, idx, reading) = {
+        let conn = db.conn();
+        let idx = Index::load(&conn)?;
+        let unread = files(&conn)?.iter().any(|f| f.2.is_none());
+        (songs(&conn, &idx)?, idx, unread)
+    };
+    read_in_background(db);
     Ok(LibraryLists {
         albums: albums(&songs),
         artists: artists(&idx, &songs),
@@ -593,5 +632,22 @@ mod tests {
         assert_eq!(got[0].cover, 2);
         assert!(!got[1].main);
         assert_eq!(got[1].cover, 1);
+    }
+
+    #[test]
+    fn a_feature_stays_on_its_album_under_the_albums_artist() {
+        let mut songs = vec![
+            song(1, &["Otuka", "Zed"], "Tides", None),
+            song(2, &["Otuka"], "Tides", None),
+            song(3, &["Otuka", "Ana"], "Tides", None),
+        ];
+        songs[0].track = Some(2);
+        songs[1].track = Some(1);
+        songs[2].track = Some(3);
+        let p = places_of(&songs);
+        assert!(p
+            .values()
+            .all(|p| p.artist == "Otuka" && p.album == "Tides"));
+        assert_eq!((p[&2].at, p[&1].at, p[&3].at), (0, 1, 2));
     }
 }

@@ -226,6 +226,7 @@
     align-items: flex-start;
     padding: var(--palette-top) var(--space-6) var(--space-6);
     background: var(--color-overlay);
+    backdrop-filter: var(--overlay-filter);
   }
   .palette {
     width: var(--palette-width);
@@ -233,7 +234,7 @@
     max-height: var(--palette-height);
     display: flex;
     flex-direction: column;
-    background: var(--color-surface-raised);
+    background: var(--color-float);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-float);

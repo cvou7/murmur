@@ -34,6 +34,8 @@ impl Api {
             listens: Default::default(),
             related: Default::default(),
             catalog: Default::default(),
+            artist_order: Default::default(),
+            parts: Default::default(),
         };
         let none = PlaybackConfig {
             mpv: "/not/here/mpv".into(),

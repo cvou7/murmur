@@ -227,30 +227,35 @@ pub fn clear_possible(conn: &Connection, key: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// What a translation model made of a line. `lang` holds the model's id
+/// (`ja`, `en-ru`) and the way it was asked, and `english` what came out, in whichever language.
 pub fn machine_line(
     conn: &Connection,
-    lang: &str,
+    model: &str,
     original: &str,
 ) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT english FROM machine_lines WHERE lang = ?1 AND original = ?2",
-        [lang, original],
+        [model, original],
         |r| r.get(0),
     )
     .optional()
 }
 
-pub fn put_machine_line(
+/// Lines and their translations, saved together: each save waits for the disk.
+pub fn put_machine_lines<'a>(
     conn: &Connection,
-    lang: &str,
-    original: &str,
-    english: &str,
+    model: &str,
+    lines: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO machine_lines (lang, original, english) VALUES (?1, ?2, ?3)",
-        [lang, original, english],
-    )?;
-    Ok(())
+    let tx = conn.unchecked_transaction()?;
+    for (original, translated) in lines {
+        tx.execute(
+            "INSERT OR REPLACE INTO machine_lines (lang, original, english) VALUES (?1, ?2, ?3)",
+            [model, original, translated],
+        )?;
+    }
+    tx.commit()
 }
 
 /// Forgets which sources were tried, so "Look again" asks them all.
@@ -326,22 +331,27 @@ pub struct Searchable {
     pub cover_url: Option<String>,
     pub source: String,
     pub plain: String,
-    pub synced: Option<Vec<Line>>,
+    /// The timed lines as stored (JSON), read only when the song's words
+    /// aren't prepared yet.
+    pub synced: Option<String>,
 }
 
 /// Every song with lyrics: library songs still in the library, and streams.
 /// Where the user's own lyrics show, those are the ones to find.
 pub fn searchable(conn: &Connection) -> rusqlite::Result<Vec<Searchable>> {
     let mut st = conn.prepare(
-        "SELECT l.track_id, COALESCE(t.source_url, l.url), COALESCE(t.title, l.title),
-                COALESCE(t.artist, l.artist), COALESCE(t.duration, l.duration), t.cover_url,
-                l.source, l.plain, l.synced
-         FROM lyrics l LEFT JOIN tracks t ON t.id = l.track_id
+        "SELECT COALESCE(t.id, u.id), COALESCE(t.source_url, l.url), COALESCE(t.title, u.title, l.title),
+                COALESCE(t.artist, u.artist, l.artist), COALESCE(t.duration, u.duration, l.duration),
+                COALESCE(t.cover_url, u.cover_url), l.source, l.plain, l.synced
+         FROM lyrics l
+         LEFT JOIN tracks t ON t.id = l.track_id
+         -- Lyrics found while a song only streamed, saved to the library since.
+         LEFT JOIN tracks u ON l.track_id IS NULL AND u.source_url = l.url
          WHERE l.found = 1 AND l.instrumental = 0 AND COALESCE(l.plain, '') <> ''
-           AND (l.track_id IS NULL OR t.id IS NOT NULL)",
+           AND (l.track_id IS NULL OR t.id IS NOT NULL)
+         ORDER BY l.track_id IS NULL",
     )?;
     let rows = st.query_map([], |r| {
-        let synced: Option<String> = r.get(8)?;
         Ok(Searchable {
             track_id: r.get(0)?,
             url: r.get(1)?,
@@ -351,10 +361,13 @@ pub fn searchable(conn: &Connection) -> rusqlite::Result<Vec<Searchable>> {
             cover_url: r.get(5)?,
             source: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
             plain: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-            synced: synced.and_then(|s| serde_json::from_str(&s).ok()),
+            synced: r.get(8)?,
         })
     })?;
     let mut all: Vec<Searchable> = rows.collect::<rusqlite::Result<_>>()?;
+    // Each library song once: its own entry comes first.
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|s| s.track_id.is_none_or(|id| seen.insert(id)));
     let own = crate::own::searchable(conn)?;
     all.retain(|s| {
         !own.iter().any(|o| {

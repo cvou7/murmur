@@ -18,6 +18,7 @@ fn app() -> (axum::Router, Arc<Database>) {
     let config = Arc::new(Config::parse(Path::new("t.toml"), "").unwrap());
     let db = Arc::new(Database::open_in_memory().unwrap());
     let ctx = CoreContext {
+        parts: Default::default(),
         sound: Default::default(),
         config,
         db: db.clone(),
@@ -25,6 +26,7 @@ fn app() -> (axum::Router, Arc<Database>) {
         listens: Default::default(),
         related: Default::default(),
         catalog: Default::default(),
+        artist_order: Default::default(),
     };
     let playlists: Arc<dyn Module> = Arc::new(murmur_playlists::Playlists::start(&ctx).unwrap());
     let router = common::as_app(build_router(App {

@@ -87,7 +87,8 @@
     z-index: 15;
     width: var(--notice-width);
     padding: var(--space-5);
-    background: var(--color-surface-raised);
+    background: var(--color-float);
+    backdrop-filter: var(--float-filter);
     border: var(--border-width) solid var(--color-border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-float);

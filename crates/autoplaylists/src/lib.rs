@@ -14,6 +14,7 @@ pub mod store;
 
 use std::sync::Arc;
 
+use murmur_core::artist_order::ArtistOrderSlot;
 use murmur_core::module::{BoxFuture, ModuleHealth};
 use murmur_core::{CoreContext, Database, Module};
 
@@ -22,16 +23,22 @@ pub const NAME: &str = "autoplaylists";
 #[derive(Clone)]
 pub struct AutoPlaylists {
     pub(crate) db: Arc<Database>,
+    pub(crate) order: ArtistOrderSlot,
 }
 
 impl AutoPlaylists {
     pub fn start(ctx: &CoreContext) -> anyhow::Result<AutoPlaylists> {
-        Self::start_with(ctx.db.clone())
+        let mut module = Self::start_with(ctx.db.clone())?;
+        module.order = ctx.artist_order.clone();
+        Ok(module)
     }
 
     pub fn start_with(db: Arc<Database>) -> anyhow::Result<AutoPlaylists> {
         db.migrate(NAME, store::MIGRATIONS)?;
-        Ok(AutoPlaylists { db })
+        Ok(AutoPlaylists {
+            db,
+            order: ArtistOrderSlot::default(),
+        })
     }
 }
 

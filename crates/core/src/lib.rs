@@ -8,6 +8,7 @@
 
 pub mod app_key;
 pub mod archive;
+pub mod artist_order;
 pub mod audio;
 pub mod catalog;
 pub mod config;
@@ -18,11 +19,13 @@ pub mod http;
 pub mod listens;
 pub mod matching;
 pub mod merge;
+mod meter;
 pub mod module;
 pub mod names;
 pub mod other_copy;
 pub mod pacing;
 pub mod pages;
+pub mod parts;
 pub mod pictures;
 pub mod privacy;
 pub mod process;
