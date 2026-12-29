@@ -20,4 +20,5 @@ tower.workspace = true
 tokio.workspace = true
 murmur-playlists = { path = "../playlists" }
 murmur-ratings = { path = "../ratings" }
+murmur-song-credits = { path = "../song-credits" }
 murmur-playback = { path = "../playback" }

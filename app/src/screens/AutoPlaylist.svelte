@@ -24,6 +24,7 @@
   import { useBattles } from "../lib/battle.svelte";
   import { useLater } from "../lib/later.svelte";
   import { usePlaylists } from "../lib/playlists.svelte";
+  import { useSongCredits } from "../lib/songcredits.svelte";
   import { useAutoPlaylists, type AutoView } from "../lib/autoplaylists.svelte";
   import { joinWord, sortWords, specParts, specWords, type Have, type Spec } from "../lib/autorules";
   import { autoPictureUrl } from "../lib/api";
@@ -81,6 +82,8 @@
   const playlists = usePlaylists();
   // This screen exists only with the auto playlists module on.
   const autos = useAutoPlaylists()!;
+  // Null when the song credits module is off: no producer rule then.
+  const songCredits = useSongCredits();
 
   type Slot = { state: "loading" } | { state: "done"; data: AutoView } | { state: "error"; message: string };
   let slot = $state<Slot>({ state: "loading" });
@@ -129,10 +132,10 @@
     if (id != null) load(id, false);
   });
 
-  // Worked out again when the library, playlists, ratings or the rules change.
-  let seen = `${library.version}:${playlists?.version}:${ratings?.version}:${autos.version}`;
+  // Worked out again when the library, playlists, ratings, producers or the rules change.
+  let seen = `${library.version}:${playlists?.version}:${ratings?.version}:${autos.version}:${songCredits?.version}`;
   $effect(() => {
-    const v = `${library.version}:${playlists?.version}:${ratings?.version}:${autos.version}`;
+    const v = `${library.version}:${playlists?.version}:${ratings?.version}:${autos.version}:${songCredits?.version}`;
     if (v === seen) return;
     seen = v;
     if (id != null && slot.state === "done") load(id, true);
@@ -142,7 +145,7 @@
   const name = $derived(a?.name ?? view.auto?.name ?? "");
   const songs = $derived(slot.state === "done" ? slot.data.tracks : []);
   const length = $derived(a ? totalLength([{ duration: a.duration }]) : null);
-  const have = $derived<Have>({ plays: player != null, ratings: ratings != null, playlists: playlists != null });
+  const have = $derived<Have>({ plays: player != null, ratings: ratings != null, playlists: playlists != null, producers: songCredits?.enabled ?? false });
   const names = $derived({
     playlist: (pid: number) => playlists?.list.find((p) => p.id === pid)?.name ?? null,
     folder: (fid: number) => playlists?.folders.find((f) => f.id === fid)?.name ?? null,

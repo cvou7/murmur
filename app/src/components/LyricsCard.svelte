@@ -27,7 +27,7 @@
   } from "../lib/lyrics.svelte";
   import FoldHead from "./FoldHead.svelte";
   import BackToCurrent from "./BackToCurrent.svelte";
-  import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
+  import RowMenu, { divider, tidy, type MenuEntry } from "./RowMenu.svelte";
   import { formatTime } from "../lib/player.svelte";
   import { ApiError } from "../lib/api";
   import { urgent } from "../lib/asking";
@@ -77,7 +77,16 @@
       const asking = lyrics.lyrics(it, fresh, leave.signal);
       before.abort();
       const answer = await asking;
-      if (asked === key) st = { state: "done", answer };
+      if (asked !== key) return;
+      st = { state: "done", answer };
+      // What's kept shows at once; a synced version takes its place if a
+      // site has one by now.
+      if (answer.recheck) {
+        void lyrics.checkAgain(it, leave.signal).then(
+          (newer) => asked === key && (st = { state: "done", answer: newer }),
+          () => {},
+        );
+      }
     } catch (e) {
       if (asked === key) st = { state: "error", message: e instanceof ApiError ? e.message : String(e) };
     }
@@ -127,6 +136,33 @@
     onEmpty?.(a != null && nothingToShow(a, big));
   });
 
+  /** "Look again" on lyrics that show: they stay while the sites are asked. */
+  let again = $state<{ key: string; busy: boolean; note: string } | null>(null);
+  const looking = $derived(again?.key === itemKey(item) ? again : null);
+  async function lookAgain() {
+    const it = item;
+    const key = itemKey(it);
+    const had = st.state === "done" ? st.answer : null;
+    again = { key, busy: true, note: "" };
+    try {
+      const answer = await lyrics.lyrics(it, true);
+      if (asked !== key) return;
+      // What shows didn't change: say what else there is, if anything.
+      const same = JSON.stringify(answer.lyrics) === JSON.stringify(had?.lyrics);
+      again = { key, busy: false, note: same ? whatElse(answer) : "" };
+      st = { state: "done", answer };
+    } catch (e) {
+      if (asked === key) again = { key, busy: false, note: e instanceof ApiError ? e.message : String(e) };
+    }
+  }
+
+  function whatElse(a: LyricsAnswer): string {
+    const others = (a.sources ?? []).filter((s) => !s.current).map((s) => `${siteName(s.source, s.note)} (${kindLabel[s.kind]})`);
+    if (!others.length) return "Nothing new on the lyrics sites.";
+    const kept = a.lyrics?.source === "yours" ? "Yours still shows." : "This one still shows.";
+    return `Also found: ${others.join(", ")}. ${kept} Switch from the source name above.`;
+  }
+
   /** The user's pick among close matches: the one being fetched, and why it failed. */
   let choosing = $state<number | null>(null);
   let chooseError = $state<string | null>(null);
@@ -154,12 +190,12 @@
     sourceMenu = {
       x: r.left,
       y: r.bottom + 4,
-      items: sources.map((x) => ({
+      items: tidy([...sources.map((x) => ({
         // YouTube Music's licensed lyrics name their source ("Source: Musixmatch").
         label: `${siteName(x.source, x.note)}${x.note && x.source !== "yours" ? ` (${x.note.replace(/^Source:\s*/i, "")})` : ""}, ${kindLabel[x.kind]}`,
         checked: x.current,
         run: () => void pickSource(x.source),
-      })),
+      })), divider, { label: "Look again", hint: "Ask the lyrics sites again", run: () => void lookAgain() }]),
     };
   }
   async function pickSource(source: string) {
@@ -207,7 +243,7 @@
     error: null,
   });
   const wanted = $derived(
-    !folded && offer?.on && offer.source === "machine" ? `${offer.into.code}|${itemKey(item)}|${found?.source}|${found?.plain}` : "",
+    !folded && offer?.on && offer.source === "machine" ? `${offer.into.code}|${itemKey(item)}|${found?.source}|${found?.synced != null}|${found?.plain}` : "",
   );
   let translating = 0;
   /** A translation is on its way: the first one also loads the model. */
@@ -531,8 +567,8 @@
   <div class="head" class:open={sourceMenu != null}>
     <h3>{#if onFold}<FoldHead title="Lyrics" open={!folded} onToggle={(open) => onFold(!open)} />{:else}Lyrics{/if}</h3>
     {#if !folded}
-    {#if found && sources.length > 1 && !big}
-      <button class="source pick" title="Lyrics from another site" aria-haspopup="menu" onclick={openSources}>
+    {#if found && !found.instrumental && sourceLabel(found) && !big}
+      <button class="source pick" title={sources.length > 1 ? "Lyrics from another site" : "Look again"} aria-haspopup="menu" onclick={openSources}>
         <span class="from">{sourceLabel(found)}</span><span class="caret"><Icon name="chevron" size="sm" /></span>
       </button>
     {:else if found && sourceLabel(found)}<span class="source">{sourceLabel(found)}</span>{/if}
@@ -555,6 +591,13 @@
   {/if}
   {#if untimed && timeable}
     <button class="use time" onclick={timeIt}>Time it automatically</button>
+  {/if}
+  <!-- Their own words or timings: a site's, only saved, have nothing new. -->
+  {#if !big && found?.source === "yours" && (found.note !== "edited" || found.synced)}
+    <button class="use time" onclick={() => (lyrics.sharing = item)}>Share to LRCLIB</button>
+  {/if}
+  {#if looking && !big}
+    <p class="quiet" role="status">{#if looking.busy}<Loading label="Looking again" />{:else}<Said text={looking.note} />{/if}</p>
   {/if}
   {#if sourceMenu}
     <RowMenu x={sourceMenu.x} y={sourceMenu.y} items={sourceMenu.items} onClose={() => (sourceMenu = null)} />

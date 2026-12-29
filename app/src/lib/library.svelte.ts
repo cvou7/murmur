@@ -116,6 +116,12 @@ export class Library {
   editTags: ((trackIds: number[]) => void) | null = null;
   /** Edit lyrics of a song, in the library or not; null while lyrics are off. */
   editLyrics: ((song: LyricsSong) => void) | null = null;
+  /** Say who produced the picked songs; null while song credits are off. */
+  addProducer: ((trackIds: number[]) => void) | null = null;
+  /** Find new lyrics for the picked songs; null while lyrics are off. */
+  findLyrics: ((trackIds: number[]) => void) | null = null;
+  /** Stop using the lyrics saved with the picked songs' files; null while lyrics are off. */
+  dropFileLyrics: ((trackIds: number[]) => void) | null = null;
   /** Start a mix from a song (the discovery module); null while it's off. */
   startMix: ((seed: MixSeed) => void) | null = null;
   /** The song whose info card is open (Song info in the song menu). */

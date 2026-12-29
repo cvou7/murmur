@@ -5,7 +5,8 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // The What's new screen reads CHANGELOG.md, one folder up.
+  server: { port: 1420, strictPort: true, fs: { allow: [".."] } },
   build: { target: "es2022", outDir: "dist" },
   resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
   test: {

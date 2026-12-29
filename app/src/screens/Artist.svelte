@@ -17,6 +17,9 @@
   // Music and SoundCloud. A gray row of icons under the name shows the ones
   // that exist and swaps the content in place. Who the artist is (links,
   // other names, genres) comes from the artists module, only when certain.
+  //
+  // Someone who produced library songs has those here too, under their own
+  // songs. A pure producer's page is only that.
   import { untrack } from "svelte";
   import { openLink, openPage, siteOf } from "../lib/open";
   import { loadTotals } from "../lib/albumcounts.svelte";
@@ -25,13 +28,17 @@
   import { useLibrary } from "../lib/library.svelte";
   import { artistPicture, useLater } from "../lib/later.svelte";
   import { filterReleases, localAlbumId, localReleaseLine, localSingleId, rowSpec, trackRow, type DiscographyFilter } from "../lib/pages";
+  import { blankSpec } from "../lib/autorules";
   import { useBattles } from "../lib/battle.svelte";
+  import { useAutoPlaylists } from "../lib/autoplaylists.svelte";
+  import { useSongCredits, type Produced } from "../lib/songcredits.svelte";
   import { nameKey, useArtists, yourPlays, type ArtistNumbers, type Identity, type LocalArtist } from "../lib/artists.svelte";
-  import type { Artist, ArtistKey, ArtistRef, Discography, ItemSpec, PageSite, SearchResult } from "../lib/types";
+  import type { Artist, ArtistKey, ArtistRef, Discography, ItemSpec, PageSite, SearchResult, Track } from "../lib/types";
   import type { View } from "../lib/view.svelte";
   import TrackList from "../components/TrackList.svelte";
   import ReleaseCard from "../components/ReleaseCard.svelte";
   import ArtistCard from "../components/ArtistCard.svelte";
+  import ProducerCards from "../components/ProducerCards.svelte";
   import Cover from "../components/Cover.svelte";
   import LinkName from "../components/LinkName.svelte";
   import Icon from "../components/Icon.svelte";
@@ -48,6 +55,9 @@
   const later = useLater();
   // Null when the artists module is off: site pages only, with no library pages.
   const artists = useArtists();
+  // Null when the song credits module is off: nothing about producing then.
+  const songCredits = useSongCredits();
+  const autos = useAutoPlaylists();
 
   type Slot<T> = { state: "loading" } | { state: "done"; data: T } | { state: "error"; message: string };
 
@@ -62,6 +72,7 @@
   let allRelated = $state(false);
   let fullAbout = $state(false);
   let allSongs = $state(false);
+  let allProduced = $state(false);
 
   const page = $derived(view.page);
   /** An "also known as" name with no page of its own yet: only who it is. */
@@ -101,6 +112,7 @@
     void page?.id;
     filter = "all";
     localFilter = "all";
+    allProduced = false;
     // What was opened out on this page is opened out again, so the scroll
     // position it's returned to is the same place.
     const open = kept<boolean[]>(`artist-open:${key}`) ?? [];
@@ -232,13 +244,98 @@
     identityKeys = keysOf(who, pageKey);
   });
 
+  // ----- What they produced in the library -------------------------------
+
+  /** Who to ask about: the page's own person, by every name and ID known. */
+  const producedWho = $derived.by(() => {
+    if (!page || !artists || !songCredits?.enabled) return null;
+    const who = identity && identityKeys.includes(pageKey) ? identity : null;
+    if (!who && identityLoading) return null;
+    const mbids = [page.site === "musicbrainz" ? page.id : null, who?.mbid, ...(who?.old_mbids ?? [])];
+    const names =
+      localNames ?? [...(who?.local_names ?? []), ...(who?.mbid || page.site === "musicbrainz" ? [who?.name ?? page.name] : [])];
+    return {
+      names: [...new Set(names.filter((n): n is string => !!n))],
+      mbids: [...new Set(mbids.filter((m): m is string => !!m))],
+    };
+  });
+  const producedKey = $derived(producedWho ? JSON.stringify(producedWho) : "");
+  let produced = $state.raw<Produced | null>(null);
+  /** What `produced` answers; the page it was asked for. */
+  let producedFor = $state("");
+  let producedOn = "";
+  $effect(() => {
+    const k = producedKey;
+    const on = pageKey;
+    void library.version;
+    void songCredits?.version;
+    // Another person's songs never stay up while this page's are asked for.
+    if (on !== producedOn) {
+      producedOn = on;
+      produced = null;
+      producedFor = "";
+    }
+    const who = untrack(() => producedWho);
+    if (!k || !who || !songCredits) return;
+    let stale = false;
+    const done = (p: Produced | null) => {
+      if (stale) return;
+      produced = p;
+      producedFor = k;
+    };
+    if (!who.names.length && !who.mbids.length) return done(null);
+    songCredits.produced(who.names, who.mbids).then(done, () => done(null));
+    return () => (stale = true);
+  });
+  /** Nothing more is coming about what they produced. */
+  const producedSettled = $derived(!songCredits?.enabled || (!!producedKey && producedFor === producedKey));
+  const hasProduced = $derived(!!produced && produced.tracks.length + produced.unsure.length > 0);
+  /** The page with those songs for someone with none of their own. */
+  const producedPage = $derived.by((): ArtistKey | null => {
+    if (page?.site === "musicbrainz") return { site: "musicbrainz", id: page.id };
+    if (identity?.mbid) return { site: "musicbrainz", id: identity.mbid };
+    return identity?.local_names.length ? { site: "local", id: identity.local_names[0] } : null;
+  });
+  /** Produced songs are the library's, so a site's own page leaves them out. */
+  const showProduced = $derived(fromLibrary || page?.site === "musicbrainz");
+  const rowsOf = (list: Track[] | undefined) => (showProduced && artists ? (list ?? []).map((t) => trackRow(t, artists.creditsOf(t))) : []);
+  const producedRows = $derived(rowsOf(produced?.tracks));
+  const unsureRows = $derived(rowsOf(produced?.unsure));
+  const otherProducers = $derived(showProduced ? (produced?.others ?? []) : []);
+
+  function playProduced() {
+    const rows = producedRows.filter((r) => !library.isGone({ source_gone: r.gone }));
+    if (!player || !rows.length) return;
+    player.setShuffle(false);
+    player.playItems(rows.map(spec), 0);
+  }
+
+  /** An auto playlist with everything they produced, now and later. Only when
+   *  the name can't bring in someone else's songs. */
+  const producedNames = $derived.by(() => {
+    if (!producedWho || unsureRows.length || otherProducers.length) return [];
+    const { names, mbids } = producedWho;
+    const keys = new Set(names.map(nameKey));
+    const mine = (songCredits?.producers ?? []).filter((p) => (p.mbid && mbids.includes(p.mbid)) || keys.has(nameKey(p.name)));
+    return mine.some((p) => p.shared) ? [] : [...new Map(mine.map((p) => [nameKey(p.name), p.name])).values()];
+  });
+  async function makeAuto() {
+    const made = await autos?.create(`Produced by ${name}`, {
+      ...blankSpec(),
+      match_all: producedNames.length === 1,
+      rules: producedNames.map((value) => ({ field: "producer", op: "is", value })),
+    });
+    if (made) view.openAuto({ id: made.id, name: made.name });
+  }
+
   /** The sources this artist has, in the row's order. */
   const sources = $derived.by(() => {
-    const out: { site: "local" | "youtube" | "soundcloud"; id: string }[] = [];
+    const out: { site: "local" | "youtube" | "soundcloud"; id: string; to?: ArtistKey }[] = [];
     if (!page) return out;
     const s = identity?.sources;
     const local = s?.local ?? (page.site === "local" ? page.id : null);
     if (local && artists) out.push({ site: "local", id: local });
+    else if (artists && producedPage && hasProduced) out.push({ site: "local", id: producedPage.id, to: producedPage });
     const yt = page.site === "youtube" ? page.id : (s?.youtube ?? null);
     if (yt && searchOn) out.push({ site: "youtube", id: yt });
     const sc = page.site === "soundcloud" ? page.id : (s?.soundcloud ?? null);
@@ -246,14 +343,15 @@
     return out;
   });
 
-  function showSource(s: { site: PageSite; id: string }) {
-    if (page && s.site === page.site && keyOf(s.site, s.id) === pageKey) return;
-    view.swapArtist({ site: s.site, id: s.id, name: identity?.name ?? name });
+  function showSource(s: { site: PageSite; id: string; to?: ArtistKey }) {
+    const to = s.to ?? s;
+    if (keyOf(to.site, to.id) === pageKey) return;
+    view.swapArtist({ site: to.site, id: to.id, name: identity?.name ?? name });
   }
 
   // An "also known as" page opens on whichever source the artist has.
   $effect(() => {
-    if (!onlyNamed || !identity) return;
+    if (!onlyNamed || !identity || !producedSettled) return;
     const first = sources[0];
     if (first) untrack(() => showSource(first));
   });
@@ -317,6 +415,7 @@
   // A library name with no songs left: show a site's page instead, if any.
   $effect(() => {
     if (!fromLibrary || local?.state !== "done" || local.data.tracks.length || identityLoading) return;
+    if (!producedSettled || hasProduced) return;
     const site = sources.find((s) => s.site !== "local");
     if (site) untrack(() => showSource(site));
   });
@@ -327,7 +426,7 @@
   const lookWant = $derived.by(() => {
     const s = identity?.sources;
     if (!s || !searchOn || !identityKeys.includes(pageKey)) return [];
-    if (!fromLibrary) return [];
+    if (!showProduced) return [];
     return (["youtube", "soundcloud"] as const).filter((site) => s[site]).map((site) => ({ site, id: s[site]! }));
   });
   const lookKey = $derived(JSON.stringify(lookWant));
@@ -385,7 +484,8 @@
   );
   const appearsOn = $derived(albumCards(localData?.appears_on));
   const libraryArt = $derived.by(() => {
-    const t = localData?.tracks.find((x) => hasFile(x)) ?? localData?.tracks[0];
+    const songs = localData?.tracks.length ? localData.tracks : showProduced ? produced?.tracks : null;
+    const t = songs?.find((x) => hasFile(x)) ?? songs?.[0];
     return t ? trackArt(t) : null;
   });
 
@@ -394,7 +494,7 @@
   const name = $derived(identity?.name ?? a?.name ?? localData?.name ?? page?.name ?? (fromLibrary ? page?.id : "") ?? "");
   const image = $derived(onSite ? (a?.image ?? null) : lookImage);
   const banner = $derived(onSite ? (a?.banner ?? null) : lookBanner);
-  const blurred = $derived(banner ? null : (image ?? (fromLibrary ? libraryArt : null)));
+  const blurred = $derived(banner ? null : (image ?? (showProduced ? libraryArt : null)));
 
   /** Other names, as one quiet line each. */
   const formerly = $derived(identity?.formerly ?? []);
@@ -502,8 +602,8 @@
   const hasSingles = $derived(releases.some((r) => r.kind !== "album"));
   const relatedList = $derived(onSite && related.state === "done" ? related.data : []);
   const shownRelated = $derived(relatedList.slice(0, allRelated ? relatedList.length : 6));
-  /** What Play and Shuffle play: the popular songs, else the uploads; on a library page, every song. */
-  const playable = $derived((fromLibrary ? localRows : popular.length ? popular : allTracks).filter((r) => !library.isGone({ source_gone: r.gone })));
+  /** What Play and Shuffle play: the popular songs, else the uploads; on a library page, every song, or what they produced when they have none. */
+  const playable = $derived((showProduced ? (localRows.length ? localRows : producedRows) : popular.length ? popular : allTracks).filter((r) => !library.isGone({ source_gone: r.gone })));
 
   const spec = (r: SearchResult): ItemSpec => rowSpec(r);
 
@@ -659,7 +759,7 @@
         {#if sources.length || identityLoading}
           <div class="sources" role="group" aria-label="Sources">
             {#each sources as s (s.site)}
-              {@const here = page?.site === s.site}
+              {@const here = s.to ? keyOf(s.to.site, s.to.id) === pageKey : page?.site === s.site}
               <button
                 class="source"
                 class:here
@@ -774,9 +874,39 @@
       <Skeleton label={`Loading ${name || "the artist"}`} />
     {/if}
 
-    {#if onlyNamed && identity && !sources.length && !identityLoading}
+    {#if onlyNamed && identity && !sources.length && !identityLoading && producedSettled}
       <p class="quiet">Not in your library{searchOn ? ", and neither MusicBrainz nor Discogs lists a YouTube Music or SoundCloud page for them" : ""}.</p>
     {/if}
+
+    {#snippet albumGrid(list: typeof localAlbums, label: string)}
+      <div class="grid" aria-label={label}>
+        {#each list as al (al.loose ? `loose:${al.tracks[0]}` : `album:${al.title}`)}
+          <button
+            class="album"
+            title={al.title}
+            onclick={() =>
+              page &&
+              view.openRelease({
+                site: "local",
+                id: al.loose ? localSingleId(page.id, al.tracks[0]) : localAlbumId(page.id, al.title),
+                name: al.title,
+                cover_url: al.cover,
+              })}
+            oncontextmenu={(e) => menus?.album(e, () => page &&
+              view.openRelease({
+                site: "local",
+                id: al.loose ? localSingleId(page.id, al.tracks[0]) : localAlbumId(page.id, al.title),
+                name: al.title,
+                cover_url: al.cover,
+              }))}
+          >
+            <Cover src={al.cover} size="fill" />
+            <span class="title">{al.title}</span>
+            <span class="sub">{localReleaseLine(al)}</span>
+          </button>
+        {/each}
+      </div>
+    {/snippet}
 
     {#if fromLibrary}
       {#if localPopular.length}
@@ -788,36 +918,6 @@
           {/if}
         </section>
       {/if}
-
-      {#snippet albumGrid(list: typeof localAlbums, label: string)}
-        <div class="grid" aria-label={label}>
-          {#each list as al (al.loose ? `loose:${al.tracks[0]}` : `album:${al.title}`)}
-            <button
-              class="album"
-              title={al.title}
-              onclick={() =>
-                page &&
-                view.openRelease({
-                  site: "local",
-                  id: al.loose ? localSingleId(page.id, al.tracks[0]) : localAlbumId(page.id, al.title),
-                  name: al.title,
-                  cover_url: al.cover,
-                })}
-              oncontextmenu={(e) => menus?.album(e, () => page &&
-                view.openRelease({
-                  site: "local",
-                  id: al.loose ? localSingleId(page.id, al.tracks[0]) : localAlbumId(page.id, al.title),
-                  name: al.title,
-                  cover_url: al.cover,
-                }))}
-            >
-              <Cover src={al.cover} size="fill" />
-              <span class="title">{al.title}</span>
-              <span class="sub">{localReleaseLine(al)}</span>
-            </button>
-          {/each}
-        </div>
-      {/snippet}
 
       {#if localAlbums.length}
         <section>
@@ -851,16 +951,50 @@
             </button>
           {/if}
         </section>
-      {:else if local?.state === "done"}
+      {:else if local?.state === "done" && producedSettled && !hasProduced}
         <p class="quiet">No songs by {name} in your library.</p>
       {/if}
 
-      {#if appearsOn.length}
-        <section>
-          <h2>Appears on</h2>
-          {@render albumGrid(appearsOn, "Appears on")}
-        </section>
-      {/if}
+    {/if}
+
+    {#if producedRows.length}
+      <section>
+        <div class="section-head">
+          <h2>Produced</h2>
+          {#if player && localRows.length}
+            <button class="pill with-icon" aria-label={`Play everything ${name} produced`} onclick={playProduced}><Icon name="play" size="sm" filled />Play</button>
+          {/if}
+          {#if autos && producedNames.length}
+            <button class="pill with-icon" title="An auto playlist that keeps up with everything they produced" onclick={() => void makeAuto()}
+              ><Icon name="autoplaylist" size="sm" />Make auto playlist</button
+            >
+          {/if}
+        </div>
+        <TrackList showSite tracks={producedRows.slice(0, allProduced ? producedRows.length : 10)} label="Produced" here={page} onArtist={openArtist} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
+        {#if producedRows.length > 10}
+          <button class="more" onclick={() => (allProduced = !allProduced)}>{allProduced ? "Show less" : `Show all ${producedRows.length}`}</button>
+        {/if}
+      </section>
+    {/if}
+    {#if unsureRows.length}
+      <section>
+        <h2>Produced by someone called {name}</h2>
+        <p class="quiet">More than one producer goes by this name, and these songs don't say which one.</p>
+        <TrackList showSite tracks={unsureRows} label={`Produced by someone called ${name}`} here={page} onArtist={openArtist} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
+      </section>
+    {/if}
+    {#if otherProducers.length && songCredits && artists}
+      <section>
+        <h2>Other producers called {name}</h2>
+        <ProducerCards {view} producers={otherProducers} />
+      </section>
+    {/if}
+
+    {#if fromLibrary && appearsOn.length}
+      <section>
+        <h2>Appears on</h2>
+        {@render albumGrid(appearsOn, "Appears on")}
+      </section>
     {/if}
 
     {#if popular.length}
@@ -1362,6 +1496,7 @@
     display: flex;
     gap: var(--space-3);
   }
+  .pill.with-icon,
   .pill.battle {
     margin-left: auto;
     display: inline-flex;
@@ -1370,6 +1505,10 @@
     background: transparent;
     color: var(--color-text-secondary);
   }
+  .pill.with-icon + .pill.with-icon {
+    margin-left: 0;
+  }
+  .pill.with-icon:hover,
   .pill.battle:hover {
     background: var(--color-surface-hover);
     color: var(--color-text);

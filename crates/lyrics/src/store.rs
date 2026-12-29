@@ -74,6 +74,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "lyrics timed automatically",
         sql: crate::own::ADD_AUTO,
     },
+    Migration {
+        version: 8,
+        name: "finding new lyrics for many songs",
+        sql: crate::bulk::CREATE,
+    },
+    Migration {
+        version: 9,
+        name: "file lyrics the user stopped using",
+        sql: crate::bulk::CREATE_FILES_OFF,
+    },
 ];
 
 /// Where lyrics came from, as the UI names it.
@@ -271,6 +281,7 @@ pub fn files_to_read(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<(i64
          LEFT JOIN lyrics l ON l.key = 't:' || t.id
          WHERE t.file_path IS NOT NULL
            AND (l.key IS NULL OR (l.found = 0 AND instr(',' || l.tried || ',', ',file,') = 0))
+         AND t.id NOT IN (SELECT track_id FROM lyrics_files_off)
          ORDER BY t.id LIMIT ?1",
     )?;
     let rows = st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -282,9 +293,19 @@ pub fn to_look_up(conn: &Connection, days: f64, limit: u32) -> rusqlite::Result<
     let mut st = conn.prepare(
         "SELECT t.id FROM tracks t
          LEFT JOIN lyrics l ON l.key = 't:' || t.id
-         WHERE l.key IS NULL
+         WHERE (l.key IS NULL
             OR (l.found = 0 AND (instr(',' || l.tried || ',', ',online,') = 0 OR instr(',' || l.tried || ',', ',all_sites,') = 0
                                  OR julianday('now') - julianday(l.checked_at) > ?1))
+            -- A site's words that no version has synced (see `synced_is_due`).
+            OR (l.found = 1 AND l.instrumental = 0 AND l.synced IS NULL
+                AND l.source NOT IN ('file', 'lrc_file')
+                AND instr(',' || l.tried || ',', ',all_sites,') > 0
+                AND instr(',' || l.tried || ',', ',chosen,') = 0
+                AND instr(COALESCE(l.others, ''), '\"synced\":[') = 0
+                AND julianday('now') - julianday(l.checked_at) > ?1))
+           -- The user's own lyrics show: no site is asked.
+           AND NOT EXISTS (SELECT 1 FROM own_lyrics o WHERE o.shown = 1
+                            AND (o.track_id = t.id OR (o.track_id IS NULL AND o.url = t.source_url)))
          ORDER BY t.id LIMIT ?2",
     )?;
     let rows = st.query_map(params![days, limit], |r| r.get(0))?;

@@ -9,6 +9,7 @@
   import Shell from "./components/Shell.svelte";
   import Welcome from "./components/Welcome.svelte";
   import UpdateNotice from "./components/UpdateNotice.svelte";
+  import WhatsNew from "./components/WhatsNew.svelte";
 
   const view = new View();
   const appearance = provideAppearance(new Appearance(view));
@@ -43,6 +44,7 @@
     <Shell {view} {modules} />
     <!-- A new install's first start. Changed folders reload the lists. -->
     <Welcome {modules} onChanged={() => location.reload()} />
+    <WhatsNew />
     <UpdateNotice />
   {:else}
     <TopBar />

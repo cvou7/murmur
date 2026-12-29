@@ -107,7 +107,7 @@ Murmur tells you when there's an update. You can also open **Settings** and choo
 
 - **Your folders are only read.** Murmur changes a file only if it downloaded it, or when you ask, for example by editing tags or organizing.
 - **Your library stays on your computer**, with its ratings, playlists and history.
-- **Online** is used to search and play, and to look up lyrics, pictures and song details. Last.fm, ListenBrainz and Discord stay off until you turn them on.
+- **Online** is used to search and play, and to look up lyrics, pictures and song details. Lyrics are uploaded only when you press **Share**. Last.fm, ListenBrainz and Discord stay off until you turn them on.
 - **Translation and lyric timing** run on your computer, after downloading their models the first time.
 
 Downloading from YouTube or SoundCloud is subject to those sites' terms and to copyright where you live. Only download what you're allowed to. Murmur isn't affiliated with any of the services named here.

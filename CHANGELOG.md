@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0
+
+### New
+- **Producer pages:** click a producer in a song's credits to see what they produced. You can add producers by hand, search for them, and turn on **Look up every song** in Settings to fill them in across your library.
+- **What's new:** after an update, Murmur shows what changed. Open it again from Settings > About.
+- **Share lyrics:** send lyrics you timed or added to LRCLIB, so others get them. Nothing is uploaded unless you press **Share**.
+- **Find new lyrics:** for picked songs, a playlist or your whole library, with Undo. Songs whose files carry unsynced lyrics can now get synced ones.
+- **Stop using file lyrics:** for picked songs or your whole library, to search online instead. Your files aren't changed.
+
+### Better
+- **Retiming lyrics:** click any line in **Time it** to time it again. Checking them is optional, and the sung line is easier to see.
+- **Synced lyrics show up later:** songs without them are checked again now and then, and **Look again** is there for any song.
+- **Folder pages:** take songs out of the folder's playlists, and jump to a song in any playlist inside, including ones in folders inside.
+- **Add to playlist:** the playlist you're in is listed too, with its check mark.
+
+### Fixed
+- **Lyrics for songs by several artists:** found more often, and **Look again** now says what it found.
+
 ## 1.1.1
 
 ### Fixed
@@ -7,24 +25,32 @@
 
 ## 1.1.0
 
-- Themes (Dark, Light, Cocoa, Slate, Match the cover, or your own colors) and surfaces for the panels, with previews in Settings.
-- Arrange the window your way: move, hide, dock or float its parts, and switch between saved layouts.
-- Any part of Now Playing, such as the lyrics or the queue, can have a panel of its own, beside, above or below the others. Lists and the player bar come in three sizes, and there are four ready-made layouts to start from.
-- Settings shows one section at a time, with search.
-- Translate lyrics into your own language.
-- Highlights: play songs from the parts you like.
-- A **Sound** button on the player bar opens the equalizer, speed and crossfade.
-- Settings opens between your library and Now Playing, so a playlist is one click away.
-- Sorting by artist keeps each album's songs together.
-- SoundCloud track and album lists load on a VPN that stops the site's name from being looked up, and a list that still fails says so plainly.
-- In **Add to playlist**, a playlist that already has the song says so.
-- Every slider now looks and behaves like the volume slider.
-- Removed songs can be given another copy by hand and are dimmed everywhere.
-- Faster library lyric search that plays from the line, and lighter long playlists.
-- Every view has its own top bar icon, new cover changes and three ways to measure the waveform.
-- React to music now works with a music video in the cover's place, following the video's own sound. The picture stays still, and the whole screen stays clean.
-- Behind the lyrics, the video keeps in step at other playback speeds.
-- With a 4:3 or upright video in the cover's place, the title and artist line up with the picture's edges.
+### New
+- **Themes and surfaces:** Dark, Light, Cocoa, Slate, Match the cover or your own colors, with previews in Settings.
+- **Edit layout:** move, hide, dock or float parts of the window, save layouts, or start from one of four ready-made ones.
+- **Panels of their own:** any part of Now Playing, such as the lyrics or the queue, can sit beside, above or below the others.
+- **Sizes:** lists and the player bar come in three.
+- **Highlights:** play songs from the parts you like.
+- **Sound button:** equalizer, speed and crossfade from the player bar.
+- **Lyrics in your language:** translate them into your own.
+- **Cover changes and waveforms:** new ways for covers to change, and three ways to measure the waveform.
+
+### Better
+- **Settings:** one section at a time, with search, and it opens between your library and Now Playing.
+- **Top bar:** an icon for every view.
+- **Add to playlist:** a playlist that already has the song says so.
+- **Removed songs:** dimmed everywhere, and you can give one another copy by hand.
+- **Lyric search in your library:** faster, and it plays from the line.
+- **Long playlists:** lighter.
+- **Sliders:** they all look and behave like the volume slider.
+- **React to music:** works with a music video in the cover's place, following the video's own sound. The picture stays still, and the whole screen stays clean.
+
+### Fixed
+- **Skipping quickly:** it no longer holds up loading.
+- **SoundCloud on a VPN:** track and album lists load when the VPN stops the site's name from being looked up, and a list that still fails says so plainly.
+- **Sorting by artist:** each album's songs stay together.
+- **Video behind the lyrics:** it keeps in step at other playback speeds.
+- **4:3 and upright videos:** the title and artist line up with the picture's edges.
 
 ## 1.0.2
 

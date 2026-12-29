@@ -67,6 +67,8 @@ export interface LyricsAnswer {
   romanized?: Romanized | null;
   /** The lyrics can be had in the user's language. */
   translation?: TranslationOffer | null;
+  /** Lyrics that aren't synced, not checked for a while: ask again. */
+  recheck?: boolean;
 }
 
 /** A language lyrics can be translated into. */
@@ -119,6 +121,42 @@ export interface Translated {
   needs: TranslationModel[];
   /** While it's `working`. */
   progress: TranslationProgress | null;
+}
+
+/** How the latest "Find new lyrics" run is going. */
+export interface FindStatus {
+  total: number;
+  waiting: number;
+  /** Now synced. */
+  synced: number;
+  /** Had none, now have words that aren't synced. */
+  plain: number;
+  same: number;
+  /** Already synced, the user's own or picked: left alone. */
+  kept: number;
+  failed: number;
+  /** The sites aren't answering; it tries again by itself. */
+  offline: boolean;
+  /** Songs whose file lyrics were dropped that now have none. */
+  none: number;
+  /** Songs, in all, whose file lyrics aren't used. */
+  files_off: number;
+  /** Something changed that Undo would put back. */
+  undo: boolean;
+}
+
+/** What sharing the user's lyrics to LRCLIB would upload. */
+export interface SharePreview {
+  /** Why they can't be shared, in words for the user. */
+  blocked: string | null;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number | null;
+  synced: boolean;
+  auto: boolean;
+  /** LRCLIB has lyrics for this song already. */
+  replaces: boolean;
 }
 
 /** A download being asked about: from which language into which, and its models. */
@@ -358,6 +396,8 @@ export class LyricsStore {
   #settingsAsked = false;
   /** The song whose lyrics are being edited; null while the editor is closed. */
   editing = $state<LyricsSong | null>(null);
+  /** The song whose lyrics are being shared; null while that's closed. */
+  sharing = $state<LyricsSong | null>(null);
   /** For the left bar while a song is being timed, and until it's looked at. */
   timing = $state<TimingRun | null>(null);
   #timingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -377,6 +417,7 @@ export class LyricsStore {
   /** Stops following (the app is closing, or a test is over). */
   unfollowTiming(): void {
     clearTimeout(this.#timingTimer);
+    clearTimeout(this.#findTimer);
   }
 
   /** The editor opens on Time it rather than the words. */
@@ -411,6 +452,17 @@ export class LyricsStore {
       () => this.#asked.get(key) === asking && this.#asked.delete(key),
     );
     return asking.join(leave);
+  }
+
+  /** Asks the sites whether the song's lyrics can be had synced by now. */
+  async checkAgain(item: LyricsSong, leave?: AbortSignal): Promise<LyricsAnswer> {
+    const q = songQuery(item);
+    q.set("again", "1");
+    const a = await get<LyricsAnswer>(`/api/lyrics/song?${q}`, leave);
+    this.#asked.set(itemKey(item), new Asking(() => Promise.resolve(a)));
+    this.#answered.set(itemKey(item), a);
+    this.version++;
+    return a;
   }
 
   /** The answer already in hand for a song, if any. Asks for nothing. */
@@ -489,6 +541,79 @@ export class LyricsStore {
     this.version++;
     this.edited++;
     return r.before;
+  }
+
+  sharePreview(item: LyricsSong): Promise<SharePreview> {
+    return get(`/api/lyrics/song/share?${songQuery(item)}`);
+  }
+
+  /** Publishes the user's own lyrics to LRCLIB, under these names. */
+  share(item: LyricsSong, names: { title: string; artist: string; album: string }): Promise<unknown> {
+    const body: Record<string, unknown> = { as: names };
+    for (const [k, v] of songQuery(item)) body[k] = k === "track_id" || k === "duration" ? Number(v) : v;
+    return post("/api/lyrics/song/share", body);
+  }
+
+  /** The latest run over many songs, once asked about. */
+  finding = $state<FindStatus | null>(null);
+  #findTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Asks how the run is going, and keeps asking while it runs. */
+  async followFind(): Promise<void> {
+    clearTimeout(this.#findTimer);
+    const s = await get<FindStatus>("/api/lyrics/find").catch(() => this.finding);
+    this.#found(s);
+  }
+
+  #found(s: FindStatus | null) {
+    clearTimeout(this.#findTimer);
+    const ran = (this.finding?.waiting ?? 0) > 0;
+    this.finding = s;
+    if (s && s.waiting > 0) this.#findTimer = setTimeout(() => void this.followFind(), 2000);
+    else if (ran) this.#changed();
+  }
+
+  /** Lyrics on screen are asked for again. */
+  #changed() {
+    this.#asked.clear();
+    this.#answered.clear();
+    this.version++;
+    this.edited++;
+  }
+
+  /** Looks for better lyrics for these songs, or the whole library (null). */
+  async findNew(trackIds: number[] | null) {
+    const s = await post<FindStatus>("/api/lyrics/find", { track_ids: trackIds });
+    this.#found(s);
+    if (trackIds) {
+      this.undo?.push(`Looking for new lyrics for ${trackIds.length} songs. Settings shows how far it is`, () => this.undoFind());
+    }
+  }
+
+  /** Stops using the lyrics saved with these songs' files (null: all of
+   *  them) and searches online instead. The files aren't changed. */
+  async dropFileLyrics(trackIds: number[] | null) {
+    const s = await post<FindStatus>("/api/lyrics/find", { track_ids: trackIds, drop_files: true });
+    this.#found(s);
+    this.#changed();
+    if (trackIds) {
+      const songs = trackIds.length === 1 ? "1 song" : `${trackIds.length} songs`;
+      this.undo?.push(`Stopped using file lyrics for ${songs}`, () => this.undoFind());
+    }
+  }
+
+  async useFileLyrics() {
+    this.#found(await post<FindStatus>("/api/lyrics/find/use-files"));
+    this.#changed();
+  }
+
+  async stopFind() {
+    this.#found(await del<FindStatus>("/api/lyrics/find"));
+  }
+
+  async undoFind() {
+    this.#found(await post<FindStatus>("/api/lyrics/find/undo"));
+    this.#changed();
   }
 
   /** Whether this PC can time the song's lyrics, and how a run is going. */

@@ -153,7 +153,7 @@ describe("edit lyrics", () => {
     await screen.findByLabelText("Words");
     await fireEvent.click(screen.getByRole("tab", { name: "Time it" }));
     screen.getByText(/Every line is timed/);
-    await fireEvent.click(screen.getByRole("button", { name: "second: time again" }));
+    await fireEvent.click(screen.getByRole("button", { name: "second" }));
     // Pressed before the line above came round again: nothing is lost.
     position = 0.5;
     await press(" ");
@@ -163,7 +163,7 @@ describe("edit lyrics", () => {
     // The next line is up, though it has a time already, and keeps it.
     expect(screen.getByRole("dialog").querySelector("li.target")?.textContent).toContain("third");
     screen.getByText("3 of 3 lines timed");
-    await fireEvent.click(screen.getByRole("button", { name: "Done retiming" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Just listen" }));
     screen.getByText(/Every line is timed/);
     await fireEvent.click(screen.getByRole("button", { name: "Start over" }));
     screen.getByText("0 of 3 lines timed");
@@ -193,14 +193,18 @@ describe("edit lyrics", () => {
     expect(screen.getByRole("dialog").querySelector("li.target")?.textContent).toContain("second");
     for (position of [7, 20]) await press(" ");
     screen.getByText(/Every line is timed/);
-    // Checking: a jump loses nothing now, and a click plays the line.
+    // All timed: a jump loses nothing, and a click takes a line again.
     await press("ArrowLeft");
     screen.getByText("3 of 3 lines timed");
+    expect(screen.queryByRole("button", { name: "second: time again" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "second" }));
-    expect(seek.mock.lastCall![0]).toBeCloseTo(5.35);
+    expect(seek.mock.lastCall![0]).toBeCloseTo(4.85);
+    expect(screen.getByRole("dialog").querySelector("li.target")?.textContent).toContain("second");
     await fireEvent.click(screen.getByRole("button", { name: "second: 0.1 seconds earlier" }));
     await fireEvent.click(screen.getByRole("button", { name: "second: 0.1 seconds earlier" }));
+    // Moved by hand instead: it plays, and Space waits for nothing.
     await waitFor(() => expect(seek.mock.lastCall![0]).toBeCloseTo(5.15));
+    expect(screen.getByRole("dialog").querySelector("li.target")).toBeNull();
     screen.getByText("3 of 3 lines timed");
   });
 

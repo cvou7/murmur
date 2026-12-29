@@ -222,7 +222,7 @@ describe("picking songs in a list", () => {
     );
   });
 
-  it("removes a selection from a playlist in one go, and offers only other playlists", async () => {
+  it("removes a selection from a playlist in one go, and lists that playlist too", async () => {
     const v = new View();
     v.openPlaylist({ id: 3, name: "Gym" });
     render(Shell, { view: v, modules: MODULES });
@@ -234,7 +234,7 @@ describe("picking songs in a list", () => {
     expect(within(menu).getByText("2 songs selected")).toBeTruthy();
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Add to playlist" }));
     const menus = screen.getAllByRole("menu");
-    expect(within(menus[menus.length - 1]).queryByRole("menuitem", { name: "Gym" })).toBeNull();
+    expect(within(menus[menus.length - 1]).getByRole("menuitem", { name: "Gym" })).toBeTruthy();
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove from this playlist" }));
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith("/api/playlists/3/entries/remove"))?.body).toEqual({ entry_ids: [10, 12] }),
@@ -265,6 +265,75 @@ describe("picking songs in a list", () => {
     await addToGym();
     expect(await screen.findByText("Already in Gym")).toBeTruthy();
     expect(calls.some((c) => c.url.includes("/entries/remove"))).toBe(false);
+  });
+});
+
+describe("songs on a folder's page", () => {
+  // "Deep" sits in a folder inside "Workout"; both playlists hold Alpha.
+  const DEEP = { ...GYM, id: 4, name: "Deep", folder_id: 2 };
+  beforeEach(() => {
+    const real = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const res = await real(input, init);
+        let body: unknown;
+        if (url.endsWith("/api/playlists"))
+          body = {
+            playlists: [{ ...GYM, folder_id: 1 }, DEEP],
+            folders: [
+              { id: 1, name: "Workout", parent_id: null, created_at: "" },
+              { id: 2, name: "Inner", parent_id: 1, created_at: "" },
+            ],
+          };
+        else if (url.endsWith("/api/playlists/folders/1"))
+          body = { id: 1, name: "Workout", parent_id: null, created_at: "", folders: [], playlists: [GYM], track_count: 2, duration: 400 };
+        else if (url.includes("/api/playlists/membership"))
+        {
+          const asked = url.split("tracks=")[1].split(",");
+          body = { tracks: Object.fromEntries(Object.entries({ "1": [DEEP, GYM], "3": [DEEP] }).filter(([id]) => asked.includes(id))) };
+        }
+        else if (url.endsWith("/api/playlists/4"))
+          body = { ...DEEP, entries: [TRACKS[2], TRACKS[0]].map((t, i) => ({ entry_id: 40 + i, added_at: "", track: t })) };
+        else return res;
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+  });
+
+  const open = async () => {
+    const v = new View();
+    v.openFolder({ id: 1, name: "Workout" });
+    render(Shell, { view: v, modules: MODULES });
+    return { v, main: await screen.findByRole("list", { name: "Workout songs" }) };
+  };
+  const removed = (id: number) => calls.find((c) => c.url.endsWith(`/api/playlists/${id}/entries/remove`))?.body;
+
+  it("jumps to a song in a playlist of a folder inside", async () => {
+    const { v, main } = await open();
+    await fireEvent.contextMenu(await within(main).findByText("Charlie"));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Show in Deep" }));
+    expect(v.playlist?.id).toBe(4);
+  });
+
+  it("removes a song from the one playlist that holds it", async () => {
+    const { main } = await open();
+    await fireEvent.contextMenu(await within(main).findByText("Charlie"));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from Deep" }));
+    await waitFor(() => expect(removed(4)).toEqual({ entry_ids: [40] }));
+    expect(removed(3)).toBeUndefined();
+  });
+
+  it("removes with Delete from every playlist in the folder that holds the song", async () => {
+    const { main } = await open();
+    await fireEvent.click(await within(main).findByText("Alpha"));
+    await fireEvent.keyDown(window, { key: "Delete" });
+    await waitFor(() => {
+      expect(removed(4)).toEqual({ entry_ids: [41] });
+      expect(removed(3)).toEqual({ entry_ids: [10] });
+    });
+    expect(await screen.findByText("Removed 1 song from 2 playlists")).toBeTruthy();
   });
 });
 

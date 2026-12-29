@@ -204,6 +204,17 @@ impl Library {
         (ids, skipped)
     }
 
+    /// Swaps a song's file for another one ([`scan::swap_file`]). None while
+    /// a scan or an organize run is busy with the files.
+    pub fn swap_file(&self, id: i64, path: &str) -> Option<Result<String, scan::SwapError>> {
+        let _hold = self.hold()?;
+        Some(scan::swap_file(
+            &self.inner.db,
+            id,
+            std::path::Path::new(path),
+        ))
+    }
+
     /// The auto-organize module, which moves this library's files.
     pub fn organizer(&self) -> anyhow::Result<organize::Organizer> {
         organize::Organizer::new(self.clone())

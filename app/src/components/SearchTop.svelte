@@ -2,10 +2,12 @@
   // The Top pill on Search: the best of each kind on one page,
   // the first songs of the Songs pill (same site filter, same order), then one row each of artists, albums
   // and playlists (online, best match first, saved ones marked), each with
-  // "See all" to its pill.
+  // "See all" to its pill. Producers are known only from the user's own songs.
   import SearchSongs from "./SearchSongs.svelte";
   import SearchCards from "./SearchCards.svelte";
   import LyricResults from "./LyricResults.svelte";
+  import ProducerCards from "./ProducerCards.svelte";
+  import type { Producer } from "../lib/songcredits.svelte";
   import type { LyricsStore } from "../lib/lyrics.svelte";
   import type { PagedList, SongList } from "../lib/paged.svelte";
   import type { ArtistRef, ReleaseRef, SearchResult, SearchSource, Site, WebPlaylistRef } from "../lib/types";
@@ -27,6 +29,7 @@
     canImport = false,
     lyrics = null,
     lyricCount = null,
+    producers = [],
   }: {
     view: View;
     /** The Songs pill's list, as its site filter has it: Top shows its first few. */
@@ -46,6 +49,8 @@
     lyrics?: LyricsStore | null;
     /** How many songs' lyrics hold the words, once known. */
     lyricCount?: number | null;
+    /** Producers of library songs that match. */
+    producers?: Producer[];
   } = $props();
 
   /** A row is shown while it's loading or has something; hidden when every source came back empty. */
@@ -87,6 +92,12 @@
     <section>
       {@render heading("Artists", "artists")}
       <SearchCards kind="artists" {view} lists={artists} {saved} limit={8} />
+    </section>
+  {/if}
+  {#if producers.length}
+    <section>
+      {@render heading("Producers", "library")}
+      <ProducerCards {view} {producers} oneRow />
     </section>
   {/if}
   {#if shown(albums)}

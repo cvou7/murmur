@@ -34,6 +34,10 @@ pub fn build_router(app: App) -> Router {
         .route("/api/modules", get(modules))
         .route("/api/welcome", get(welcome::status).delete(welcome::done))
         .route("/api/welcome/tour", delete(welcome::tour_done))
+        .route(
+            "/api/whats-new",
+            get(welcome::whats_new).put(welcome::whats_new_seen),
+        )
         .route("/api/tracks", get(list_tracks).post(add_track))
         .route("/api/tracks/lookup", get(lookup_track))
         .route("/api/tracks/years", get(track_years))

@@ -22,6 +22,7 @@ pub fn router(l: Library) -> Router {
             post(import).layer(axum::extract::DefaultBodyLimit::max(IMPORT_LIMIT)),
         )
         .route("/add-paths", post(add_paths))
+        .route("/swap-file", post(swap_file))
         .route("/folders", axum::routing::put(set_folders))
         .route("/folders/songs", get(folder_songs))
         .with_state(l)
@@ -122,6 +123,44 @@ async fn import(
         Ok(Ok(id)) => Json(json!({ "track_id": id })).into_response(),
         Ok(Err(e)) => murmur_core::http::error(StatusCode::BAD_REQUEST, e),
         Err(e) => murmur_core::http::error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwapBody {
+    track_id: i64,
+    path: String,
+}
+
+/// `POST /api/library/swap-file {"track_id": 12, "path": "C:/Music/a.opus"}`:
+/// the song plays that file from now on and keeps everything else. No file is
+/// changed or moved. `{"old_path": "C:/Music/a.flac"}`, which swaps it back.
+async fn swap_file(
+    State(l): State<Library>,
+    b: Result<Json<SwapBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    use crate::scan::SwapError;
+    use murmur_core::http::error;
+    let Json(b) = match b {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    match tokio::task::spawn_blocking(move || l.swap_file(b.track_id, &b.path)).await {
+        Ok(Some(Ok(old))) => Json(json!({ "old_path": old })).into_response(),
+        Ok(Some(Err(SwapError::NoSong))) => {
+            error(StatusCode::NOT_FOUND, "no song with a file by that ID")
+        }
+        Ok(Some(Err(SwapError::Unfit(why)))) => error(StatusCode::BAD_REQUEST, why),
+        Ok(Some(Err(SwapError::Taken))) => {
+            error(StatusCode::CONFLICT, "another song plays that file")
+        }
+        Ok(Some(Err(SwapError::Db(e)))) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Ok(None) => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the library is busy; try again in a moment",
+        ),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 

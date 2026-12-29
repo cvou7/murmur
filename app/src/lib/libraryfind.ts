@@ -92,6 +92,18 @@ export function findOwnAlbums(
   return hits.sort((a, b) => rank(a) - rank(b)).slice(0, OWN_LIMIT);
 }
 
+/** Producers of library songs whose name matches, best first like artists. */
+export function findOwnProducers<P extends { name: string; tracks: number[] }>(list: readonly P[], text: string): P[] {
+  const q = query(text);
+  if (!q) return [];
+  const first = normalize(text);
+  const rank = (p: P) => (normalize(p.name).startsWith(first) ? 0 : 1);
+  return list
+    .filter((p) => matches(q, [p.name]))
+    .sort((a, b) => rank(a) - rank(b) || b.tracks.length - a.tracks.length)
+    .slice(0, OWN_LIMIT);
+}
+
 /** The user's playlists whose name matches. */
 export function findOwnPlaylists<P extends { name: string }>(list: readonly P[], text: string): P[] {
   const q = query(text);

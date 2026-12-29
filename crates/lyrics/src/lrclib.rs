@@ -2,10 +2,11 @@
 //! no sign-in. Only a result that is the same song by Murmur's exact rule is
 //! used.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use murmur_core::names::{self, MatchKey};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::lrc::Lyrics;
 
@@ -16,6 +17,51 @@ pub const USER_AGENT: &str = concat!(
     " (personal music player)"
 );
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// A challenge runs out after five minutes: give up before that.
+const SOLVE_FOR: Duration = Duration::from_secs(240);
+
+/// Lyrics to publish, as LRCLIB takes them.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Upload {
+    pub track_name: String,
+    pub artist_name: String,
+    pub album_name: String,
+    /// Whole seconds.
+    pub duration: f64,
+    pub plain_lyrics: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synced_lyrics: Option<String>,
+}
+
+/// LRCLIB asks for a little work before each upload, instead of an account:
+/// a number that, hashed after `prefix`, comes out no higher than `target`.
+fn solve(prefix: &str, target: &[u8], limit: Duration) -> Option<u64> {
+    let from = Instant::now();
+    let mut base = Sha256::new();
+    base.update(prefix.as_bytes());
+    for nonce in 0u64.. {
+        let mut hash = base.clone();
+        hash.update(nonce.to_string().as_bytes());
+        if hash.finalize().as_slice() <= target {
+            return Some(nonce);
+        }
+        if nonce % 100_000 == 0 && from.elapsed() > limit {
+            break;
+        }
+    }
+    None
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    if s.len() != 64 || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
 
 /// One LRCLIB entry, as its search answers.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -173,6 +219,18 @@ fn query(song: &Song) -> (String, Option<String>) {
     (title, artist)
 }
 
+/// The artists as LRCLIB mostly writes several: "a, b".
+fn every_artist(song: &Song) -> Option<String> {
+    let all: Vec<&str> = song
+        .artist
+        .as_deref()?
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    Some(all.join(", "))
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
@@ -204,8 +262,43 @@ impl Client {
         Ok(res.json().await?)
     }
 
+    /// Publishes lyrics, for everyone who uses LRCLIB.
+    pub async fn publish(&self, upload: &Upload) -> anyhow::Result<()> {
+        #[derive(Deserialize)]
+        struct Challenge {
+            prefix: String,
+            target: String,
+        }
+        let res = self
+            .http
+            .post(format!("{}/api/request-challenge", self.base))
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            anyhow::bail!("LRCLIB answered {}", res.status());
+        }
+        let c: Challenge = res.json().await?;
+        let target = from_hex(&c.target).ok_or_else(|| anyhow::anyhow!("odd challenge"))?;
+        let prefix = c.prefix.clone();
+        let nonce = tokio::task::spawn_blocking(move || solve(&prefix, &target, SOLVE_FOR))
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("LRCLIB's upload check took too long"))?;
+        let res = self
+            .http
+            .post(format!("{}/api/publish", self.base))
+            .header("X-Publish-Token", format!("{}:{nonce}", c.prefix))
+            .json(upload)
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            anyhow::bail!("LRCLIB answered {}", res.status());
+        }
+        Ok(())
+    }
+
     /// The song's lyrics on LRCLIB, if an entry is surely the same song.
-    /// At most two searches: by title and artist, then by title alone.
+    /// At most three searches: by title and first artist, by title and every
+    /// artist, then by title alone.
     pub async fn find(&self, song: &Song) -> anyhow::Result<Option<Lyrics>> {
         let (title, artist) = query(song);
         if title.is_empty() {
@@ -217,6 +310,17 @@ impl Client {
                 .await?;
             if let Some(l) = pick(&r, song) {
                 return Ok(Some(l));
+            }
+            // LRCLIB doesn't find "xaev" in "xaev, alyx trick", and a common
+            // title alone can crowd the song out: ask with every artist too.
+            let all = every_artist(song);
+            if let Some(all) = all.filter(|all| all != a) {
+                let r = self
+                    .search(&[("track_name", title.as_str()), ("artist_name", &all)])
+                    .await?;
+                if let Some(l) = pick(&r, song) {
+                    return Ok(Some(l));
+                }
             }
         }
         let r = self.search(&[("track_name", title.as_str())]).await?;
@@ -340,6 +444,16 @@ mod tests {
                 .unwrap()
                 .instrumental
         );
+    }
+
+    #[test]
+    fn the_upload_check_is_solved() {
+        let mut target = [0xffu8; 32];
+        target[0] = 0;
+        let n = solve("abc", &target, Duration::from_secs(30)).unwrap();
+        assert_eq!(Sha256::digest(format!("abc{n}"))[0], 0);
+        assert_eq!(from_hex(&"0f".repeat(32)), Some(vec![15; 32]));
+        assert_eq!(from_hex("0f"), None);
     }
 
     #[test]

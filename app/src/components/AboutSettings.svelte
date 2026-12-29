@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { copyDetails, details, openFeedback, systemName } from "../lib/feedback";
   import { appInfo, checkForUpdate, installUpdate, type AppInfo, type UpdateProgress } from "../lib/updates";
+  import { openWhatsNew } from "../lib/whatsnew.svelte";
 
   let info = $state<AppInfo | null>(null);
   let newer = $state<string | null>(null);
@@ -76,6 +77,9 @@
     <section aria-labelledby="about-heading">
       <h3 id="about-heading">About</h3>
       <p class="hint">Murmur {info.version}</p>
+      <div class="actions">
+        <button class="ghost" onclick={() => openWhatsNew(info!.version)}>What's new</button>
+      </div>
       {#if info.updates}
         <div class="actions">
           {#if newer}

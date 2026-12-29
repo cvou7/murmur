@@ -507,3 +507,36 @@ fn sorting_by_artist_keeps_an_album_together_in_track_order() {
     spec.descending = true;
     assert_eq!(run(&spec), ["b", "one", "two", "other"]);
 }
+
+#[test]
+fn producers_match_one_by_one() {
+    let lib = Lib::new();
+    let two = lib.song("two", "a", None, 100.0);
+    let one = lib.song("one", "a", None, 100.0);
+    lib.song("nobody", "a", None, 100.0);
+    let is = |v: serde_json::Value| all(vec![rule(v)]);
+    let spec = is(json!({"field": "producer", "op": "is", "value": "M8I"}));
+    // Without the credits module there's nothing to go by.
+    assert!(matches!(
+        evaluate(&lib.db.conn(), &spec, NOW),
+        Err(Error::Unavailable(_))
+    ));
+    lib.db
+        .migrate("song_credits", murmur_song_credits::store::MIGRATIONS)
+        .unwrap();
+    for (id, name) in [(two, "m8i"), (two, "Jáne Doe"), (one, "m8i beats")] {
+        lib.sql(
+            "INSERT INTO song_producers (track_id, key, name) VALUES (?1, ?2, ?2)",
+            rusqlite::params![id, name],
+        );
+    }
+    assert_eq!(lib.run(spec), ["two"]);
+    let run =
+        |op: &str, value: &str| lib.run(is(json!({"field": "producer", "op": op, "value": value})));
+    assert_eq!(run("contains", "m8i"), ["one", "two"]);
+    assert_eq!(run("is", "jane doe"), ["two"]);
+    assert_eq!(run("is_not", "m8i"), ["nobody", "one"]);
+    assert_eq!(run("not_contains", "jane"), ["nobody", "one"]);
+    assert_eq!(run("empty", ""), ["nobody"]);
+    assert_eq!(run("not_empty", ""), ["one", "two"]);
+}

@@ -1,13 +1,15 @@
 <script lang="ts">
-  // The library's own artists, albums and playlists that match, on the
+  // The library's own artists, producers, albums and playlists that match, on the
   // Library pill of Search: one row of each, "Show all" opens the
   // rest. The other pills show online results first, with a saved mark on
   // what's already here.
   import ArtistCard from "./ArtistCard.svelte";
+  import ProducerCards from "./ProducerCards.svelte";
   import Card from "./Card.svelte";
   import { localAlbumId } from "../lib/pages";
   import { playlistTile } from "../lib/covergrid";
   import type { OwnAlbum, OwnArtist } from "../lib/libraryfind";
+  import type { Producer } from "../lib/songcredits.svelte";
   import type { PlaylistSummary } from "../lib/types";
   import type { View } from "../lib/view.svelte";
 
@@ -16,7 +18,8 @@
     artists,
     albums,
     playlists,
-  }: { view: View; artists: OwnArtist[]; albums: OwnAlbum[]; playlists: PlaylistSummary[] } = $props();
+    producers = [],
+  }: { view: View; artists: OwnArtist[]; albums: OwnAlbum[]; playlists: PlaylistSummary[]; producers?: Producer[] } = $props();
 
   let open = $state<Record<string, boolean>>({});
   const songs = (n: number) => `${n} ${n === 1 ? "song" : "songs"}`;
@@ -42,6 +45,12 @@
         />
       {/each}
     </div>
+  </section>
+{/if}
+{#if producers.length}
+  <section>
+    {@render head("Producers", "producers", producers.length)}
+    <ProducerCards {view} {producers} oneRow={!open.producers} />
   </section>
 {/if}
 {#if albums.length}

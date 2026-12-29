@@ -36,6 +36,8 @@ describe("auto playlist rules", () => {
     expect(off).not.toContain("plays");
     expect(off).not.toContain("playlists");
     expect(fieldsFor({ ratings: true, plays: true, playlists: true })).toEqual(expect.arrayContaining(["rating", "plays", "playlists"]));
+    expect(off).not.toContain("producer");
+    expect(fieldsFor({ ratings: false, plays: false, playlists: false, producers: true })).toContain("producer");
   });
 
   it("offers comparisons that fit the field", () => {

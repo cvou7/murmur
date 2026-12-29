@@ -63,4 +63,28 @@ async fn offered_once_and_only_to_a_new_install() {
     );
     call(&router, "DELETE", "/api/welcome/tour").await;
     assert_eq!(call(&router, "GET", welcome_url).await, none);
+
+    // What's new: nothing seen yet, then whatever was last closed.
+    let news = "/api/whats-new";
+    assert_eq!(
+        call(&router, "GET", news).await,
+        json!({ "seen": null, "fresh": false })
+    );
+    let put = |body: &str| {
+        Request::builder()
+            .method("PUT")
+            .uri(news)
+            .header("host", "127.0.0.1:8643")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    let res = router.clone().oneshot(put(r#"{"version":"1.2.0"}"#)).await;
+    assert!(res.unwrap().status().is_success());
+    let res = router.clone().oneshot(put(r#"{"version":"<b>"}"#)).await;
+    assert_eq!(res.unwrap().status(), 400);
+    assert_eq!(
+        call(&router, "GET", news).await,
+        json!({ "seen": "1.2.0", "fresh": false })
+    );
 }

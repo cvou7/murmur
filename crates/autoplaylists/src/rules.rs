@@ -25,6 +25,7 @@ pub enum Field {
     Title,
     Artist,
     Album,
+    Producer,
     Year,
     Rating,
     Plays,
@@ -186,6 +187,8 @@ enum TextField {
     Title,
     Artist,
     Album,
+    /// Each of the song's producers on their own.
+    Producer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -275,10 +278,11 @@ fn date(v: &Option<Value>) -> Result<String> {
 fn compile(rule: &Rule) -> Result<Cond> {
     let r = rule;
     match r.field {
-        Field::Title | Field::Artist | Field::Album => {
+        Field::Title | Field::Artist | Field::Album | Field::Producer => {
             let field = match r.field {
                 Field::Title => TextField::Title,
                 Field::Artist => TextField::Artist,
+                Field::Producer => TextField::Producer,
                 _ => TextField::Album,
             };
             match r.op {
@@ -590,11 +594,26 @@ fn load_plays(conn: &Connection) -> Result<HashMap<i64, u64>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Each song's producers, folded for comparing.
+fn load_producers(conn: &Connection) -> Result<HashMap<i64, Vec<String>>> {
+    if !has_table(conn, "song_producers") {
+        return Err(Error::Unavailable("song credits are off".into()));
+    }
+    let mut out: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut st = conn.prepare("SELECT track_id, name FROM song_producers")?;
+    for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, name) = row?;
+        out.entry(id).or_default().push(fold(&name));
+    }
+    Ok(out)
+}
+
 /// Everything about the library a rule or a sort can look at.
 struct Data {
     ratings: HashMap<i64, i64>,
     plays: HashMap<i64, u64>,
     released: HashMap<i64, String>,
+    producers: HashMap<i64, Vec<String>>,
     members: Option<Membership>,
 }
 
@@ -627,20 +646,32 @@ fn cmp_num(cmp: Cmp, v: Option<f64>, a: f64, b: f64) -> bool {
 fn matches(c: &Cond, t: &Track, d: &Data, now: i64) -> bool {
     match c {
         Cond::Text { field, op, needle } => {
-            let raw = match field {
-                TextField::Title => Some(t.title.as_str()),
-                TextField::Artist => t.artist.as_deref(),
-                TextField::Album => t.album.as_deref(),
+            let one;
+            let texts: &[String] = match field {
+                TextField::Producer => d.producers.get(&t.id).map_or(&[], Vec::as_slice),
+                TextField::Title => {
+                    one = [fold(&t.title)];
+                    &one
+                }
+                TextField::Artist => {
+                    one = [fold(t.artist.as_deref().unwrap_or(""))];
+                    &one
+                }
+                TextField::Album => {
+                    one = [fold(t.album.as_deref().unwrap_or(""))];
+                    &one
+                }
             };
-            let folded = fold(raw.unwrap_or(""));
+            let any = |f: &dyn Fn(&str) -> bool| texts.iter().any(|x| f(x));
+            let needle = needle.as_str();
             match op {
-                Op::Empty => folded.is_empty(),
-                Op::NotEmpty => !folded.is_empty(),
-                Op::Contains => folded.contains(needle.as_str()),
-                Op::NotContains => !folded.contains(needle.as_str()),
-                Op::Is => &folded == needle,
-                Op::IsNot => &folded != needle,
-                Op::StartsWith => folded.starts_with(needle.as_str()),
+                Op::Empty => !any(&|x| !x.is_empty()),
+                Op::NotEmpty => any(&|x| !x.is_empty()),
+                Op::Contains => any(&|x| x.contains(needle)),
+                Op::NotContains => !any(&|x| x.contains(needle)),
+                Op::Is => any(&|x| x == needle),
+                Op::IsNot => !any(&|x| x == needle),
+                Op::StartsWith => any(&|x| x.starts_with(needle)),
                 _ => false,
             }
         }
@@ -728,6 +759,15 @@ pub fn evaluate_in(
             }
         )
     }) || spec.sort == SortKey::Plays;
+    let need_producers = conds.iter().any(|c| {
+        matches!(
+            c,
+            Cond::Text {
+                field: TextField::Producer,
+                ..
+            }
+        )
+    });
     let need_members = conds.iter().any(|c| matches!(c, Cond::Playlists { .. }));
     if need_members && !has_table(conn, "playlist_entries") {
         return Err(Error::Unavailable("playlists are off".into()));
@@ -744,6 +784,11 @@ pub fn evaluate_in(
             HashMap::new()
         },
         released: tracks::release_dates(conn)?,
+        producers: if need_producers {
+            load_producers(conn)?
+        } else {
+            HashMap::new()
+        },
         members: if need_members {
             Some(Membership::load(conn)?)
         } else {

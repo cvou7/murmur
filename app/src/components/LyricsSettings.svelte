@@ -8,6 +8,7 @@
   import Loading from "./Loading.svelte";
   import { ApiError } from "../lib/api";
   import RowMenu from "./RowMenu.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { useLyrics, megabytes, type Language, type LyricsLibrary, type LyricsSettings, type TranslationModel, type AutoFiles } from "../lib/lyrics.svelte";
 
   const lyrics = useLyrics();
@@ -69,6 +70,20 @@
     await loadModels();
   }
 
+  const found = $derived(lyrics?.finding ?? null);
+  const running = $derived((found?.waiting ?? 0) > 0);
+  /** Asking before every song's file lyrics are dropped. */
+  let dropping = $state(false);
+  const n = (x: number) => x.toLocaleString();
+  async function act(what: () => Promise<void> | undefined) {
+    try {
+      await what();
+      error = null;
+    } catch (e) {
+      error = e instanceof ApiError ? e.message : String(e);
+    }
+  }
+
   async function set(change: Partial<LyricsSettings>) {
     if (!lyrics || !settings) return;
     const on = change.background ?? settings.background;
@@ -89,6 +104,7 @@
     void load();
     void loadModels();
     void loadAuto();
+    void lyrics?.followFind();
     return () => clearTimeout(timer);
   });
 </script>
@@ -138,6 +154,47 @@
           </span>
         </Switch>
       </div>
+      <div class="setting">
+        <span class="label">Find new lyrics</span>
+        <span class="detail">
+          Searches again for every library song with no lyrics or lyrics that aren't synced, the ones from your files too. Lyrics you
+          wrote or picked stay, and no music file is changed. A few thousand songs take some hours, while Murmur is open.
+        </span>
+        {#if found?.total}
+          <span class="detail" role="status">
+            {n(found.total - found.waiting)} of {n(found.total)} songs done: {n(found.synced)} now synced{found.plain
+              ? `, ${n(found.plain)} got unsynced lyrics`
+              : ""}, {n(found.same)} with nothing better{found.none ? ` (${n(found.none)} now have no lyrics)` : ""}, {n(found.kept)} left as they were{found.failed
+              ? `, ${n(found.failed)} couldn't be checked`
+              : ""}.
+            {found.offline ? "The lyrics sites aren't answering; it will try again." : ""}
+          </span>
+        {/if}
+        <span class="actions">
+          {#if running}
+            <button class="action" onclick={() => void act(() => lyrics.stopFind())}>Stop</button>
+          {:else}
+            <button class="action" onclick={() => void act(() => lyrics.findNew(null))}>Search my library</button>
+          {/if}
+          {#if found?.undo}
+            <button class="action" onclick={() => void act(() => lyrics.undoFind())}>Undo</button>
+          {/if}
+        </span>
+      </div>
+      <div class="setting">
+        <span class="label">Lyrics saved in your files</span>
+        <span class="detail">
+          Drop them all and search online instead. Your files aren't changed, and lyrics you wrote stay. A song the lyrics sites don't
+          have is left with none.
+          {#if found?.files_off}Not used now for {n(found.files_off)} {found.files_off === 1 ? "song" : "songs"}.{/if}
+        </span>
+        <span class="actions">
+          <button class="action" onclick={() => (dropping = true)}>Stop using them</button>
+          {#if found?.files_off}
+            <button class="action" onclick={() => void act(() => lyrics.useFileLyrics())}>Use them again</button>
+          {/if}
+        </span>
+      </div>
       <details class="advanced">
         <summary>Advanced</summary>
       <div class="toggle-row">
@@ -171,6 +228,18 @@
   </section>
 {/if}
 
+{#if dropping}
+  <ConfirmDialog
+    title="Stop using the lyrics in your files?"
+    note="Every library song's file lyrics are dropped from Murmur and the lyrics sites are searched instead. Songs they don't have will have no lyrics. Your files aren't changed, and you can undo this."
+    confirm="Stop using them"
+    onAnswer={(yes) => {
+      dropping = false;
+      if (yes) void act(() => lyrics?.dropFileLyrics(null));
+    }}
+  />
+{/if}
+
 {#if menu}
   <RowMenu
     x={menu.x}
@@ -185,6 +254,19 @@
 {/if}
 
 <style>
+  .actions {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+  .model button,
+  .action {
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    padding: var(--space-1) var(--space-3);
+    color: var(--color-text);
+  }
   .model {
     display: flex;
     align-items: center;
@@ -194,12 +276,5 @@
   }
   .model + .model {
     margin-top: var(--space-2);
-  }
-  .model button {
-    border: var(--border-width) solid var(--color-border-strong);
-    border-radius: var(--radius-pill);
-    background: transparent;
-    padding: var(--space-1) var(--space-3);
-    color: var(--color-text);
   }
 </style>

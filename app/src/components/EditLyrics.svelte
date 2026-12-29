@@ -281,9 +281,9 @@
     return r.filled;
   }
 
-  // ----- Checking: every line has its time -----
+  // ----- Fixing lines that have a time -----
 
-  /** The line being checked: its buttons stay while it plays again. */
+  /** The line last clicked or moved: its buttons stay while it plays again. */
   let picked = $state(-1);
   let again: ReturnType<typeof setTimeout> | undefined;
   onMount(() => () => clearTimeout(again));
@@ -292,11 +292,13 @@
     started = true;
     void playFrom((lines[i].time ?? 0) - HEAR_S);
   }
-  /** Moves a line, then plays it once the clicks stop. */
+  /** Moves a line. With every line timed it plays once the clicks stop, and
+   * nothing waits for Space, so listening can't retime the line after it. */
   function move(i: number, by: number) {
     picked = i;
     lines = nudge(lines, i, by);
     clearTimeout(again);
+    if (total.timed === total.all) target = -1;
     if (target < 0) again = setTimeout(() => target < 0 && mode === "time" && hear(i), 400);
   }
 
@@ -511,19 +513,15 @@
               {:else}
                 <span class="time tabular">{i === target ? "Next" : ""}</span>
               {/if}
-              <button class="words" class:none={!l.text} title={!l.text ? undefined : target < 0 ? "Hear this line" : "Time this line again"} disabled={!l.text} onclick={(e) => {
+              <button class="words" class:none={!l.text} title={!l.text ? undefined : l.time != null ? "Time this line again" : "Time this line"} disabled={!l.text} onclick={(e) => {
                   if ((e.shiftKey || e.ctrlKey || e.metaKey) && l.time != null) return choose(i, e);
                   anchor = i;
-                  if (target < 0) hear(i);
-                  else redo(i);
+                  redo(i);
                 }}>
-                {l.text || "Singing stops"}
+                <span class="said">{l.text || "Singing stops"}</span>
               </button>
               {#if l.time != null}
                 <span class="tools">
-                  {#if l.text && target < 0}
-                    <button class="step" title="Time this line again" aria-label={`${l.text}: time again`} onclick={() => redo(i)}><Icon name="retry" size="sm" /></button>
-                  {/if}
                   {#if !l.text}
                     <button class="step" title="Remove" aria-label="Remove" onclick={() => ((lines = lines.filter((_, j) => j !== i)), target > i && target--)}>
                       <Icon name="close" size="sm" />
@@ -575,17 +573,14 @@
             >
             <span class="grow"></span>
             {#if total.timed === total.all}
-              <button class="ghost" title="Leave the other lines as they are" onclick={() => (target = -1)}>Done retiming</button>
+              <button class="ghost" title="The song goes on, and Space times nothing" onclick={() => (target = -1)}>Just listen</button>
             {:else}
               <span class="quiet">Click any line to time it again.</span>
             {/if}
           </div>
         {:else}
-          <p class="cue">Every line is timed. Play it back: each line should light up as it's sung.</p>
-          <button class="primary wide" onclick={playBack}>Play it back</button>
-          <div class="deck">
-            <span class="quiet">One line off? Click it to hear it, then use − and + beside it.</span>
-          </div>
+          <p class="cue">Every line is timed. One off? Click it and press Space when it starts, or use − and + beside it.</p>
+          <button class="ghost check" title="Optional: each line grows as it's sung" onclick={playBack}>Play it back</button>
         {/if}
       </div>
     {/if}
@@ -741,6 +736,10 @@
   .wide {
     width: 100%;
   }
+  .check {
+    align-self: center;
+    border: var(--border-width) solid var(--color-border-strong);
+  }
   kbd {
     margin-left: var(--space-2);
     padding: 0 var(--space-2);
@@ -821,17 +820,39 @@
     font: inherit;
     text-align: left;
   }
+  /* A line rests a little small and grows to full size while it's sung, as
+     in the lyrics view. Full size is the most it takes, so nothing overflows. */
+  .said {
+    display: block;
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-bold);
+    transform: scale(var(--lyric-rest-scale-big));
+    transform-origin: left center;
+    transition:
+      color var(--duration-lyric) var(--ease),
+      transform var(--duration-lyric) var(--ease),
+      text-shadow var(--duration-lyric) var(--ease);
+  }
   .words.none {
     color: var(--color-text-tertiary);
+  }
+  .words.none .said {
     font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
   }
   li.target .words {
     color: var(--color-text);
+  }
+  li.target .said {
     font-size: var(--font-size-xl);
-    font-weight: var(--font-weight-bold);
+    transform: none;
   }
   li.sung .words {
     color: var(--accent, var(--color-accent-fallback));
+  }
+  li.sung .said {
+    transform: none;
+    text-shadow: var(--lyric-glow);
   }
   .tools {
     display: flex;

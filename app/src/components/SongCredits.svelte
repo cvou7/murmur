@@ -2,9 +2,12 @@
   // A song's credits, in Now Playing and in Song info: each role,
   // the people, and who says so. A name is a link only when it surely names
   // that person: one of the song's own artists, or someone MusicBrainz
-  // identifies. Otherwise it's plain text.
+  // identifies. Otherwise it's plain text. Producers of library songs have pages
+  // too, by name alone where nothing more is known; producers the credits miss
+  // can be added here.
   import Said from "./Said.svelte";
   import { onDestroy, untrack } from "svelte";
+  import Icon from "./Icon.svelte";
   import Loading from "./Loading.svelte";
   import { ApiError } from "../lib/api";
   import { nameKey, useArtists } from "../lib/artists.svelte";
@@ -68,10 +71,23 @@
     untrack(() => load());
   });
 
-  function page(p: CreditedPerson): ArtistKey | null {
+  // The user added or took back a producer: what's shown is asked again.
+  let seenEdits = untrack(() => store.edits);
+  $effect(() => {
+    if (store.edits === seenEdits) return;
+    seenEdits = store.edits;
+    untrack(() => load());
+  });
+
+  function page(p: CreditedPerson, role: string): ArtistKey | null {
     const own = artists.find((a) => a.page && nameKey(a.text) === nameKey(p.name));
     if (own?.page) return own.page;
-    return p.mbid && library ? { site: "musicbrainz", id: p.mbid } : null;
+    if (!library) return null;
+    const producer = role === "Producer" ? store.producer(p.name, p.mbid) : null;
+    if (producer) return store.pageOf(producer, library);
+    if (p.mbid) return { site: "musicbrainz", id: p.mbid };
+    // A library song's producer has a page by name; a stream's has nothing on it.
+    return role === "Producer" && song.kind === "track" ? { site: "local", id: p.name } : null;
   }
 
   const found = $derived((answer?.roles.length ?? 0) > 0);
@@ -99,7 +115,7 @@
         {#each answer.roles as group (group.role)}
           <dt>{group.role}</dt>
           {#each group.people as p (p.name)}
-            {@const to = onArtist ? page(p) : null}
+            {@const to = onArtist ? page(p, group.role) : null}
             <dd>
               <span class="name">
                 {#if to}
@@ -107,6 +123,12 @@
                 {:else}{p.name}{/if}
                 {#if p.detail}<span class="detail">{p.detail}</span>{/if}
               </span>
+              {#if p.own != null && song.kind === "track"}
+                {@const id = song.track_id}
+                <button class="remove" title="Remove" aria-label={`Remove ${p.name} as a producer`} onclick={() => void store.removeProducer(id, p)}>
+                  <Icon name="close" size="sm" />
+                </button>
+              {/if}
               {#if !oneSource}
                 {#each p.sources as source (source)}
                   <span class="tag" title={`Source: ${source}`}>{source}</span>
@@ -121,6 +143,10 @@
       {/if}
       {#if missing.length}
         <p class="quiet">Couldn't reach {missing.join(" or ")}. <button class="link" onclick={() => load(true)}>Try again</button></p>
+      {/if}
+      {#if song.kind === "track"}
+        {@const id = song.track_id}
+        <button class="add" onclick={() => store.askProducer([id])}><Icon name="plus" size="sm" />Add a producer</button>
       {/if}
     {/if}
   </section>
@@ -193,6 +219,28 @@
   }
   .quiet {
     margin: var(--space-3) 0 0;
+  }
+  .remove,
+  .add {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-text-tertiary);
+    font: inherit;
+    font-size: var(--font-size-sm);
+  }
+  .remove {
+    align-self: center;
+  }
+  .add {
+    margin-top: var(--space-4);
+  }
+  .remove:hover,
+  .add:hover {
+    color: var(--color-text);
   }
   .person,
   .link {

@@ -21,6 +21,24 @@ const VID_FOUND: &str = "ccccccccccc";
 struct Fake {
     calls: Arc<Mutex<Vec<String>>>,
     down: Arc<Mutex<bool>>,
+    /// Someone has since added synced lyrics for "Plain Song".
+    timed: Arc<Mutex<bool>>,
+    uploads: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+async fn challenge() -> Response {
+    let target = format!("00{}", "ff".repeat(31));
+    axum::Json(json!({"prefix": "test", "target": target})).into_response()
+}
+
+async fn publish(
+    State(f): State<Fake>,
+    headers: axum::http::HeaderMap,
+    axum::Json(body): axum::Json<Value>,
+) -> StatusCode {
+    let token = headers["x-publish-token"].to_str().unwrap().to_string();
+    f.uploads.lock().unwrap().push((token, body));
+    StatusCode::CREATED
 }
 
 impl Fake {
@@ -40,6 +58,10 @@ async fn lrclib(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>)
     }
     let t = q.get("track_name").cloned().unwrap_or_default();
     let v = match t.as_str() {
+        "Plain Song" if *f.timed.lock().unwrap() => json!([
+            {"id": 9, "trackName": "Plain Song", "artistName": "Small Artist", "duration": 120.0,
+             "instrumental": false, "plainLyrics": "words only", "syncedLyrics": "[00:05.00]words\n[00:07.00]only"}
+        ]),
         "Plain Song" => json!([
             {"id": 1, "trackName": "Plain Song", "artistName": "Small Artist", "duration": 120.0,
              "instrumental": false, "plainLyrics": "words only", "syncedLyrics": null}
@@ -48,6 +70,11 @@ async fn lrclib(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>)
             // Same title, different artist and length: never used.
             {"id": 2, "trackName": "Wrong Song", "artistName": "Somebody Else", "duration": 300.0,
              "instrumental": false, "plainLyrics": "wrong", "syncedLyrics": "[00:01.00]wrong\n[00:02.00]wrong"}
+        ]),
+        // As LRCLIB does: the first of two artists finds nothing.
+        "Duo Song" if q.get("artist_name").is_some_and(|a| a == "One, Two") => json!([
+            {"id": 11, "trackName": "Duo Song", "artistName": "One, Two", "duration": 90.0,
+             "instrumental": false, "plainLyrics": "both of us", "syncedLyrics": null}
         ]),
         "Karaoke Song" => json!([
             {"id": 4, "trackName": "Karaoke Song", "artistName": "Small Artist", "duration": 180.0,
@@ -185,6 +212,8 @@ async fn setup() -> Setup {
     let fake = Fake::default();
     let app = axum::Router::new()
         .route("/api/search", axum::routing::get(lrclib))
+        .route("/api/request-challenge", axum::routing::post(challenge))
+        .route("/api/publish", axum::routing::post(publish))
         .route("/yt/{endpoint}", axum::routing::post(ytm))
         .route("/ne/api/search/get", axum::routing::get(netease_search))
         .route("/ne/api/song/lyric", axum::routing::get(netease_lyric))
@@ -545,6 +574,348 @@ async fn links_from_other_sites_are_refused() {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+fn days_pass(s: &Setup, days: u32) {
+    s.db.conn()
+        .execute(
+            "UPDATE lyrics SET checked_at = datetime('now', ?1)",
+            [format!("-{days} days")],
+        )
+        .unwrap();
+}
+
+async fn get(s: &Setup, id: i64, more: &str) -> (StatusCode, Value) {
+    let uri = format!("/api/lyrics/song?track_id={id}{more}");
+    call(&s.router, "GET", &uri, None).await
+}
+
+#[tokio::test]
+async fn plain_lyrics_are_checked_again_for_synced_ones() {
+    let s = setup().await;
+    let id = add(&s, song("Plain Song", "Small Artist", 120.0));
+    let (_, v) = get(&s, id, "").await;
+    assert_eq!(v["lyrics"]["plain"], "words only");
+    assert_eq!(v["recheck"], false);
+    *s.fake.timed.lock().unwrap() = true;
+    // Checked a moment ago: not asked again.
+    let before = s.fake.calls().len();
+    let (_, v) = get(&s, id, "&again=1").await;
+    assert!(v["lyrics"]["synced"].is_null());
+    assert_eq!(s.fake.calls().len(), before);
+    // A week on, what's kept shows at once and says it's due.
+    days_pass(&s, 8);
+    let (_, v) = get(&s, id, "").await;
+    assert!(v["lyrics"]["synced"].is_null());
+    assert_eq!(v["recheck"], true);
+    assert_eq!(s.fake.calls().len(), before);
+    let (_, v) = get(&s, id, "&again=1").await;
+    assert_eq!(v["lyrics"]["synced"][0]["time"], 5.0);
+    assert_eq!(v["recheck"], false);
+    // One entry for the site, not its old words beside its new ones.
+    assert_eq!(v["sources"], json!([]));
+}
+
+#[tokio::test]
+async fn the_background_lookup_checks_old_plain_lyrics() {
+    let s = setup().await;
+    let id = add(&s, song("Plain Song", "Small Artist", 120.0));
+    get(&s, id, "").await;
+    *s.fake.timed.lock().unwrap() = true;
+    days_pass(&s, 8);
+    s.module.look_up_library().await;
+    let (_, v) = get(&s, id, "").await;
+    assert!(
+        v["lyrics"]["synced"].is_null(),
+        "too soon for the background"
+    );
+    days_pass(&s, 31);
+    s.module.look_up_library().await;
+    let (_, v) = get(&s, id, "").await;
+    assert_eq!(v["lyrics"]["synced"][0]["time"], 5.0);
+}
+
+#[tokio::test]
+async fn looking_again_keeps_the_lyrics_when_the_sites_are_down() {
+    let s = setup().await;
+    let id = add(&s, song("Plain Song", "Small Artist", 120.0));
+    get(&s, id, "").await;
+    *s.fake.down.lock().unwrap() = true;
+    let (st, _) = get(&s, id, "&refresh=1").await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    let (_, v) = get(&s, id, "").await;
+    assert_eq!(v["lyrics"]["plain"], "words only");
+    *s.fake.down.lock().unwrap() = false;
+    *s.fake.timed.lock().unwrap() = true;
+    let (_, v) = get(&s, id, "&refresh=1").await;
+    assert_eq!(v["lyrics"]["synced"][0]["time"], 5.0);
+}
+
+async fn share(s: &Setup, id: i64, names: Value) -> (StatusCode, Value) {
+    let body = json!({"track_id": id, "as": names});
+    call(&s.router, "POST", "/api/lyrics/song/share", Some(body)).await
+}
+
+async fn can_share(s: &Setup, id: i64) -> Value {
+    let uri = format!("/api/lyrics/song/share?track_id={id}");
+    call(&s.router, "GET", &uri, None).await.1
+}
+
+#[tokio::test]
+async fn timed_lyrics_are_shared_only_when_asked() {
+    let s = setup().await;
+    let id = add(&s, song("My Song", "Me", 125.4));
+    let lines = json!([{"text": "one", "time": 1.5}, {"text": "", "time": null}, {"text": "two", "time": 62.0}]);
+    put_own(&s, json!({"track_id": id}), lines).await;
+    let p = can_share(&s, id).await;
+    assert_eq!(p["blocked"], Value::Null, "{p}");
+    assert_eq!(p["album"], "My Song");
+    assert_eq!(p["synced"], true);
+    assert_eq!(p["replaces"], false);
+    assert!(s.fake.uploads.lock().unwrap().is_empty());
+
+    let (st, _) = share(
+        &s,
+        id,
+        json!({"title": "My Song", "artist": " ", "album": "x"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, v) = share(
+        &s,
+        id,
+        json!({"title": "My Song", "artist": "Me", "album": "My Album"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (token, body) = s.fake.uploads.lock().unwrap()[0].clone();
+    assert!(token.starts_with("test:"));
+    assert_eq!(
+        body,
+        json!({"trackName": "My Song", "artistName": "Me", "albumName": "My Album", "duration": 125.0,
+               "plainLyrics": "one\ntwo", "syncedLyrics": "[00:01.50] one\n[01:02.00] two"})
+    );
+}
+
+#[tokio::test]
+async fn what_a_site_already_has_is_not_shared() {
+    let s = setup().await;
+    // The site's words, saved as the user's own without timing them.
+    let id = add(&s, song("Plain Song", "Small Artist", 120.0));
+    get(&s, id, "").await;
+    put_own(
+        &s,
+        json!({"track_id": id}),
+        json!([{"text": "words only", "time": null}]),
+    )
+    .await;
+    assert!(can_share(&s, id).await["blocked"]
+        .as_str()
+        .unwrap()
+        .contains("another site"));
+    // Timed by them, the timings are theirs to share.
+    put_own(
+        &s,
+        json!({"track_id": id}),
+        json!([{"text": "words only", "time": 4.0}]),
+    )
+    .await;
+    let p = can_share(&s, id).await;
+    assert_eq!(p["blocked"], Value::Null, "{p}");
+    assert_eq!(p["replaces"], true);
+
+    // A site's synced lyrics, saved unchanged.
+    let id = add(&s, song("Synced Song", "Small Artist", 200.0));
+    get(&s, id, "").await;
+    let theirs =
+        json!([{"text": "I don't know", "time": 10.0}, {"text": "where we go", "time": 15.5}]);
+    put_own(&s, json!({"track_id": id}), theirs).await;
+    assert!(can_share(&s, id).await["blocked"]
+        .as_str()
+        .unwrap()
+        .contains("already has these"));
+    let (st, _) = share(
+        &s,
+        id,
+        json!({"title": "Synced Song", "artist": "Small Artist", "album": "x"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(s.fake.uploads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn plain_words_never_replace_synced_ones() {
+    let s = setup().await;
+    let id = add(&s, song("Synced Song", "Small Artist", 200.0));
+    put_own(
+        &s,
+        json!({"track_id": id}),
+        json!([{"text": "my own words", "time": null}]),
+    )
+    .await;
+    let p = can_share(&s, id).await;
+    assert!(
+        p["blocked"]
+            .as_str()
+            .unwrap()
+            .contains("already has synced"),
+        "{p}"
+    );
+}
+
+/// A song whose file sits beside an `.lrc` file with these words.
+fn with_words(s: &Setup, title: &str, lrc: &str) -> i64 {
+    let file = s.dir.path().join(format!("{title}.mp3"));
+    std::fs::write(&file, b"not really audio").unwrap();
+    std::fs::write(file.with_extension("lrc"), lrc).unwrap();
+    add(
+        s,
+        NewTrack {
+            file_path: Some(file.to_string_lossy().into_owned()),
+            ..song(title, "Small Artist", 120.0)
+        },
+    )
+}
+
+async fn find(s: &Setup, ids: Value) -> Value {
+    let body = json!({"track_ids": ids});
+    let (st, v) = call(&s.router, "POST", "/api/lyrics/find", Some(body)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    s.module.find_waiting().await;
+    call(&s.router, "GET", "/api/lyrics/find", None).await.1
+}
+
+#[tokio::test]
+async fn new_lyrics_are_found_for_many_songs_and_can_be_undone() {
+    let s = setup().await;
+    *s.fake.timed.lock().unwrap() = true;
+    // Unsynced words in the file: until now these never got synced ones.
+    let plain = with_words(&s, "Plain Song", "words from the file");
+    s.module.read_files().await;
+    let (_, v) = get(&s, plain, "").await;
+    assert_eq!(v["lyrics"]["source"], "lrc_file");
+    assert!(s.fake.calls().is_empty());
+    let synced = with_words(&s, "Synced Song", "[00:01.00]mine\n[00:02.00]file");
+    let owned = add(&s, song("Karaoke Song", "Small Artist", 180.0));
+    put_own(
+        &s,
+        json!({"track_id": owned}),
+        json!([{"text": "typed", "time": null}]),
+    )
+    .await;
+    let missing = add(&s, song("Nowhere Song", "Small Artist", 90.0));
+
+    let st = find(&s, Value::Null).await;
+    assert_eq!(
+        (
+            st["total"].clone(),
+            st["synced"].clone(),
+            st["kept"].clone(),
+            st["same"].clone()
+        ),
+        (json!(4), json!(1), json!(2), json!(1)),
+        "{st}"
+    );
+    let (_, v) = get(&s, plain, "").await;
+    assert_eq!(v["lyrics"]["source"], "lrclib");
+    assert_eq!(v["lyrics"]["synced"][0]["time"], 5.0);
+    let (_, v) = get(&s, synced, "").await;
+    assert_eq!(v["lyrics"]["synced"][0]["text"], "mine");
+    let (_, v) = get(&s, owned, "").await;
+    assert_eq!(v["lyrics"]["plain"], "typed");
+    assert_eq!(get(&s, missing, "").await.1["state"], "none");
+
+    let (_, st) = call(&s.router, "POST", "/api/lyrics/find/undo", None).await;
+    assert_eq!(st["total"], 0);
+    let (_, v) = get(&s, plain, "").await;
+    assert_eq!(v["lyrics"]["source"], "lrc_file");
+    assert_eq!(v["lyrics"]["plain"], "words from the file");
+}
+
+#[tokio::test]
+async fn file_lyrics_can_be_dropped_for_online_ones_and_brought_back() {
+    let s = setup().await;
+    let found = with_words(&s, "Plain Song", "[00:01.00]mine\n[00:02.00]file");
+    let nowhere = with_words(&s, "Nowhere Song", "words from the file");
+    let owned = with_words(&s, "Karaoke Song", "words from the file");
+    put_own(
+        &s,
+        json!({"track_id": owned}),
+        json!([{"text": "typed", "time": null}]),
+    )
+    .await;
+    *s.fake.timed.lock().unwrap() = true;
+    s.module.read_files().await;
+    let file = s.dir.path().join("Plain Song.lrc");
+
+    let body = json!({"track_ids": null, "drop_files": true});
+    let (st, v) = call(&s.router, "POST", "/api/lyrics/find", Some(body)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["files_off"], 3);
+    s.module.find_waiting().await;
+    let (_, st) = call(&s.router, "GET", "/api/lyrics/find", None).await;
+    assert_eq!(st["none"], 1, "{st}");
+
+    // Reading the files again doesn't bring them back.
+    s.module.read_files().await;
+    let (_, v) = get(&s, found, "&refresh=1").await;
+    assert_eq!(v["lyrics"]["source"], "lrclib");
+    assert_eq!(v["sources"], json!([]));
+    assert_eq!(get(&s, nowhere, "").await.1["state"], "none");
+    assert_eq!(get(&s, owned, "").await.1["lyrics"]["plain"], "typed");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("mine"));
+
+    let (_, st) = call(&s.router, "POST", "/api/lyrics/find/undo", None).await;
+    assert_eq!(st["files_off"], 0, "{st}");
+    assert_eq!(get(&s, found, "").await.1["lyrics"]["source"], "lrc_file");
+    assert_eq!(
+        get(&s, nowhere, "").await.1["lyrics"]["plain"],
+        "words from the file"
+    );
+
+    // Also without Undo, once that run is long gone.
+    let body = json!({"track_ids": [nowhere], "drop_files": true});
+    call(&s.router, "POST", "/api/lyrics/find", Some(body)).await;
+    s.module.find_waiting().await;
+    find(&s, json!([found])).await;
+    assert_eq!(get(&s, nowhere, "").await.1["state"], "none");
+    call(&s.router, "POST", "/api/lyrics/find/use-files", None).await;
+    assert_eq!(
+        get(&s, nowhere, "").await.1["lyrics"]["plain"],
+        "words from the file"
+    );
+}
+
+#[tokio::test]
+async fn a_song_by_two_artists_is_asked_for_with_both() {
+    let s = setup().await;
+    let id = add(&s, song("Duo Song", "One, Two", 90.0));
+    let (_, v) = get(&s, id, "").await;
+    assert_eq!(v["lyrics"]["plain"], "both of us");
+}
+
+#[tokio::test]
+async fn songs_nobody_answers_for_are_not_counted_as_checked() {
+    let s = setup().await;
+    let id = with_words(&s, "Plain Song", "words from the file");
+    *s.fake.down.lock().unwrap() = true;
+    let st = find(&s, json!([id])).await;
+    assert_eq!(st["failed"], 1, "{st}");
+    assert_eq!(st["same"], 0);
+    let (_, v) = get(&s, id, "").await;
+    assert_eq!(v["lyrics"]["plain"], "words from the file");
+}
+
+#[tokio::test]
+async fn look_again_asks_the_sites_past_the_files_synced_lyrics() {
+    let s = setup().await;
+    let id = with_words(&s, "Synced Song", "[00:01.00]mine\n[00:02.00]file");
+    get(&s, id, "").await;
+    assert!(s.fake.calls().is_empty());
+    let (_, v) = get(&s, id, "&refresh=1").await;
+    assert_eq!(v["lyrics"]["source"], "lrc_file");
+    assert!(!s.fake.calls().is_empty());
 }
 
 fn urlencode(s: &str) -> String {

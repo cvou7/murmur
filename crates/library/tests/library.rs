@@ -461,3 +461,73 @@ fn a_song_removed_from_the_library_keeps_its_file_and_isnt_added_back() {
     lib.scan_now();
     assert_eq!(tracks::count(&db.conn()).unwrap(), 1);
 }
+
+#[test]
+fn swapping_a_songs_file_keeps_the_song_and_both_files() {
+    use murmur_library::scan::{swap_file, SwapError};
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("Music");
+    let (a, b, short) = (
+        music.join("a.wav"),
+        music.join("b.wav"),
+        music.join("c.wav"),
+    );
+    write_wav(&a);
+    tag(
+        &a,
+        "Song A",
+        "Artist",
+        Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+    );
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let lib = Library::new(db.clone(), vec![music.clone()]);
+    lib.scan_now();
+    let was = tracks::list(&db.conn(), 9).unwrap().remove(0);
+
+    // The new file has other tags: the song's own names stay.
+    std::fs::copy(&a, &b).unwrap();
+    tag(&b, "Other name", "Someone", None);
+    let before = fingerprint(&music);
+    let old = swap_file(&db, was.id, &b).unwrap();
+    assert_eq!(Some(&old), was.file_path.as_ref());
+    // A scan neither adds the old file nor reads the new one again.
+    let r = lib.scan_now();
+    assert_eq!((r.added, r.changed, r.missing), (0, 0, 0));
+    let now = tracks::list(&db.conn(), 9).unwrap();
+    assert_eq!(now.len(), 1);
+    assert!(now[0].file_path.as_ref().unwrap().ends_with("b.wav"));
+    assert_eq!(
+        (now[0].id, &now[0].title, &now[0].source, &now[0].added_at),
+        (was.id, &was.title, &was.source, &was.added_at)
+    );
+    assert_eq!(fingerprint(&music), before);
+
+    // Back again, the same way.
+    swap_file(&db, was.id, Path::new(&old)).unwrap();
+    assert_eq!(lib.scan_now().added, 0);
+    assert_eq!(
+        tracks::get(&db.conn(), was.id).unwrap().unwrap().file_path,
+        was.file_path
+    );
+
+    // Refused, with nothing changed: a missing file, one of another length,
+    // one that isn't music, and another song's.
+    let mut cut = std::fs::read(&a).unwrap();
+    cut.truncate(44 + 8000);
+    cut[40..44].copy_from_slice(&8000u32.to_le_bytes());
+    std::fs::write(&short, cut).unwrap();
+    std::fs::write(music.join("d.mp3"), b"not audio").unwrap();
+    for bad in ["nothing.wav", "c.wav", "d.mp3", "a.wav"] {
+        let r = swap_file(&db, was.id, &music.join(bad));
+        assert!(matches!(r, Err(SwapError::Unfit(_))), "{bad}: {r:?}");
+    }
+    let other = music.join("e.wav");
+    write_wav(&other);
+    lib.scan_now();
+    assert_eq!(swap_file(&db, was.id, &other), Err(SwapError::Taken));
+    assert_eq!(swap_file(&db, 999, &b), Err(SwapError::NoSong));
+    assert_eq!(
+        tracks::get(&db.conn(), was.id).unwrap().unwrap().file_path,
+        was.file_path
+    );
+}

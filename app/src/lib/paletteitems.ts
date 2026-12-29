@@ -25,6 +25,7 @@ import { startTour } from "./tour.svelte";
 import type { Playlists } from "./playlists.svelte";
 import type { Privacy } from "./privacy.svelte";
 import type { Ratings } from "./ratings.svelte";
+import type { SongCreditsStore } from "./songcredits.svelte";
 import type { Reactor } from "./react.svelte";
 import type { Scrobbling } from "./scrobbling.svelte";
 import { addQueueItem, playlistItems, queueIds, songMenu, trackSong } from "./songmenu";
@@ -47,6 +48,8 @@ export interface PaletteContext {
   privacy: Privacy | null;
   battles: Battles | null;
   artists: Artists | null;
+  /** Null (or left out) with the song credits module off. */
+  songCredits?: SongCreditsStore | null;
   /** Null with the layout module off. */
   layout?: LayoutStore | null;
   /** The queue, wherever the layout has it. */
@@ -167,7 +170,7 @@ function currentCommands(c: PaletteContext, out: PaletteItem[]) {
   const add = (id: string, title: string, icon: PaletteItem["icon"], run: () => void, more: Partial<PaletteItem> = {}) =>
     out.push({ id: `now:${id}`, kind: "command", title, sub, icon, run, ...more });
   if (playlists) {
-    const items = async () => playlistItems(playlists, (p: PlaylistRef) => addQueueItem(playlists, now, p), undefined, queueIds(now));
+    const items = async () => playlistItems(playlists, (p: PlaylistRef) => addQueueItem(playlists, now, p), queueIds(now));
     add("playlist", "Add playing song to a playlist", "playlist-add", () => {}, { menu: items, verb: "Choose", menuTitle: "Add to playlist" });
   }
   const sleeper = player as unknown as NewerPlayer;
@@ -501,6 +504,27 @@ function artistEntries(c: PaletteContext, tracks: readonly Track[]): PaletteItem
   return out;
 }
 
+/** Producers with a page of their own; one who's also a library artist is
+ *  there already. */
+function producerEntries(c: PaletteContext): PaletteItem[] {
+  const { view, artists, player, songCredits } = c;
+  if (!artists || !songCredits) return [];
+  return songCredits.producers.flatMap((p) => {
+    const page = songCredits.pageOf(p, artists);
+    if (page.site === "local" && artists.known(page.id)) return [];
+    const n = p.tracks.length;
+    return {
+      id: `producer:${p.mbid ?? nameKey(p.name)}`,
+      kind: "artist" as const,
+      title: p.name,
+      sub: `Producer · ${n} ${n === 1 ? "song" : "songs"}`,
+      icon: "artist" as const,
+      run: shows(c, () => view.openArtist({ ...page, name: p.name })),
+      play: player ? () => void player.playTracks(p.tracks, 0, { screen: "artist", page: { ...page, name: p.name } }) : undefined,
+    };
+  });
+}
+
 function albumEntries(c: PaletteContext, tracks: readonly Track[]): PaletteItem[] {
   const { view, artists, player, library } = c;
   if (!artists) return [];
@@ -590,6 +614,7 @@ export function libraryItems(c: PaletteContext, tracks: readonly Track[]): Palet
   return [
     ...playlistEntries(c),
     ...artistEntries(c, tracks),
+    ...producerEntries(c),
     ...albumEntries(c, tracks),
     ...songEntries(c, tracks),
   ];

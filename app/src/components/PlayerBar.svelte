@@ -298,7 +298,7 @@
     // Add to playlist (it used to be its own "+" here): every song can go
     // in one, so the menu is always there with the playlists module on.
     if (playlists && (c.kind === "track" || c.title))
-      items.push({ label: "Add to playlist", items: playlistItems(playlists, (p) => addQueueItem(playlists, c, p), undefined, queueIds(c)) });
+      items.push({ label: "Add to playlist", items: playlistItems(playlists, (p) => addQueueItem(playlists, c, p), queueIds(c)) });
     items.push(...laterItems, divider);
     if (c.kind === "stream" && downloadsOn) items.push({ label: "Download", run: download });
     items.push(divider);

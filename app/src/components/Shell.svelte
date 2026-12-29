@@ -87,10 +87,12 @@
   import DownloadPrompt from "./DownloadPrompt.svelte";
   import SameSongPrompt from "./SameSongPrompt.svelte";
   import SongInfo from "./SongInfo.svelte";
+  import AddProducer from "./AddProducer.svelte";
   import LookUpMetadata from "./LookUpMetadata.svelte";
   import FindCopy from "./FindCopy.svelte";
   import { Metadata, provideMetadata } from "../lib/metadata.svelte";
   import EditLyrics from "./EditLyrics.svelte";
+  import ShareLyrics from "./ShareLyrics.svelte";
   import TranslationDownload from "./TranslationDownload.svelte";
   import EditTags from "./EditTags.svelte";
   import { TagEditor } from "../lib/tageditor.svelte";
@@ -340,12 +342,18 @@
     provideLyrics(lyrics);
     lyrics.undo = undo;
     library.editLyrics = (song) => (lyrics.editing = song);
+    library.findLyrics = (ids) => void lyrics.findNew(ids);
+    library.dropFileLyrics = (ids) => void lyrics.dropFileLyrics(ids);
   }
   // svelte-ignore state_referenced_locally
-  const songCredits = isOn(modules, "song_credits") ? new SongCreditsStore() : null;
+  const songCredits = isOn(modules, "song_credits") ? new SongCreditsStore(library, undo) : null;
   if (songCredits) {
     provideSongCredits(songCredits);
-    void songCredits.load();
+    void songCredits.load().then(() => songCredits.loadProducers());
+    // Offered while credits are shown at all.
+    $effect(() => {
+      library.addProducer = songCredits.enabled ? (ids) => songCredits.askProducer(ids) : null;
+    });
   }
 
   // svelte-ignore state_referenced_locally
@@ -429,15 +437,16 @@
     resolve?.libraryChanged();
     playlists?.load();
     artists?.load();
+    void songCredits?.loadProducers();
     // A removed song takes its plays with it, and one added again gets its rating and plays back.
     void ratings?.load();
     void player?.loadPlays();
   });
 
   // Auto playlists' song counts follow whatever their rules look at.
-  let seenAuto = `${library.version}:${playlists?.version}:${ratings?.version}`;
+  let seenAuto = `${library.version}:${playlists?.version}:${ratings?.version}:${songCredits?.version}`;
   $effect(() => {
-    const v = `${library.version}:${playlists?.version}:${ratings?.version}`;
+    const v = `${library.version}:${playlists?.version}:${ratings?.version}:${songCredits?.version}`;
     if (v === seenAuto) return;
     seenAuto = v;
     autos?.load();
@@ -1047,7 +1056,7 @@
   <ShortcutsSheet playerOn={player != null} {searchOn} ratingsOn={ratings != null} paletteOn={palette != null} partsOn={isOn(modules, "highlights") && player != null} onClose={() => (shortcutsOpen = false)} />
 {/if}
 
-<svelte:window bind:innerWidth={win.w} bind:innerHeight={win.h} onkeydowncapture={endEditing} onkeydown={onKey} onpointerdowncapture={(e) => ratings?.trackPointer(e)} ondragover={onFileOver} ondrop={onFileDrop} />
+<svelte:window bind:innerWidth={win.w} bind:innerHeight={win.h} onkeydowncapture={endEditing} onkeydown={onKey} onpointerdowncapture={(e) => (ratings?.trackPointer(e), songCredits?.trackPointer(e))} ondragover={onFileOver} ondrop={onFileDrop} />
 
 <div class="shell" class:full={player != null && view.fullScreen} class:punchall={reactor?.punchAll} class:idle={view.fullScreen && fullIdle && !soundPopup} style:--accent={appearance ? appearance.accent : (player?.accent ?? null)}>
   {#if glass.on}
@@ -1449,6 +1458,7 @@
       privacy,
       battles,
       artists,
+      songCredits,
       layout: layoutOn ? layout : null,
       reactor,
       scrobbling,
@@ -1496,6 +1506,11 @@
     <EditLyrics {lyrics} {player} song={lyrics.editing} />
   {/key}
 {/if}
+{#if lyrics?.sharing}
+  {#key lyrics.sharing}
+    <ShareLyrics {lyrics} song={lyrics.sharing} />
+  {/key}
+{/if}
 {#if library.infoFor != null}
   <SongInfo
     trackId={library.infoFor}
@@ -1508,6 +1523,11 @@
         }
       : undefined}
   />
+{/if}
+{#if songCredits?.adding}
+  {#key songCredits.adding}
+    <AddProducer store={songCredits} />
+  {/key}
 {/if}
 {#if ratings?.asking}
   <RatePopover {ratings} />

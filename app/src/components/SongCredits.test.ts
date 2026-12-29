@@ -18,6 +18,25 @@ function answering(body: object) {
 const SONG = { kind: "track", track_id: 7 } as const;
 
 describe("song credits", () => {
+  it("adds and takes back a library song's producers, never a stream's", async () => {
+    const people = [
+      { name: "mine", detail: null, sources: ["you"], mbid: null, own: 4 },
+      { name: "found", detail: null, sources: ["the title"], mbid: null },
+    ];
+    const store = answering({ roles: [{ role: "Producer", people }], unreachable: [] });
+    const remove = vi.spyOn(store, "removeProducer").mockResolvedValue();
+    render(SongCredits, { store, song: SONG });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a producer" }));
+    expect(store.adding?.ids).toEqual([7]);
+    expect(screen.queryByRole("button", { name: "Remove found as a producer" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove mine as a producer" }));
+    expect(remove).toHaveBeenCalledWith(7, people[0]);
+    cleanup();
+    render(SongCredits, { store, song: { kind: "stream", url: "https://soundcloud.com/a/b", title: "b", artist: "a" } as never });
+    await screen.findByText("found");
+    expect(screen.queryByRole("button", { name: "Add a producer" })).toBeNull();
+  });
+
   it("links only names that surely are someone", async () => {
     const onArtist = vi.fn();
     const store = answering({

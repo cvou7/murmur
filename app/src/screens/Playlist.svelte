@@ -367,6 +367,9 @@
               { label: "Export as M3U…", run: doExport },
             ]
           : []),
+        ...(library.findLyrics && entries.length
+          ? [{ label: "Find new lyrics", run: () => library.findLyrics?.(entries.map((x) => x.track.id)) }]
+          : []),
         ...(highlights && player && p && p.track_count > 0 ? [{ label: "Play only highlights", run: playHighlights }] : []),
         ...(p && privacy ? privacy.playlistItems(p.id) : []),
         ...(battles && p && p.track_count > 1
@@ -395,7 +398,6 @@
   function openMenu(e: MouseEvent, entryId: number) {
     e.preventDefault();
     if (!p) return;
-    const pl = p;
     const ids = selection.target(entryId, order);
     const picked = ids.map((id) => entries.find((x) => x.entry_id === id)).filter((x) => x != null);
     if (!picked.length) return;
@@ -411,7 +413,6 @@
         listName: p?.name ?? null,
         playlists,
         later,
-        notIn: pl.id,
         ...libraryGo(one?.track ?? null, view, artistPages),
         play: one
           ? () => playFrom(one.entry_id)

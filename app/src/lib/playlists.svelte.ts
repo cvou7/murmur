@@ -774,6 +774,60 @@ export class Playlists {
     }
   }
 
+  /** Every playlist inside a folder, at any depth. */
+  playlistsInside(folder: number): PlaylistSummary[] {
+    const out: PlaylistSummary[] = [];
+    const walk = (id: number, depth: number) => {
+      if (depth > 1000) return;
+      for (const f of this.foldersIn(id)) walk(f.id, depth + 1);
+      out.push(...this.playlistsIn(id));
+    };
+    walk(folder, 0);
+    return out;
+  }
+
+  /**
+   * Takes library songs out of several playlists at once (from a folder's
+   * page). The songs stay in the library. One Undo puts every entry back
+   * where it was.
+   */
+  async removeSongs(from: readonly PlaylistRef[], trackIds: readonly number[]) {
+    const wanted = new Set(trackIds);
+    const done: { id: number; name: string; items: RestoreItem[] }[] = [];
+    try {
+      for (const p of from) {
+        const now = await get<Playlist>(`/api/playlists/${p.id}`);
+        const gone: number[] = [];
+        const items: RestoreItem[] = [];
+        now.entries.forEach((e, position) => {
+          if (!wanted.has(e.track.id)) return;
+          gone.push(e.entry_id);
+          items.push({ track_id: e.track.id, position, added_at: e.added_at });
+        });
+        if (!gone.length) continue;
+        await post(`/api/playlists/${p.id}/entries/remove`, { entry_ids: gone });
+        done.push({ id: p.id, name: p.name, items });
+      }
+    } catch (e) {
+      this.library.say(e);
+    }
+    // Whatever did go can be undone, even if a later playlist failed.
+    if (!done.length) return;
+    const songs = new Set(done.flatMap((d) => d.items.map((i) => i.track_id))).size;
+    const what = songs === 1 ? "1 song" : `${songs} songs`;
+    const where = done.length === 1 ? done[0].name : `${done.length} playlists`;
+    const text = `Removed ${what} from ${where}`;
+    if (this.undo)
+      this.undo.push(text, async () => {
+        for (const d of done) await post(`/api/playlists/${d.id}/entries/restore`, { items: d.items });
+        await this.load();
+        this.version++;
+      });
+    else this.library.notice = text;
+    await this.load();
+    this.version++;
+  }
+
   /** Moves a selection together into the gap before the entry at `slot`. */
   async moveEntries(id: number, entryIds: number[], slot: number, before?: number[]) {
     try {

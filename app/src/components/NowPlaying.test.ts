@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { tick } from "svelte";
 import Shell from "./Shell.svelte";
 import { View } from "../lib/view.svelte";
-import { currentLine } from "../lib/lyrics.svelte";
+import { currentLine, LyricsStore } from "../lib/lyrics.svelte";
 
 const TRACK = {
   id: 7,
@@ -207,6 +207,63 @@ describe("lyrics in now playing", () => {
     expect(await screen.findByText(/just words/)).toBeTruthy();
     expect(screen.getByText("Source: Musixmatch")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "just words" })).toBeNull();
+  });
+
+  it("asks again for lyrics that aren't synced, showing what's kept meanwhile", async () => {
+    lyricsAnswer = { state: "found", lyrics: { synced: null, plain: "just words", instrumental: false, source: "lrclib", note: null }, want_search: false, recheck: true };
+    extra["again=1"] = SYNCED;
+    render(Shell, { view: new View(), modules: ["playback", "lyrics"] });
+    expect(await screen.findByRole("button", { name: "second line" })).toBeTruthy();
+  });
+
+  it("looks again from the source line, and keeps the lyrics when nothing is new", async () => {
+    render(Shell, { view: new View(), modules: ["playback", "lyrics"] });
+    await fireEvent.click(await screen.findByRole("button", { name: /Source: LRCLIB/ }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Look again" }));
+    expect(await screen.findByText("Nothing new on the lyrics sites.")).toBeTruthy();
+    expect(calls.some((c) => c.url.includes("refresh=1"))).toBe(true);
+    expect(screen.getByRole("button", { name: "second line" })).toBeTruthy();
+  });
+
+  it("says what Look again found when the user's own lyrics stay", async () => {
+    lyricsAnswer = {
+      ...SYNCED,
+      lyrics: { ...SYNCED.lyrics, source: "yours", note: null },
+      sources: [
+        { source: "yours", kind: "line", note: null, current: true },
+        { source: "lrclib", kind: "line", note: null, current: false },
+      ],
+    };
+    render(Shell, { view: new View(), modules: ["playback", "lyrics"] });
+    await fireEvent.click(await screen.findByRole("button", { name: /Added by you/ }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Look again" }));
+    expect(await screen.findByText(/Also found: LRCLIB \(synced\)\. Yours still shows\./)).toBeTruthy();
+  });
+
+  it("shares the user's timed lyrics only when Share is pressed", async () => {
+    lyricsAnswer = { ...SYNCED, lyrics: { ...SYNCED.lyrics, source: "yours", note: null } };
+    extra["/api/lyrics/song/share"] = { blocked: null, title: "A song", artist: "Someone", album: "A song", duration: 100, synced: true, auto: false, replaces: false };
+    render(Shell, { view: new View(), modules: ["playback", "lyrics"] });
+    await fireEvent.click(await screen.findByRole("button", { name: "Share to LRCLIB" }));
+    expect(await screen.findByText(/you probably can't take it back/)).toBeTruthy();
+    const sent = () => calls.filter((c) => c.method === "POST" && c.url.includes("/api/lyrics/song/share"));
+    expect(sent()).toHaveLength(0);
+    await fireEvent.input(screen.getByLabelText("Album"), { target: { value: "An album" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect(await screen.findByText(/^Shared\./)).toBeTruthy();
+    expect(sent()[0]!.body).toEqual({ as: { title: "A song", artist: "Someone", album: "An album" }, track_id: 7 });
+  });
+
+  it("starts finding new lyrics for a playlist or selection, with Undo", async () => {
+    const lyrics = new LyricsStore(false);
+    const push = vi.fn();
+    lyrics.undo = { push } as never;
+    extra["/api/lyrics/find"] = { total: 2, waiting: 0, synced: 2, plain: 0, same: 0, kept: 0, failed: 0, offline: false, undo: true };
+    await lyrics.findNew([7, 8]);
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ track_ids: [7, 8] });
+    expect(lyrics.finding?.synced).toBe(2);
+    await push.mock.calls[0]![1]();
+    expect(calls.some((c) => c.method === "POST" && c.url.includes("/api/lyrics/find/undo"))).toBe(true);
   });
 
   it("says so when there are none, rather than showing a guess", async () => {

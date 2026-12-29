@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::autotime::Hearing;
 use crate::own::OwnLine;
+use crate::share::Names;
 use crate::{
     store, translate, Answer, Candidate, LookupError, Lyrics, LyricsSettings, OnlineSong, SongRef,
     BACKGROUND_RETRY_DAYS, MAX_ONLINE,
@@ -24,6 +25,10 @@ pub fn router(l: Lyrics) -> Router {
         .route("/song/possible", post(possible))
         .route("/song/source", post(source))
         .route("/song/own", get(own).put(put_own).delete(remove_own))
+        .route("/find", get(finding).post(find).delete(stop_finding))
+        .route("/find/undo", post(undo_find))
+        .route("/find/use-files", post(use_files))
+        .route("/song/share", get(can_share).post(share))
         .route("/song/translation", get(translation))
         .route("/translation/progress/{id}", get(translating))
         .route(
@@ -64,6 +69,8 @@ struct SongQuery {
     duration: Option<f64>,
     #[serde(default)]
     refresh: Option<String>,
+    #[serde(default)]
+    again: Option<String>,
 }
 
 impl SongQuery {
@@ -80,9 +87,14 @@ impl SongQuery {
 
 /// `GET /api/lyrics/song?track_id=…` or `?url=…&title=…&artist=…&duration=…`.
 async fn song(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
-    let refresh = matches!(q.refresh.as_deref(), Some("1" | "true"));
+    let yes = |v: &Option<String>| matches!(v.as_deref(), Some("1" | "true"));
+    let (refresh, again) = (yes(&q.refresh), yes(&q.again));
     let r = q.song();
-    match l.lyrics(&r, refresh).await {
+    let answer = match again && !refresh {
+        true => l.check_again(&r).await,
+        false => l.lyrics(&r, refresh).await,
+    };
+    match answer {
         Ok(a) => Json(a).into_response(),
         Err(e) => fail(e),
     }
@@ -254,6 +266,95 @@ async fn remove_own(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Resp
 fn own_answer(r: Result<(Answer, Option<Vec<OwnLine>>), LookupError>) -> Response {
     match r {
         Ok((answer, before)) => Json(json!({ "answer": answer, "before": before })).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+fn run(r: Result<crate::bulk::Status, LookupError>) -> Response {
+    match r {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+/// `GET /api/lyrics/find`: how the latest "Find new lyrics" is going.
+async fn finding(State(l): State<Lyrics>) -> Response {
+    run(l.bulk_status())
+}
+
+#[derive(Deserialize)]
+struct FindBody {
+    /// The songs to look for; none = the whole library.
+    track_ids: Option<Vec<i64>>,
+    /// Stop using the lyrics saved with their files, too.
+    #[serde(default)]
+    drop_files: bool,
+}
+
+/// `POST /api/lyrics/find` `{"track_ids": […]}`: looks for better lyrics in
+/// the background.
+async fn find(State(l): State<Lyrics>, body: Result<Json<FindBody>, JsonRejection>) -> Response {
+    match body {
+        Ok(Json(b)) if b.drop_files => run(l.drop_file_lyrics(b.track_ids.as_deref())),
+        Ok(Json(b)) => run(l.bulk_start(b.track_ids.as_deref())),
+        Err(e) => error(StatusCode::BAD_REQUEST, format!("expected songs: {e}")),
+    }
+}
+
+/// `DELETE /api/lyrics/find`: stops; what was found so far stays.
+async fn stop_finding(State(l): State<Lyrics>) -> Response {
+    run(l.bulk_stop())
+}
+
+/// `POST /api/lyrics/find/undo`: stops and puts the earlier lyrics back.
+async fn undo_find(State(l): State<Lyrics>) -> Response {
+    run(l.bulk_undo())
+}
+
+/// `POST /api/lyrics/find/use-files`: the files' lyrics count again.
+async fn use_files(State(l): State<Lyrics>) -> Response {
+    run(l.use_file_lyrics())
+}
+
+/// `GET /api/lyrics/song/share?…`: what sharing the user's lyrics would
+/// upload, or why it can't be done.
+async fn can_share(State(l): State<Lyrics>, Query(q): Query<SongQuery>) -> Response {
+    match l.share_preview(&q.song()).await {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ShareBody {
+    #[serde(flatten)]
+    song: SongBody,
+    /// The names to publish them under, as the user saw and left them.
+    #[serde(rename = "as")]
+    names: Names,
+}
+
+/// `POST /api/lyrics/song/share` `{…song, "as": {title, artist, album}}`:
+/// publishes the user's own lyrics to LRCLIB. Only ever on the user's click.
+async fn share(State(l): State<Lyrics>, body: Result<Json<ShareBody>, JsonRejection>) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("expected a song and its names: {e}"),
+            )
+        }
+    };
+    let r = SongRef {
+        track_id: b.song.track_id,
+        url: b.song.url,
+        title: b.song.title,
+        artist: b.song.artist,
+        duration: b.song.duration,
+    };
+    match l.share(&r, b.names).await {
+        Ok(()) => Json(json!({ "shared": true })).into_response(),
         Err(e) => fail(e),
     }
 }

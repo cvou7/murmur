@@ -11,6 +11,7 @@
   import { get } from "../lib/api";
   import { useLibrary } from "../lib/library.svelte";
   import { useArtists } from "../lib/artists.svelte";
+  import { useSongCredits } from "../lib/songcredits.svelte";
   import { usePlaylists } from "../lib/playlists.svelte";
   import { useLyrics } from "../lib/lyrics.svelte";
   import { isSongSource, OFF_PILL, PILLS, SOURCES, type SongSource } from "../lib/search";
@@ -18,7 +19,7 @@
   import Icon from "../components/Icon.svelte";
   import { MergedList, PagedList, sumCount, type Page, type SongList } from "../lib/paged.svelte";
   import { mergeRanked } from "../lib/rank";
-  import { findInLibrary, findOwnAlbums, findOwnArtists, findOwnPlaylists, inLibrary, libraryKeys, loadAllTracks } from "../lib/libraryfind";
+  import { findInLibrary, findOwnAlbums, findOwnArtists, findOwnPlaylists, findOwnProducers, inLibrary, libraryKeys, loadAllTracks } from "../lib/libraryfind";
   import { recent as recentImports } from "../lib/playlistimport";
   import LyricResults from "../components/LyricResults.svelte";
   import LibraryResults from "../components/LibraryResults.svelte";
@@ -38,6 +39,8 @@
   const library = useLibrary();
   // Null when the artists module is off: no library artists or albums then.
   const artistPages = useArtists();
+  // Null when the song credits module is off: no producers then.
+  const songCredits = useSongCredits();
   // Null when the playlists module is off: no own playlists, no "Show playlists".
   const playlists = usePlaylists();
   // Null when the lyrics module is off: no Lyrics pill then.
@@ -188,6 +191,7 @@
     inLibrary(item as Parameters<typeof inLibrary>[0], keys, kind);
 
   const ownArtists = $derived(artistPages ? findOwnArtists(artistPages.credits, view.query) : []);
+  const ownProducers = $derived(artistPages && songCredits ? findOwnProducers(songCredits.producers, view.query) : []);
   const ownAlbums = $derived(
     artistPages ? findOwnAlbums(tracks, view.query, (t) => artistPages.firstPage(t)?.id ?? null) : [],
   );
@@ -340,6 +344,7 @@
         {canImport}
         {lyrics}
         {lyricCount}
+        producers={ownProducers}
       />
     {:else if isSongSource(view.source)}
       {#key sites.join()}
@@ -353,7 +358,7 @@
         />
       {/key}
     {:else if view.source === "library"}
-      <OwnCards {view} artists={ownArtists} albums={ownAlbums} playlists={ownPlaylists} />
+      <OwnCards {view} artists={ownArtists} albums={ownAlbums} playlists={ownPlaylists} producers={ownProducers} />
       <LibraryResults query={view.query} {view} inLyrics={!!lyrics && !!lyricMine} onCount={(n) => (libraryCount = n)} />
       {#if lyrics}
         <LyricResults query={view.query} {lyrics} libraryOnly onMine={(n) => (lyricMine = n)} onOpenPlaylist={(p, at) => view.openPlaylist(p, at)} onArtist={(a, name) => view.openArtist({ ...a, name })} />

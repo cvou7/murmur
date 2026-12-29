@@ -43,6 +43,7 @@
   import { artistPlaces } from "../lib/librarylists.svelte";
   import { endSongDrag, startSongDrag } from "../lib/drag.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
+  import RemoveSongsDialog from "../components/RemoveSongsDialog.svelte";
   import ListSearch from "../components/ListSearch.svelte";
   import ListTools from "../components/ListTools.svelte";
   import { columnChoices, gridColumns, fitColumns, showing, sortedColumn, type ColumnId } from "../lib/columns";
@@ -80,6 +81,8 @@
   let slot = $state<Slot>({ state: "loading" });
   let menu = $state<{ x: number; y: number; items: MenuEntry[]; title?: string | null } | null>(null);
   let confirming = $state(false);
+  /** Songs asked to be removed from the whole library, awaiting the answer. */
+  let removeAsk = $state<{ ids: number[]; withFiles: number } | null>(null);
   let renaming = $state(false);
   let nameInput: HTMLInputElement | undefined = $state();
   let draft = $state("");
@@ -264,29 +267,73 @@
     );
   }
 
+  /** The playlists inside this folder, at any depth, that hold any of these songs. */
+  async function holding(trackIds: number[]): Promise<PlaylistRef[]> {
+    if (id == null) return [];
+    const found = new Set<number>();
+    // In parts: the songs go in the address.
+    for (let i = 0; i < trackIds.length; i += 500) {
+      const m = await playlists.membership(trackIds.slice(i, i + 500));
+      for (const held of Object.values(m)) for (const r of held) found.add(r.id);
+    }
+    return playlists.playlistsInside(id).filter((p) => found.has(p.id));
+  }
+
+  function removeFrom(from: PlaylistRef[], trackIds: number[]) {
+    selection.clear();
+    void playlists.removeSongs(from, trackIds);
+  }
+
+  /** The Delete key: the picked songs leave every playlist in this folder. */
+  async function removePicked(trackIds: number[]) {
+    try {
+      removeFrom(await holding(trackIds), trackIds);
+    } catch (e) {
+      library.say(e);
+    }
+  }
+
   async function openMenu(e: MouseEvent, trackId: number) {
     e.preventDefault();
     const ts = picked(trackId);
     if (!ts.length) return;
     const one = ts.length === 1 ? ts[0] : null;
     const at = { x: e.clientX, y: e.clientY };
-    // For one song: the folder's playlists that hold it, to jump to its row.
-    let locate: MenuItem[] = [];
-    if (one && playlists) {
-      try {
-        const inFolder = new Set(lists.map((l) => l.id));
-        const holds = ((await playlists.membership([one.id]))[one.id] ?? []).filter((r: PlaylistRef) => inFolder.has(r.id));
-        const show = (r: PlaylistRef) => () => {
-          view.focusTrack = one.id;
-          view.openPlaylist({ id: r.id, name: r.name });
-        };
-        if (holds.length === 1) locate = [{ label: `Show in ${holds[0].name}`, run: show(holds[0]) }];
-        else if (holds.length > 1)
-          locate = [{ label: "Show in playlist", items: holds.map((r: PlaylistRef) => ({ label: r.name, icon: "playlist" as const, run: show(r) })) }];
-      } catch {
-        /* no jump this time; the rest of the menu still opens */
-      }
+    // The folder's playlists that hold the picked songs: to take them out,
+    // and, for one song, to jump to its row.
+    const ids = ts.map((t) => t.id);
+    let holds: PlaylistRef[] = [];
+    try {
+      holds = await holding(ids);
+    } catch {
+      /* no jump or removing this time; the rest of the menu still opens */
     }
+    const named = (run: (r: PlaylistRef) => void): MenuItem[] =>
+      holds.map((r) => ({ label: r.name, icon: "playlist" as const, run: () => run(r) }));
+    let showIn: MenuItem | null = null;
+    if (one) {
+      const show = (r: PlaylistRef) => {
+        view.focusTrack = one.id;
+        view.openPlaylist({ id: r.id, name: r.name });
+      };
+      if (holds.length === 1) showIn = { label: `Show in ${holds[0].name}`, run: () => show(holds[0]) };
+      else if (holds.length > 1) showIn = { label: "Show in playlist", items: named(show) };
+    }
+    const end: MenuItem[] = [];
+    if (holds.length === 1) end.push({ label: `Remove from ${holds[0].name}`, icon: "playlist-remove", run: () => removeFrom(holds, ids) });
+    else if (holds.length > 1 && one)
+      end.push({
+        label: "Remove from playlist",
+        icon: "playlist-remove",
+        items: [...named((r) => removeFrom([r], ids)), divider, { label: "Remove from all of them", icon: "playlist-remove" as const, run: () => removeFrom(holds, ids) }],
+      });
+    else if (holds.length > 1) end.push({ label: "Remove from these playlists", icon: "playlist-remove", run: () => removeFrom(holds, ids) });
+    end.push({
+      label: "Remove from library",
+      run: () => {
+        removeAsk = { ids, withFiles: ts.filter(hasFile).length };
+      },
+    });
     const items = songMenu(
       ts.map((t) => trackSong(t, library)),
       {
@@ -300,7 +347,8 @@
         later,
         play: one ? () => playFrom(one.id) : () => player?.playTracks(ts.filter(playable).map((t) => t.id)),
         ...libraryGo(one, view, artistPages),
-        end: locate,
+        showIn,
+        end,
       },
     );
     menu = { ...at, items, title: selectionTitle(ts.length) };
@@ -551,7 +599,7 @@
   </div>
 </div>
 
-<svelte:window onkeydown={(e) => selectionKeys(e, selection, order)} />
+<svelte:window onkeydown={(e) => selectionKeys(e, selection, order, false, (ids) => void removePicked(ids))} />
 
 {#if menu}
   <RowMenu x={menu.x} y={menu.y} items={menu.items} title={menu.title} onClose={() => (menu = null)} />
@@ -562,6 +610,19 @@
     note="Only the folder goes. The playlists and folders in it move up one level, with all their songs."
     confirm="Delete folder"
     onAnswer={answerDelete}
+  />
+{/if}
+{#if removeAsk}
+  <RemoveSongsDialog
+    count={removeAsk.ids.length}
+    withFiles={removeAsk.withFiles}
+    onAnswer={(yes, deleteFiles) => {
+      const ask = removeAsk;
+      removeAsk = null;
+      if (!yes || !ask) return;
+      selection.clear();
+      void library.removeMany(ask.ids, ask.withFiles > 0 && !deleteFiles, deleteFiles);
+    }}
   />
 {/if}
 {#if replaceAsk}

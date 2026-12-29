@@ -9,6 +9,7 @@ export type RuleField =
   | "title"
   | "artist"
   | "album"
+  | "producer"
   | "year"
   | "rating"
   | "plays"
@@ -87,12 +88,15 @@ export interface Have {
   ratings: boolean;
   plays: boolean;
   playlists: boolean;
+  /** Song credits, for who produced a song. */
+  producers?: boolean;
 }
 
 export const FIELD_LABEL: Record<RuleField, string> = {
   title: "Title",
   artist: "Artist",
   album: "Album",
+  producer: "Producer",
   year: "Year",
   rating: "Rating",
   plays: "Plays",
@@ -105,6 +109,7 @@ export const FIELD_LABEL: Record<RuleField, string> = {
 
 export function fieldsFor(have: Have): RuleField[] {
   const all: RuleField[] = ["title", "artist", "album", "year", "length", "added", "source", "stored"];
+  if (have.producers) all.splice(3, 0, "producer");
   if (have.ratings) all.push("rating");
   if (have.plays) all.push("plays");
   if (have.playlists) all.push("playlists");
@@ -119,6 +124,7 @@ export function opsFor(field: RuleField): RuleOp[] {
     case "title":
     case "artist":
     case "album":
+    case "producer":
       return TEXT_OPS;
     case "plays":
       return NUMBER_OPS.filter((o) => o !== "empty" && o !== "not_empty");
@@ -230,7 +236,8 @@ export function valueKind(rule: Rule): ValueKind {
     case "added": return rule.op === "before" || rule.op === "after" ? "date" : "number";
     case "title":
     case "artist":
-    case "album": return "text";
+    case "album":
+    case "producer": return "text";
     default: return "number";
   }
 }

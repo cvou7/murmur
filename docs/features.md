@@ -7,6 +7,7 @@ What Murmur does, and where to find it.
 - **Search** covers YouTube Music and SoundCloud: songs, artists, albums and playlists, plus songs by a line of their lyrics. The **Library** button searches only your own songs and works offline.
 - An **age-restricted** YouTube song plays and downloads from an exact copy of it when there is one, and says so when there isn't.
 - **Artist pages** bring your songs, YouTube Music and SoundCloud together. The icons under the name switch between them.
+- **Producer pages:** click a producer in a song's credits to see what they produced. **Look up every song** in Settings fills producers in across your library.
 - **Discover** has artists you might like, mixes and new releases. A mix can start from any song or artist: right-click a song and choose **Start a mix from this**.
 - **Listen later** holds songs, artists and albums you want to check out, and brings them back one at a time.
 - **Autoplay** carries on with similar songs when yours run out. Nothing is added to your library. Turn it off under **Settings > Playback**.
@@ -21,7 +22,8 @@ What Murmur does, and where to find it.
 
 - **Waveform:** click or drag to seek. The full-width one can be turned off with its button in the player bar.
 - **Lyrics** follow the song when timed ones exist. Under **Settings > Lyrics** you can add romaji (and the same for Russian, Korean and Chinese) and a translation into your own language, both worked out on your computer.
-- **Your own lyrics:** choose **Edit lyrics…** in a song's menu to write them, then tap along to time them. For a downloaded song, Murmur can also try to time them for you.
+- **Your own lyrics:** choose **Edit lyrics…** in a song's menu to write them, then tap along to time them. For a downloaded song, Murmur can also try to time them for you. **Share** sends your own to LRCLIB, so others get them.
+- **Better lyrics later:** **Find new lyrics**, in the menu of songs and playlists and under **Settings > Lyrics**, asks the sites again. Your own lyrics are left alone.
 - **Full screen** shows the cover and large lyrics, with effects that move with the music. Songs with an official video can show that too. If Murmur doesn't find it, **Pick a video…** takes a YouTube link. Press Esc to leave.
 - **Sound:** a 10-band equalizer, playback speed, volume normalizing and crossfade. Your files stay as they are. The **Sound** button on the player bar has the equalizer, speed and crossfade.
 - **Highlights:** right-click the waveform and choose **Mark a highlight**, or Shift and drag on the seek bar. The highlights button can then play only those parts.

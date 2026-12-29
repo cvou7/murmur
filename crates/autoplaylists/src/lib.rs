@@ -3,7 +3,7 @@
 //! A playlist made of rules ("artist contains …", "in no playlist", "rated
 //! 8 or more") that is worked out each time it's opened, so it never goes
 //! stale. Matches are read-only: nothing is dropped into an auto playlist.
-//! Depends only on `murmur-core`. Ratings, play counts and playlist
+//! Depends only on `murmur-core`. Ratings, play counts, producers and playlist
 //! membership live in other modules' tables; they are read only when those
 //! tables exist, and a rule about one that isn't there is refused (the UI
 //! doesn't offer it).

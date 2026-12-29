@@ -53,6 +53,7 @@
     skip = [],
     libraryNames = () => [],
     acceptLinks = false,
+    asTyped = false,
     onPick,
     onClose,
   }: {
@@ -67,6 +68,8 @@
     libraryNames?: (q: string) => string[];
     /** Any other https link can be picked too, as a plain link. */
     acceptLinks?: boolean;
+    /** The typed name can be picked as it is, for someone found nowhere. */
+    asTyped?: boolean;
     onPick: (p: PickedArtist) => void;
     onClose: () => void;
   } = $props();
@@ -101,12 +104,18 @@
     if (!root) return;
     const r = root.getBoundingClientRect();
     left = Math.max(0, Math.min(at.x, window.innerWidth - r.width));
-    top = Math.max(0, Math.min(at.y, window.innerHeight - r.height));
+    // Moves only up as results come in, so it doesn't jump about.
+    top = Math.max(0, Math.min(placed ? top : at.y, window.innerHeight - r.height));
     placed = true;
   }
 
+  // Results make it taller: it stays inside the window.
+  $effect(() => {
+    void [groups, linked, text];
+    untrack(() => void place());
+  });
+
   onMount(() => {
-    place();
     input?.focus();
   });
 
@@ -136,6 +145,7 @@
       if (!row) throw new Error("That isn't a MusicBrainz artist link.");
       return row;
     }
+    if (asTyped) throw new Error("Type a name, or paste a MusicBrainz artist link.");
     const r = await get<{ page: LinkedPage | null }>(`/api/search/link?url=${encodeURIComponent(t)}`).catch(() => ({ page: null }));
     const p = r.page;
     if (!p || p.kind !== "artist") {
@@ -209,6 +219,14 @@
       stale = true;
       clearTimeout(timer);
     };
+  });
+
+  /** What's typed as a row of its own, unless the library has that very name. */
+  const typed = $derived.by((): Row | null => {
+    const t = text.trim();
+    if (!asTyped || !nameKey(t) || looksLikeArtistLink(t)) return null;
+    if (libraryNames(t).some((n) => nameKey(n) === nameKey(t))) return null;
+    return { site: "local", id: t, name: t, image: null, subtitle: "Add this name" };
   });
 
   function buttons(): HTMLButtonElement[] {
@@ -291,6 +309,7 @@
         {@render row(linked.row)}
       {/if}
     {:else}
+      {#if typed}{@render row(typed)}{/if}
       {#each sources as s (s)}
         {@const g = groups[s]}
         {#if g}
@@ -316,7 +335,8 @@
   /* Small until there's something to show; long names widen it. */
   .picker {
     position: fixed;
-    z-index: 10;
+    /* Over Song info too, which can open it. */
+    z-index: 21;
     width: max-content;
     min-width: calc(var(--menu-width) * 1.5);
     max-width: var(--dialog-width);

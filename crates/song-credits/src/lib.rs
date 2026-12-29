@@ -10,11 +10,15 @@
 //!
 //! Nothing is guessed: a source that isn't sure says nothing. Nothing is
 //! written to the library or to files. A song is only looked up when the
-//! user has it in front of them, and the answer is kept.
+//! user has it in front of them, or, when they turned that on, one by one in
+//! the background ([`fill`]); the answer is kept. Producers get more: which
+//! songs each one made ([`producers`]), and the user can add one by hand.
 //!
 //! Depends only on `murmur-core`.
 
+pub mod fill;
 pub mod outside;
+pub mod producers;
 pub mod roles;
 mod routes;
 pub mod sites;
@@ -22,12 +26,15 @@ pub mod store;
 pub mod text;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lofty::file::TaggedFileExt;
 use lofty::tag::ItemKey;
 use murmur_core::module::{BoxFuture, ModuleHealth};
 use murmur_core::names::{compact, tidy};
+use murmur_core::tracks::Track;
 use murmur_core::{settings, source_url, tracks, CoreContext, Database, Module};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +51,8 @@ const KEEP_NONE: f64 = 7.0;
 const KEEP_PARTIAL: f64 = 1.0 / 24.0;
 /// MusicBrainz recordings read for one song.
 const RECORDINGS: usize = 3;
+/// The source of what the user added.
+const YOU: &str = "you";
 
 /// The song to find credits for, as the UI sends it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -74,6 +83,9 @@ pub struct Person {
     pub sources: Vec<String>,
     /// Their ID on MusicBrainz: the only thing that surely names a person.
     pub mbid: Option<String>,
+    /// Added by the user: the row's ID, so it can be taken back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -152,6 +164,7 @@ impl Gathered {
                     detail: read.detail,
                     sources: vec![source.to_string()],
                     mbid,
+                    own: None,
                 },
             )),
         }
@@ -208,18 +221,58 @@ fn from_file(path: &Path) -> Vec<Read> {
     out
 }
 
+/// What a lookup is made with: a change looks again.
+fn asked(song: &Song) -> String {
+    format!(
+        "{}\n{}\n{}\n{}",
+        song.album.as_deref().unwrap_or_default(),
+        song.title,
+        song.artist.as_deref().unwrap_or_default(),
+        song.url.as_deref().unwrap_or_default()
+    )
+}
+
+fn clean_url(u: &str) -> Option<String> {
+    source_url::clean(u).ok().map(|c| c.url)
+}
+
+fn song_of(t: &Track, duration: Option<f64>) -> Song {
+    Song {
+        key: format!("t:{}", t.id),
+        url: t.source_url.as_deref().and_then(clean_url),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        duration: t.duration.or(duration),
+        file: t
+            .file_path
+            .clone()
+            .filter(|_| !t.file_missing)
+            .map(PathBuf::from),
+    }
+}
+
+/// How often songs already read are checked for changes.
+const REREAD: Duration = Duration::from_secs(10 * 60);
+
 #[derive(Clone)]
 pub struct SongCredits {
     db: Arc<Database>,
     outside: Arc<dyn Outside>,
+    /// The library's own details are being read (see `producers::read_at_hand`).
+    reading: Arc<AtomicBool>,
+    read_at: Arc<Mutex<Option<Instant>>>,
+    fill: Arc<fill::Fill>,
 }
 
 impl SongCredits {
     pub fn start(ctx: &CoreContext) -> anyhow::Result<SongCredits> {
-        Self::with_outside(
+        let c = Self::with_outside(
             ctx.db.clone(),
             Arc::new(outside::Live::new(ctx.tools.clone())),
-        )
+        )?;
+        tokio::spawn(fill::run(c.clone()));
+        Ok(c)
     }
 
     pub fn with_outside(
@@ -227,7 +280,13 @@ impl SongCredits {
         outside: Arc<dyn Outside>,
     ) -> anyhow::Result<SongCredits> {
         db.migrate(NAME, store::MIGRATIONS)?;
-        Ok(SongCredits { db, outside })
+        Ok(SongCredits {
+            db,
+            outside,
+            reading: Arc::default(),
+            read_at: Arc::default(),
+            fill: Arc::default(),
+        })
     }
 
     /// The user's switch in Settings; on unless turned off.
@@ -239,28 +298,137 @@ impl SongCredits {
         settings::set(&self.db.conn(), ENABLED_KEY, &on)
     }
 
+    /// Reads the producers the library's songs already name, on a thread of
+    /// its own, when some haven't been read or it's been a while. Returns
+    /// whether that's going on.
+    fn read_library(&self) -> rusqlite::Result<bool> {
+        if self.reading.load(Ordering::SeqCst) {
+            return Ok(true);
+        }
+        let lately = {
+            let at = self.read_at.lock().unwrap_or_else(|e| e.into_inner());
+            at.is_some_and(|t| t.elapsed() < REREAD)
+        };
+        if lately && !producers::some_unread(&self.db.conn())? {
+            return Ok(false);
+        }
+        if !self.reading.swap(true, Ordering::SeqCst) {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = producers::read_at_hand(&me.db) {
+                    tracing::warn!("couldn't read the library's producers: {e}");
+                }
+                *me.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                me.reading.store(false, Ordering::SeqCst);
+            });
+        }
+        Ok(true)
+    }
+
+    /// An answer as it's shown: joint producers apart, and those the user
+    /// added.
+    fn shown(&self, mut a: Answer, track_id: Option<i64>) -> Result<Answer, Error> {
+        let conn = self.db.conn();
+        let label = Role::Producer.label();
+        for g in a.roles.iter_mut().filter(|g| g.role == label) {
+            let mut people: Vec<Person> = Vec::new();
+            for p in std::mem::take(&mut g.people) {
+                let names = match p.mbid {
+                    Some(_) => vec![p.name.clone()],
+                    None => producers::split(&p.name, |k| producers::known_act(&conn, k)),
+                };
+                for name in names {
+                    if !people.iter().any(|x| compact(&x.name) == compact(&name)) {
+                        people.push(Person { name, ..p.clone() });
+                    }
+                }
+            }
+            g.people = people;
+        }
+        let Some(id) = track_id else { return Ok(a) };
+        let hand = store::by_hand(&conn, id).map_err(db)?;
+        if hand.is_empty() {
+            return Ok(a);
+        }
+        if !a.roles.iter().any(|g| g.role == label) {
+            let group = Group {
+                role: label.into(),
+                people: Vec::new(),
+            };
+            a.roles.insert(0, group);
+        }
+        for g in a.roles.iter_mut().filter(|g| g.role == label) {
+            for h in &hand {
+                let had = g.people.iter_mut().find(|p| compact(&p.name) == h.key);
+                match had {
+                    Some(p) => {
+                        p.own = Some(h.id);
+                        p.sources.push(YOU.into());
+                        // Who the user says it is settles a shared name.
+                        p.mbid = h.mbid.clone().or(p.mbid.take());
+                    }
+                    None => g.people.push(Person {
+                        name: h.name.clone(),
+                        detail: None,
+                        sources: vec![YOU.into()],
+                        mbid: h.mbid.clone(),
+                        own: Some(h.id),
+                    }),
+                }
+            }
+        }
+        Ok(a)
+    }
+
+    /// Adds a producer to songs of the library. Returns the songs that
+    /// didn't have them from the user yet.
+    pub fn add_producer(
+        &self,
+        track_ids: &[i64],
+        name: &str,
+        mbid: Option<&str>,
+    ) -> Result<Vec<store::Hand>, Error> {
+        let mut conn = self.db.conn();
+        let tx = conn.transaction().map_err(db)?;
+        let mut added = Vec::new();
+        for id in track_ids {
+            if tracks::get(&tx, *id).map_err(db)?.is_none() {
+                return Err(Error::NotFound(format!("no track {id}")));
+            }
+            if let Some(h) = store::add_by_hand(&tx, *id, name, mbid).map_err(db)? {
+                added.push(h);
+                producers::rebuild(&tx, *id).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)?;
+        Ok(added)
+    }
+
+    /// Takes back producers the user added, by their rows' IDs.
+    pub fn remove_producer(&self, ids: &[i64]) -> Result<(), Error> {
+        let mut conn = self.db.conn();
+        let tx = conn.transaction().map_err(db)?;
+        for id in ids {
+            if let Some(track) = store::remove_by_hand(&tx, *id).map_err(db)? {
+                producers::rebuild(&tx, track).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
     fn resolve(&self, r: &SongRef) -> Result<Song, Error> {
-        let clean = |u: &str| source_url::clean(u).ok().map(|c| c.url);
         let song = match r.track_id {
             Some(id) => {
                 let t = tracks::get(&self.db.conn(), id)
                     .map_err(db)?
                     .ok_or_else(|| Error::NotFound(format!("no track {id}")))?;
-                Song {
-                    key: format!("t:{id}"),
-                    url: t.source_url.as_deref().and_then(clean),
-                    title: t.title,
-                    artist: t.artist,
-                    album: t.album,
-                    duration: t.duration.or(r.duration),
-                    file: t.file_path.filter(|_| !t.file_missing).map(PathBuf::from),
-                }
+                song_of(&t, r.duration)
             }
             None => {
                 let url = r
                     .url
                     .as_deref()
-                    .and_then(clean)
+                    .and_then(clean_url)
                     .ok_or_else(|| Error::Invalid("give a library song or its link".into()))?;
                 let title = r
                     .title
@@ -294,13 +462,7 @@ impl SongCredits {
             return Err(Error::Off);
         }
         let song = self.resolve(r)?;
-        let asked = format!(
-            "{}\n{}\n{}\n{}",
-            song.album.as_deref().unwrap_or_default(),
-            song.title,
-            song.artist.as_deref().unwrap_or_default(),
-            song.url.as_deref().unwrap_or_default()
-        );
+        let asked = asked(&song);
         if !refresh {
             let had = store::get(&self.db.conn(), &song.key, &asked).map_err(db)?;
             if let Some((json, age)) = had {
@@ -313,18 +475,35 @@ impl SongCredits {
                         KEEP_FOUND
                     };
                     if age < keep {
-                        return Ok(a);
+                        return self.shown(a, r.track_id);
                     }
                 }
             }
         }
-        let answer = self.look(&song).await;
+        // What a download kept of its page saves asking the site.
+        let kept = match r.track_id {
+            Some(id) if !refresh => {
+                let conn = self.db.conn();
+                match tracks::get(&conn, id).map_err(db)? {
+                    Some(t) => producers::kept_page(&conn, &t).map_err(db)?,
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        let answer = self.look(&song, kept).await;
         let json = serde_json::to_string(&answer).map_err(|e| Error::Db(e.to_string()))?;
-        store::put(&self.db.conn(), &song.key, &asked, &json).map_err(db)?;
-        Ok(answer)
+        {
+            let conn = self.db.conn();
+            store::put(&conn, &song.key, &asked, &json).map_err(db)?;
+            if let Some(id) = r.track_id {
+                producers::rebuild(&conn, id).map_err(db)?;
+            }
+        }
+        self.shown(answer, r.track_id)
     }
 
-    async fn look(&self, song: &Song) -> Answer {
+    async fn look(&self, song: &Song, kept: Option<serde_json::Value>) -> Answer {
         let mut all = Gathered::default();
         let mut unreachable: Vec<String> = Vec::new();
 
@@ -342,7 +521,10 @@ impl SongCredits {
 
         let page = async {
             match &song.url {
-                Some(url) => Some((url.clone(), self.outside.page(url.clone()).await)),
+                Some(url) => Some(match kept {
+                    Some(page) => (url.clone(), Ok(page)),
+                    None => (url.clone(), self.outside.page(url.clone()).await),
+                }),
                 None => None,
             }
         };

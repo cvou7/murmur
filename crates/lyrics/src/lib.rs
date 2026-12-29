@@ -18,6 +18,7 @@
 //! Depends only on `murmur-core`.
 
 pub mod autotime;
+pub mod bulk;
 pub mod language;
 pub mod local;
 pub mod lrc;
@@ -27,6 +28,7 @@ pub mod own;
 pub mod romanize;
 mod routes;
 pub mod search;
+pub mod share;
 pub mod store;
 pub mod translate;
 pub mod ytm;
@@ -56,7 +58,8 @@ const ALL_SITES: &str = "all_sites";
 const WORDS_FIRST: &str = "words_first";
 /// "Nothing found" is looked up again after this many days when a song plays.
 pub const RETRY_DAYS: f64 = 7.0;
-/// The background lookup asks again for songs with nothing after this long.
+/// The background lookup asks again for songs with nothing, or only lyrics
+/// that aren't synced, after this long.
 pub const BACKGROUND_RETRY_DAYS: f64 = 30.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -103,6 +106,8 @@ pub struct Lyrics {
     pub(crate) translating: translate::Jobs,
     /// The words lyric search has prepared.
     index: Arc<Mutex<search::Index>>,
+    /// "Find new lyrics" over many songs.
+    pub(crate) bulk: Arc<bulk::Worker>,
     /// Wakes the background lookup (setting turned on, library changed).
     wake: Arc<Notify>,
     /// Pause between background lookups.
@@ -178,6 +183,12 @@ pub struct Answer {
     pub romanized: Option<romanize::Romanized>,
     /// The shown lyrics can be had in the user's language.
     pub translation: Option<translate::Offer>,
+    /// A site's lyrics that aren't synced, not checked for a while: the UI
+    /// shows them and asks again ([`Lyrics::check_again`]).
+    pub recheck: bool,
+    /// A site didn't answer this lookup.
+    #[serde(skip)]
+    pub(crate) unanswered: bool,
 }
 
 /// One site's version of a song's lyrics, as the source menu lists it.
@@ -317,6 +328,9 @@ struct Looked {
     best: Option<Found>,
     others: Vec<Found>,
     possible: Vec<netease::Possible>,
+    /// Sites that didn't answer, and whether none of them did.
+    failures: usize,
+    unreached: bool,
 }
 
 /// Which version to show: word-timed (karaoke) lyrics first (
@@ -329,6 +343,31 @@ fn best_of(all: &[Found]) -> Option<usize> {
         .or_else(|| all.iter().position(|f| f.lyrics.synced.is_some()))
         .or_else(|| all.iter().position(|f| !f.lyrics.instrumental))
         .or(if all.is_empty() { None } else { Some(0) })
+}
+
+/// How much a version follows the song: word by word, line by line, or not.
+fn timing_of(f: &Found) -> u8 {
+    if has_words(f) {
+        2
+    } else {
+        u8::from(f.lyrics.synced.is_some())
+    }
+}
+
+/// Whether to ask the sites again for synced lyrics, `days` after the last
+/// time: only for a site's words that no version has synced. The file's own
+/// lyrics and a version the user picked are left alone.
+fn synced_is_due(e: &Entry, days: f64) -> bool {
+    let plain = e.found.as_ref().is_some_and(|f| {
+        !f.lyrics.instrumental
+            && f.lyrics.synced.is_none()
+            && !matches!(f.source.as_str(), "file" | "lrc_file")
+    });
+    plain
+        && e.tried(ALL_SITES)
+        && !e.tried("chosen")
+        && e.others.iter().flatten().all(|o| o.lyrics.synced.is_none())
+        && e.age_days >= days
 }
 
 /// Lyrics timed word by word (karaoke-style).
@@ -360,6 +399,7 @@ impl Lyrics {
             Some(ctx.tools.clone()),
         ));
         l.spawn_background();
+        l.spawn_bulk();
         Ok(l)
     }
 
@@ -381,6 +421,7 @@ impl Lyrics {
             translating: Default::default(),
             autotime: autotime::AutoTiming::none(),
             index: Arc::default(),
+            bulk: Arc::default(),
             wake: Arc::new(Notify::new()),
             gap,
         })
@@ -549,7 +590,9 @@ impl Lyrics {
     /// (unless they switched to another version), else what was found. Every
     /// lookup answers through here.
     fn answer(&self, song: &Song, e: Option<Entry>) -> Answer {
+        let due = e.as_ref().is_some_and(|e| synced_is_due(e, RETRY_DAYS));
         let mut a = self.answer_lyrics(song, e);
+        a.recheck = due && a.lyrics.as_ref().is_some_and(|f| f.source != own::SOURCE);
         a.romanized = a.lyrics.as_ref().and_then(|f| self.romanized(f));
         a.translation = a.lyrics.as_ref().and_then(|f| {
             let s = self.settings().ok()?;
@@ -606,6 +649,8 @@ impl Lyrics {
             sources,
             romanized: None,
             translation: None,
+            recheck: false,
+            unanswered: false,
         }
     }
 
@@ -696,6 +741,8 @@ impl Lyrics {
                     sources,
                     romanized: None,
                     translation: None,
+                    recheck: false,
+                    unanswered: false,
                 }
             }
             e => {
@@ -710,6 +757,8 @@ impl Lyrics {
                     sources: Vec::new(),
                     romanized: None,
                     translation: None,
+                    recheck: false,
+                    unanswered: false,
                 }
             }
         }
@@ -720,7 +769,14 @@ impl Lyrics {
     }
 
     /// The file's own lyrics, read off the async threads.
-    async fn from_file(song: &Song) -> Option<Found> {
+    async fn file_lyrics(&self, song: &Song) -> Option<Found> {
+        // The user stopped using this file's lyrics.
+        if song
+            .track_id
+            .is_some_and(|id| bulk::file_off(&self.db.conn(), id))
+        {
+            return None;
+        }
         let path = song.file.clone()?;
         let read = tokio::task::spawn_blocking(move || local::read(&path))
             .await
@@ -736,11 +792,12 @@ impl Lyrics {
     /// NetEase. Every site is asked, so the user can switch between their
     /// versions; the best one is shown (see [`best_of`]). With nothing found,
     /// NetEase's close results come along to offer.
-    async fn look_up(&self, song: &Song) -> Result<Looked, LookupError> {
+    async fn look_up(&self, song: &Song, by_hand: bool) -> Result<Looked, LookupError> {
         let mut all: Vec<Found> = Vec::new();
-        if let Some(f) = Self::from_file(song).await {
+        if let Some(f) = self.file_lyrics(song).await {
             // The file's own synced lyrics win over anything online.
-            if f.lyrics.synced.is_some() || f.lyrics.instrumental {
+            // Looking by hand asks the sites all the same, for the source menu.
+            if !by_hand && (f.lyrics.synced.is_some() || f.lyrics.instrumental) {
                 return Ok(Looked {
                     best: Some(f),
                     ..Default::default()
@@ -808,11 +865,25 @@ impl Lyrics {
             best,
             others: all,
             possible,
+            failures,
+            unreached: failures == asked,
         })
     }
 
     /// The song's lyrics: from the cache, or looked up now.
+    /// `refresh` is the user's "Look again": every site is asked, and what's
+    /// kept stays when they can't be reached.
     pub async fn lyrics(&self, r: &SongRef, refresh: bool) -> Result<Answer, LookupError> {
+        self.find(r, refresh, false).await
+    }
+
+    /// The same, but lyrics that aren't synced and weren't checked for a
+    /// while are asked for again, in case a site has them synced now.
+    pub async fn check_again(&self, r: &SongRef) -> Result<Answer, LookupError> {
+        self.find(r, false, true).await
+    }
+
+    async fn find(&self, r: &SongRef, refresh: bool, again: bool) -> Result<Answer, LookupError> {
         let song = self.resolve(r)?;
         let own = self.own(&song);
         // Their own lyrics show: no site needs asking.
@@ -824,9 +895,17 @@ impl Lyrics {
         // the source menu): they stay unless the sites now have word timing,
         // and they're one of the versions to switch to.
         let mut kept: Option<Found> = None;
-        if refresh {
-            store::forget(&self.db.conn(), &song.key)?;
-        } else if let Some(e) = self.cached(&song.key) {
+        // The versions from before, and whether the user picked the one shown.
+        let mut before: Vec<Found> = Vec::new();
+        let mut picked: Option<String> = None;
+        let mut checking = false;
+        if let Some(e) = self.cached(&song.key) {
+            before = e.others.clone().unwrap_or_default();
+            if e.tried("chosen") {
+                picked = e.found.as_ref().map(|f| f.source.clone());
+            }
+            checking = again && synced_is_due(&e, RETRY_DAYS);
+
             let fresh = match &e.found {
                 // "Instrumental" kept from when one site's mark beat the
                 // others' words is asked about again, once.
@@ -844,7 +923,7 @@ impl Lyrics {
                 // they get asked once.
                 None => e.tried("online") && e.tried(ALL_SITES) && e.age_days < RETRY_DAYS,
             };
-            if fresh {
+            if fresh && !refresh && !checking {
                 return Ok(self.answer(&song, Some(e)));
             }
             kept = e.found.clone();
@@ -853,8 +932,12 @@ impl Lyrics {
             best: found,
             mut others,
             possible,
-        } = match self.look_up(&song).await {
+            failures,
+            unreached,
+        } = match self.look_up(&song, refresh).await {
             Ok(x) => x,
+            // Asked to look again: say it didn't work. Nothing changed.
+            Err(err) if refresh || checking => return Err(err),
             Err(err) => {
                 return match (&kept, &own) {
                     (Some(_), _) | (_, Some(_)) => Ok(self.answer(&song, self.cached(&song.key))),
@@ -862,12 +945,24 @@ impl Lyrics {
                 }
             }
         };
+        // The file's lyrics alone don't mean the sites were looked at again.
+        if refresh && unreached {
+            return Err(LookupError::Db(
+                "couldn't reach the lyrics sites; try again in a bit".into(),
+            ));
+        }
         // What was kept stays unless the sites now have word timing, or it
         // was plain and they have it synced; either way it's one to switch to.
         let kept = kept.filter(|k| {
             !k.lyrics.instrumental || found.as_ref().is_none_or(|f| f.lyrics.instrumental)
         });
         let found = match (found, kept) {
+            // The same site's newer words replace its older ones, unless
+            // they follow the song less.
+            (Some(f), Some(k)) if f.source == k.source => {
+                others.retain(|o| o.source != k.source);
+                Some(if timing_of(&f) >= timing_of(&k) { f } else { k })
+            }
             (Some(f), Some(k))
                 if has_words(&f) || (f.lyrics.synced.is_some() && k.lyrics.synced.is_none()) =>
             {
@@ -885,15 +980,32 @@ impl Lyrics {
             }
             (f, k) => f.or(k),
         };
+        // A version a site didn't answer with this time is still one to
+        // switch to.
+        for old in before {
+            let shown = found.as_ref().is_some_and(|f| f.source == old.source);
+            if !shown && !others.iter().any(|o| o.source == old.source) {
+                others.push(old);
+            }
+        }
         let mut tried = vec!["online", ALL_SITES, WORDS_FIRST];
+        if picked.is_some() && found.as_ref().map(|f| &f.source) == picked.as_ref() {
+            tried.push("chosen");
+        }
         if song.file.is_some() {
             tried.push("file");
         }
         let mut e = song.entry(found, &tried);
         e.possible = Some(possible);
         e.others = Some(others);
+        if refresh {
+            store::forget(&self.db.conn(), &song.key)?;
+        }
         store::put(&self.db.conn(), &e)?;
-        Ok(self.answer(&song, Some(e)))
+        let e = self.cached(&song.key);
+        let mut a = self.answer(&song, e);
+        a.unanswered = failures > 0;
+        Ok(a)
     }
 
     /// YouTube Music search results for a song with no video of its own: the
@@ -1326,7 +1438,8 @@ impl Lyrics {
             loop {
                 me.read_files().await;
                 me.prepare_search().await;
-                if me.settings().map(|s| s.background).unwrap_or(false) {
+                // One lookup at a time: a run the user started goes first.
+                if me.settings().map(|s| s.background).unwrap_or(false) && !me.bulk_waiting() {
                     me.look_up_library().await;
                 }
                 // Again later, or as soon as the setting is turned on.
@@ -1385,7 +1498,7 @@ impl Lyrics {
                     ..Default::default()
                 };
                 // A song played meanwhile may already be done; `lyrics` checks.
-                match self.lyrics(&r, false).await {
+                match self.check_again(&r).await {
                     Ok(_) => {}
                     Err(LookupError::Db(m)) => {
                         failed += 1;

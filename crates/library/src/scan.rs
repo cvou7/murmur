@@ -225,6 +225,84 @@ pub fn add_file(db: &Database, path: &Path) -> rusqlite::Result<i64> {
     Ok(id)
 }
 
+/// Why a song's file couldn't be swapped for another.
+#[derive(Debug, PartialEq)]
+pub enum SwapError {
+    /// The song isn't in the library, or has no file to swap.
+    NoSong,
+    /// The new file can't stand in for the song's own, and why.
+    Unfit(String),
+    /// Another song plays that file.
+    Taken,
+    Db(String),
+}
+
+impl From<rusqlite::Error> for SwapError {
+    fn from(e: rusqlite::Error) -> Self {
+        SwapError::Db(e.to_string())
+    }
+}
+
+/// How far apart two files of the same song can be in length, in seconds.
+const SAME_LENGTH: f64 = 2.0;
+
+/// Makes `path` the song's file, in place of the one it has. The song keeps
+/// its ID, and with it its names, rating, plays, playlist places, lyrics and
+/// the day it was added. Both files stay as they are: the old one is only
+/// left out of the library, so a scan doesn't add it as another song.
+/// Swapping back is the same call with the old path. Returns the old path.
+pub fn swap_file(db: &Database, id: i64, path: &Path) -> Result<String, SwapError> {
+    let unfit = |m: &str| SwapError::Unfit(m.to_string());
+    if !path.is_absolute() || !path.is_file() || !is_music(path) {
+        return Err(unfit("that isn't a music file"));
+    }
+    let info = tags::read(path).map_err(|_| unfit("that file can't be read"))?;
+    let length = info
+        .duration
+        .ok_or_else(|| unfit("that file has no length"))?;
+    let st = stamp(path).ok_or_else(|| unfit("that file can't be read"))?;
+    let new = murmur_core::files::stored_path(path);
+    let format = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+
+    let mut conn = db.conn();
+    let tx = conn.transaction()?;
+    let song = tracks::get(&tx, id)?.ok_or(SwapError::NoSong)?;
+    let old = song.file_path.ok_or(SwapError::NoSong)?;
+    if path_key(&old) == path_key(&new) {
+        return Err(unfit("that is the song's file already"));
+    }
+    if song
+        .duration
+        .is_some_and(|d| (d - length).abs() > SAME_LENGTH)
+    {
+        return Err(unfit("that file isn't as long as the song"));
+    }
+    let others: Vec<String> = tx
+        .prepare("SELECT file_path FROM tracks WHERE file_path IS NOT NULL AND id <> ?1")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if others.iter().any(|p| path_key(p) == path_key(&new)) {
+        return Err(SwapError::Taken);
+    }
+    if !tracks::move_file(&tx, id, &old, &new)? {
+        return Err(SwapError::NoSong);
+    }
+    tx.execute(
+        "UPDATE tracks SET format = ?2, duration = ?3 WHERE id = ?1",
+        params![id, format, length],
+    )?;
+    set_stamp(&tx, id, st)?;
+    murmur_core::files::take_back(&tx, &new)?;
+    // Unless another song plays the old file: then scans still want it.
+    if !others.iter().any(|p| path_key(p) == path_key(&old)) {
+        murmur_core::files::leave_out(&tx, &old)?;
+    }
+    tx.commit()?;
+    Ok(old)
+}
+
 /// A new file: its song, whether its tags were readable, and its stamp.
 type Read = (NewTrack, bool, Option<(i64, i64)>);
 
