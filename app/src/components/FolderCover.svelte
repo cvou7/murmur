@@ -4,7 +4,7 @@
   // the first cover alone, and a folder with no covers keeps the plain folder
   // placeholder.
   import type { CoverTile } from "../lib/types";
-  import { coversToShow } from "../lib/covergrid";
+  import { coverKey, coversToShow } from "../lib/covergrid";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -18,7 +18,7 @@
   <Cover trackId={shown[0].track_id} src={shown[0].src} {size} />
 {:else}
   <span class="grid {size}">
-    {#each shown as c (c.src ?? c.track_id)}
+    {#each shown as c (coverKey(c))}
       <Cover trackId={c.track_id} src={c.src} size="fill" />
     {/each}
   </span>

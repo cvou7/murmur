@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+### Fixed
+- **Library panel:** it no longer comes up empty when two of the first four playlists in a folder start with the same song. Your playlists were never touched.
+
 ## 1.1.0
 
 - Themes (Dark, Light, Cocoa, Slate, Match the cover, or your own colors) and surfaces for the panels, with previews in Settings.

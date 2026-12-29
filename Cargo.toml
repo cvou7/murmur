@@ -5,7 +5,7 @@ members = ["crates/core", "crates/downloads", "crates/playback", "crates/search"
 exclude = ["app/src-tauri"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 # Locked dependencies (icu_* via url) need 1.88 or newer.
 rust-version = "1.88"

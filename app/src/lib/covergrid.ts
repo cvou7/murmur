@@ -5,10 +5,23 @@
 import { playlistPictureUrl } from "./api";
 import type { CoverTile, PlaylistSummary } from "./types";
 
-/** The covers to draw: four for a grid, one alone, or none. */
+/** What tells two covers apart: the picture's address, else the song. */
+export const coverKey = (c: CoverTile) => c.src ?? c.track_id;
+
+/**
+ * The covers to draw: four for a grid, one alone, or none. Each picture counts
+ * once: playlists in one folder can start with the same song.
+ */
 export function coversToShow(covers: readonly CoverTile[]): CoverTile[] {
-  if (covers.length >= 4) return covers.slice(0, 4);
-  return covers.slice(0, 1);
+  const seen = new Set<string | number>();
+  const tiles: CoverTile[] = [];
+  for (const c of covers) {
+    if (seen.has(coverKey(c))) continue;
+    seen.add(coverKey(c));
+    tiles.push(c);
+    if (tiles.length === 4) return tiles;
+  }
+  return tiles.slice(0, 1);
 }
 
 /**

@@ -2,7 +2,7 @@
   // The cover at the head of a playlist page, auto playlists too: the picture
   // the user chose, else its songs' covers (four as a grid, or the first).
   // Clicking it opens "Edit details", and a picture file can be dropped on it.
-  import { coversToShow } from "../lib/covergrid";
+  import { coverKey, coversToShow } from "../lib/covergrid";
   import type { CoverTile } from "../lib/types";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -42,7 +42,7 @@
   {#if picture}
     <Cover src={picture} size="fill" />
   {:else if tiles.length === 4}
-    {#each tiles as c (c.track_id)}
+    {#each tiles as c (coverKey(c))}
       <Cover trackId={c.track_id} size="fill" />
     {/each}
   {:else if tiles[0]}
