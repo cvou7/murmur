@@ -235,7 +235,7 @@
     confirm="Stop using them"
     onAnswer={(yes) => {
       dropping = false;
-      if (yes) void act(() => lyrics?.dropFileLyrics(null));
+      if (yes) void act(() => lyrics?.dropFileLyrics());
     }}
   />
 {/if}

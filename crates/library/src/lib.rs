@@ -7,13 +7,16 @@
 //!
 //! the folders are watched while Murmur runs (new, changed,
 //! moved and removed files), excluded folders and tiny files are skipped,
-//! and the library check lists missing files.
+//! and the library check lists missing files and leftover ones ([`leftovers`]:
+//! files that aren't in the library, which the user can send to the Recycle
+//! Bin from there).
 //!
 //! Depends only on `murmur-core`: songs are added through the core's
 //! `tracks`, where search and the other modules find them.
 
 pub mod check;
 pub mod config;
+pub mod leftovers;
 pub mod organize;
 mod routes;
 pub mod scan;
@@ -48,6 +51,10 @@ struct Inner {
     /// Something changed while a scan ran: scan again when it ends.
     again: Mutex<bool>,
     watcher: Mutex<Option<watch::Watcher>>,
+    /// Where leftover files go when the user deletes them.
+    bin: Arc<dyn murmur_core::files::Bin>,
+    /// Leftover files deleted since Murmur started, for Undo.
+    deleted: Mutex<leftovers::Deleted>,
 }
 
 /// What Settings shows.
@@ -92,6 +99,7 @@ impl Library {
 
     pub fn with_options(db: Arc<Database>, opts: ScanOptions) -> anyhow::Result<Library> {
         db.migrate(NAME, scan::MIGRATIONS)?;
+        db.migrate("library.leftovers", leftovers::MIGRATIONS)?;
         Ok(Library {
             inner: Arc::new(Inner {
                 db,
@@ -100,8 +108,16 @@ impl Library {
                 scanning: Mutex::new(false),
                 again: Mutex::new(false),
                 watcher: Mutex::new(None),
+                bin: Arc::new(murmur_core::files::SystemBin),
+                deleted: Default::default(),
             }),
         })
+    }
+
+    /// Another bin, before the module is shared (tests).
+    pub fn with_bin(mut self, bin: Arc<dyn murmur_core::files::Bin>) -> Library {
+        Arc::get_mut(&mut self.inner).expect("not shared yet").bin = bin;
+        self
     }
 
     /// Watches the folders; a change starts a scan a few seconds later.

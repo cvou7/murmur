@@ -12,7 +12,9 @@
   import { rowHeight as measureRow, rows as sizes } from "../lib/reorder.svelte";
   import { get } from "../lib/api";
   import { resultStatus, siteOf, sourceMark } from "../lib/search";
-  import { matches, query, sortBy, sourceName, type Sort } from "../lib/find";
+  import { songFits } from "../lib/libraryfind";
+  import { useSongCredits } from "../lib/songcredits.svelte";
+  import { query, sortBy, sourceName, type Sort } from "../lib/find";
   import type { View } from "../lib/view.svelte";
   import type { Track } from "../lib/types";
   import { NARROW_LIST, visibleRange } from "../lib/virtual";
@@ -26,6 +28,8 @@
   import { usePlaylists } from "../lib/playlists.svelte";
   import { endSongDrag, startSongDrag } from "../lib/drag.svelte";
   import type { PlaylistRef } from "../lib/types";
+  import CreditsLeft from "../components/CreditsLeft.svelte";
+  import FoundBy from "../components/FoundBy.svelte";
   import LibraryArtists from "../components/LibraryArtists.svelte";
   import LibraryAlbum from "../components/LibraryAlbum.svelte";
   import LibraryTitle from "../components/LibraryTitle.svelte";
@@ -86,6 +90,8 @@
 
   let findText = $state("");
   const sort = $derived(view.sortOf("songs"));
+  // Null when the song credits module is off: no search by producer then.
+  const songCredits = useSongCredits();
   const q = $derived(query(findText));
   const placeOf = artistPlaces(artistPages, () => sort?.key === "artist", () => tracks);
   const ordered = $derived(
@@ -101,7 +107,7 @@
     })),
   );
   /** The list as shown: sorted, then narrowed by the search. */
-  const shown = $derived(q ? ordered.filter((t) => matches(q, [t.title, t.artist, t.album])) : ordered);
+  const shown = $derived(q ? ordered.filter((t) => songFits(q, t, songCredits?.names)) : ordered);
   const countText = $derived(
     `${q ? `${shown.length.toLocaleString()} of ` : ""}${tracks.length.toLocaleString()} ${tracks.length === 1 ? "song" : "songs"}`,
   );
@@ -313,7 +319,7 @@
 
 {#snippet artist(t: Track, where: "column" | "under")}
   <span style:order={where === "column" ? view.rank("songs", "artist") : null} class="dim artist" title={t.artist ?? ""}>
-    <span class="artist-text"><LibraryArtists track={t} {view} /></span>
+    <span class="artist-text"><LibraryArtists track={t} {view} />{#if where === "under"}<FoundBy track={t} text={findText} />{/if}</span>
     {#if credits?.marked.has(t.id)}
       <button class="credit-mark" title="Murmur found other artists for this song" onclick={(e) => { e.stopPropagation(); view.go("resolve"); }}>Check artists</button>
     {/if}
@@ -430,7 +436,7 @@
                   {@render artist(t, "under")}
                 </span>
               {:else}
-                <span class="title" title={t.title}><LibraryTitle track={t} {view} /></span>
+                <span class="title" title={t.title}><LibraryTitle track={t} {view} /><FoundBy track={t} text={findText} below /></span>
               {/if}
               {#if col("artist")}{@render artist(t, "column")}{/if}
               {#if col("album")}<span style:order={view.rank("songs", "album")} class="dim" title={t.album ?? ""}><LibraryAlbum track={t} {view} /></span>{/if}
@@ -464,6 +470,7 @@
           {/each}
         </div>
       </div>
+      {#if q}<CreditsLeft {view} text={findText} none={!shown.length} />{/if}
     </div>
   {/if}
 </div>

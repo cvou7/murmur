@@ -81,6 +81,18 @@ async fn lrclib(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>)
              "instrumental": false, "plainLyrics": "line timed\nonly",
              "syncedLyrics": "[00:10.00]line timed\n[00:12.00]only"}
         ]),
+        "Messy Song" => json!([
+            {"id": 20, "trackName": "Messy Song", "artistName": "Small Artist", "duration": 112.0,
+             "instrumental": false, "plainLyrics": "a\nb", "syncedLyrics": "[00:01.00]found clean\n[00:02.00]b"},
+            {"id": 21, "trackName": "Messy Song (Slowed)", "artistName": "Small Artist", "duration": 140.0,
+             "instrumental": false, "plainLyrics": "a\nb", "syncedLyrics": "[00:01.00]slowed\n[00:02.00]b"},
+            {"id": 22, "trackName": "Messy Song", "artistName": "Somebody Else", "duration": 140.0,
+             "instrumental": false, "plainLyrics": "a\nb", "syncedLyrics": "[00:01.00]wrong\n[00:02.00]b"}
+        ]),
+        "Real Name Of It" => json!([
+            {"id": 23, "trackName": "Real Name Of It", "artistName": "Small Artist", "duration": 99.0,
+             "instrumental": false, "plainLyrics": "a\nb", "syncedLyrics": "[00:01.00]as released\n[00:02.00]b"}
+        ]),
         "Synced Song" => json!([
             {"id": 3, "trackName": "Synced Song", "artistName": "Small Artist", "duration": 200.5,
              "instrumental": false, "plainLyrics": "I don't know\nwhere we go",
@@ -89,6 +101,19 @@ async fn lrclib(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>)
         _ => json!([]),
     };
     axum::Json(v).into_response()
+}
+
+/// Deezer's search.
+async fn deezer(State(f): State<Fake>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let words = q.get("q").cloned().unwrap_or_default();
+    f.calls.lock().unwrap().push(format!("deezer {words}"));
+    let data = match words.as_str() {
+        "Small Artist real name" => json!([
+            {"title": "Real Name Of It", "duration": 100, "artist": {"name": "Small Artist"}, "album": {"title": "Tape"}}
+        ]),
+        _ => json!([]),
+    };
+    axum::Json(json!({ "data": data })).into_response()
 }
 
 async fn ytm(
@@ -102,6 +127,7 @@ async fn ytm(
         .to_string();
     let what = body["videoId"]
         .as_str()
+        .or(body["query"].as_str())
         .or(body["browseId"].as_str())
         .unwrap_or("")
         .to_string();
@@ -113,6 +139,17 @@ async fn ytm(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let v = match (endpoint.as_str(), what.as_str()) {
+        ("search", "Small Artist album cut") => {
+            let run = |t: &str| json!({"text": t});
+            let column = |runs: Vec<Value>| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+            json!({"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": VID_FOUND}, "flexColumns": [
+                column(vec![run("Album Cut")]),
+                column(vec![run("Small Artist"), run(" • "), run("3:00")])
+            ]}})
+        }
+        // Didn't answer: the UI may search instead.
+        ("search", w) if w.contains("Lost Song") => return StatusCode::FORBIDDEN.into_response(),
+        ("search", _) => json!({}),
         ("next", VID) | ("next", VID_PLAIN) | ("next", VID_FOUND) => json!({"tabs": [
             {"tabRenderer": {"title": "Lyrics", "endpoint": {"browseEndpoint": {"browseId": format!("MPLYt_{what}")}}}}
         ]}),
@@ -168,8 +205,8 @@ async fn netease_search(
         ],
         "Small Artist Karaoke Song" => vec![song(30, "Karaoke Song", "Small Artist", 180_500)],
         "Small Artist Close Song" => vec![
-            // Same title and artist, another length: only offered.
-            song(20, "Close Song", "Small Artist", 190_000),
+            // Same artist and length, a word more in the title: only offered.
+            song(20, "Close Song (Demo)", "Small Artist", 150_500),
             song(21, "Close Song", "Somebody Else", 150_000),
         ],
         _ => vec![],
@@ -178,6 +215,19 @@ async fn netease_search(
     json!({"result": {"songs": songs}, "code": 200})
         .to_string()
         .into_response()
+}
+
+async fn lrclib_get(axum::extract::Path(id): axum::extract::Path<i64>) -> Response {
+    match id {
+        1 => axum::Json(json!({"id": 1, "trackName": "Plain Song", "artistName": "Small Artist",
+            "duration": 120.0, "instrumental": false, "plainLyrics": "words only", "syncedLyrics": null}))
+        .into_response(),
+        3 => axum::Json(json!({"id": 3, "trackName": "Synced Song", "artistName": "Small Artist",
+            "duration": 200.5, "instrumental": false, "plainLyrics": "I don't know\nwhere we go",
+            "syncedLyrics": "[00:10.00]I don't know\n[00:15.50]where we go"}))
+        .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn netease_lyric(
@@ -212,9 +262,11 @@ async fn setup() -> Setup {
     let fake = Fake::default();
     let app = axum::Router::new()
         .route("/api/search", axum::routing::get(lrclib))
+        .route("/api/get/{id}", axum::routing::get(lrclib_get))
         .route("/api/request-challenge", axum::routing::post(challenge))
         .route("/api/publish", axum::routing::post(publish))
         .route("/yt/{endpoint}", axum::routing::post(ytm))
+        .route("/dz/search", axum::routing::get(deezer))
         .route("/ne/api/search/get", axum::routing::get(netease_search))
         .route("/ne/api/song/lyric", axum::routing::get(netease_lyric))
         .with_state(fake.clone());
@@ -229,7 +281,8 @@ async fn setup() -> Setup {
         &format!("http://{addr}/ne"),
         Duration::ZERO,
     )
-    .unwrap();
+    .unwrap()
+    .with_deezer(&format!("http://{addr}/dz"));
     let router = axum::Router::new().nest("/api/lyrics", module.router());
     Setup {
         router,
@@ -357,8 +410,8 @@ async fn a_different_song_is_never_shown() {
     .await;
     assert_eq!(v["state"], "none");
     assert!(v["lyrics"].is_null());
-    // No video of its own: the UI may search YouTube Music for it.
-    assert_eq!(v["want_search"], true);
+    // YouTube Music was searched already: the UI needn't.
+    assert_eq!(v["want_search"], false);
 }
 
 #[tokio::test]
@@ -845,6 +898,8 @@ async fn file_lyrics_can_be_dropped_for_online_ones_and_brought_back() {
         json!([{"text": "typed", "time": null}]),
     )
     .await;
+    // Never had any, so it doesn't count as having lost them.
+    add(&s, song("Bare Song", "Small Artist", 90.0));
     *s.fake.timed.lock().unwrap() = true;
     s.module.read_files().await;
     let file = s.dir.path().join("Plain Song.lrc");
@@ -852,7 +907,7 @@ async fn file_lyrics_can_be_dropped_for_online_ones_and_brought_back() {
     let body = json!({"track_ids": null, "drop_files": true});
     let (st, v) = call(&s.router, "POST", "/api/lyrics/find", Some(body)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v["files_off"], 3);
+    assert_eq!(v["files_off"], 4);
     s.module.find_waiting().await;
     let (_, st) = call(&s.router, "GET", "/api/lyrics/find", None).await;
     assert_eq!(st["none"], 1, "{st}");
@@ -885,6 +940,17 @@ async fn file_lyrics_can_be_dropped_for_online_ones_and_brought_back() {
         get(&s, nowhere, "").await.1["lyrics"]["plain"],
         "words from the file"
     );
+}
+
+#[tokio::test]
+async fn lyrics_of_a_file_not_read_yet_count_as_lost() {
+    let s = setup().await;
+    with_words(&s, "Nowhere Song", "words from the file");
+    let body = json!({"track_ids": null, "drop_files": true});
+    call(&s.router, "POST", "/api/lyrics/find", Some(body)).await;
+    s.module.find_waiting().await;
+    let (_, st) = call(&s.router, "GET", "/api/lyrics/find", None).await;
+    assert_eq!(st["none"], 1, "{st}");
 }
 
 #[tokio::test]
@@ -1501,4 +1567,211 @@ async fn search_reads_new_files_and_lists_a_saved_stream_once() {
     .await;
     assert_eq!(body["results"].as_array().unwrap().len(), 1);
     assert_eq!(body["results"][0]["track_id"], saved);
+}
+
+async fn look_up(s: &Setup, id: i64, names: Option<(&str, &str)>) -> (StatusCode, Value) {
+    let mut body = json!({"track_id": id});
+    if let Some((title, artist)) = names {
+        body["as"] = json!({"title": title, "artist": artist});
+    }
+    call(&s.router, "POST", "/api/lyrics/song/lookup", Some(body)).await
+}
+
+async fn pick(s: &Setup, id: i64, source: &str, entry: &str) -> (StatusCode, Value) {
+    let body = json!({"track_id": id, "pick": {"source": source, "id": entry}});
+    call(&s.router, "POST", "/api/lyrics/song/pick", Some(body)).await
+}
+
+#[tokio::test]
+async fn lyrics_looked_up_by_hand_are_picked_and_can_be_undone() {
+    let s = setup().await;
+    let id = with_words(&s, "Messy Name", "words from the file");
+    let (_, v) = get(&s, id, "").await;
+    assert_eq!(v["lyrics"]["source"], "lrc_file");
+
+    // Under its own name nothing is there; under the typed one, something.
+    let (st, v) = look_up(&s, id, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["results"], json!([]));
+    let (_, v) = look_up(&s, id, Some(("Synced Song", "Someone Else"))).await;
+    let hit = &v["results"][0];
+    assert_eq!(
+        (&hit["source"], &hit["id"], &hit["kind"], &hit["artist"]),
+        (
+            &json!("lrclib"),
+            &json!("3"),
+            &json!("line"),
+            &json!("Small Artist")
+        ),
+        "{v}"
+    );
+    // Looking changes nothing.
+    assert_eq!(get(&s, id, "").await.1["lyrics"]["source"], "lrc_file");
+
+    let (st, v) = pick(&s, id, "lrclib", "3").await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["answer"]["lyrics"]["source"], "lrclib");
+    assert_eq!(v["answer"]["lyrics"]["note"], "Picked by you");
+    // The file's stay one to switch to.
+    assert_eq!(v["answer"]["sources"][1]["source"], "lrc_file");
+
+    let body = json!({"track_id": id, "undo": v["undo"]});
+    let (st, v) = call(&s.router, "POST", "/api/lyrics/song/pick/undo", Some(body)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["lyrics"]["source"], "lrc_file");
+}
+
+#[tokio::test]
+async fn netease_entries_with_words_are_offered_and_own_lyrics_are_kept() {
+    let s = setup().await;
+    let id = add(&s, song("Underground Song", "Small Artist", 150.0));
+    put_own(
+        &s,
+        json!({"track_id": id}),
+        json!([{"text": "typed", "time": null}]),
+    )
+    .await;
+    let (_, v) = look_up(&s, id, None).await;
+    let hits = v["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "{v}");
+    assert_eq!(
+        (&hits[0]["source"], &hits[0]["id"]),
+        (&json!("netease"), &json!("11"))
+    );
+
+    let (_, v) = pick(&s, id, "netease", "11").await;
+    assert_eq!(v["answer"]["lyrics"]["source"], "netease");
+    assert_eq!(v["answer"]["sources"][0]["source"], "yours", "{v}");
+    let body = json!({"track_id": id, "undo": v["undo"]});
+    let (_, v) = call(&s.router, "POST", "/api/lyrics/song/pick/undo", Some(body)).await;
+    assert_eq!(v["lyrics"]["plain"], "typed", "{v}");
+
+    // An entry that's gone, or a site there isn't, changes nothing.
+    assert_eq!(pick(&s, id, "lrclib", "999").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        pick(&s, id, "elsewhere", "1").await.0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn looking_up_with_no_site_answering_says_so() {
+    let s = setup().await;
+    let id = add(&s, song("Plain Song", "Small Artist", 120.0));
+    *s.fake.down.lock().unwrap() = true;
+    assert_eq!(look_up(&s, id, None).await.0, StatusCode::BAD_GATEWAY);
+}
+
+async fn first_line(s: &Setup, id: i64) -> (Value, Value) {
+    let (st, v) = get(s, id, "").await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let first = v["lyrics"]["synced"][0]["text"].clone();
+    (first, v)
+}
+
+#[tokio::test]
+async fn a_messy_title_finds_the_songs_timed_lyrics_whatever_their_length() {
+    let s = setup().await;
+    let id = add(
+        &s,
+        song("Messy Song (prod. x) *FREE DL*", "smallartist", 140.0),
+    );
+    let (first, _) = first_line(&s, id).await;
+    assert_eq!(first, "found clean");
+    // The library's title stays.
+    let title: String =
+        s.db.conn()
+            .query_row("SELECT title FROM tracks WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+    assert_eq!(title, "Messy Song (prod. x) *FREE DL*");
+    let repost = add(
+        &s,
+        song("Small Artist - Messy Song prod x", "Reposter", 120.0),
+    );
+    assert_eq!(first_line(&s, repost).await.0, "found clean");
+    // Another version, and another artist's song, get nothing.
+    for (t, a) in [
+        ("Messy Song prod x sped up", "Small Artist"),
+        ("Messy Song prod x", "Nobody Known"),
+    ] {
+        let other = add(&s, song(t, a, 140.0));
+        assert_eq!(first_line(&s, other).await.1["state"], "none", "{t} {a}");
+    }
+}
+
+#[tokio::test]
+async fn a_song_is_found_as_it_was_released() {
+    let s = setup().await;
+    // Its release on YouTube Music has the words.
+    let cut = add(&s, song("album cut prod x", "Small Artist", 200.0));
+    let (first, v) = first_line(&s, cut).await;
+    assert_eq!(first, "found by search");
+    assert_eq!(v["lyrics"]["source"], "youtube_music");
+    assert_eq!(v["want_search"], false);
+    // Deezer knows its real name, LRCLIB has the words by it.
+    let named = add(&s, song("real name", "Small Artist", 101.0));
+    assert_eq!(first_line(&s, named).await.0, "as released");
+    // Not when the length is another: the name is only close.
+    let long = add(&s, song("real name prod x", "Small Artist", 130.0));
+    assert_eq!(first_line(&s, long).await.1["state"], "none");
+}
+
+#[tokio::test]
+async fn songs_with_nothing_kept_are_asked_for_by_their_other_names_once() {
+    let s = setup().await;
+    let id = add(&s, song("Messy Song prod x", "Small Artist", 140.0));
+    let nothing = add(&s, song("No Such Song", "Small Artist", 140.0));
+    for i in [id, nothing] {
+        s.db.conn()
+            .execute(
+                "INSERT INTO lyrics (key, track_id, title, found, tried) VALUES ('t:' || ?1, ?1, 'x', 0, 'online,all_sites,ytm_search')",
+                [i],
+            )
+            .unwrap();
+    }
+    s.module.look_up_library().await;
+    assert_eq!(first_line(&s, id).await.0, "found clean");
+    let asked = s.fake.calls().len();
+    s.module.look_up_library().await;
+    assert_eq!(get(&s, nothing, "").await.1["state"], "none");
+    assert_eq!(s.fake.calls().len(), asked, "asked again too soon");
+}
+
+#[tokio::test]
+async fn a_picked_version_never_gives_way_to_another_name() {
+    let s = setup().await;
+    let id = add(&s, song("Messy Song prod x", "Small Artist", 140.0));
+    let (st, v) = pick(&s, id, "lrclib", "1").await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (_, v) = get(&s, id, "&refresh=1").await;
+    assert_eq!(v["lyrics"]["plain"], "words only");
+    find(&s, json!([id])).await;
+    s.module.find_waiting().await;
+    assert_eq!(get(&s, id, "").await.1["lyrics"]["plain"], "words only");
+}
+
+#[tokio::test]
+async fn finding_new_lyrics_and_looking_them_up_use_the_other_names() {
+    let s = setup().await;
+    let id = add(&s, song("Messy Song prod x", "Small Artist", 140.0));
+    find(&s, json!([id])).await;
+    s.module.find_waiting().await;
+    assert_eq!(first_line(&s, id).await.0, "found clean");
+
+    let (st, v) = look_up(&s, id, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["results"][0]["id"], "20", "{v}");
+    // The release's own words can be picked too.
+    let cut = add(&s, song("album cut prod x", "Small Artist", 200.0));
+    let (_, v) = look_up(&s, cut, None).await;
+    assert_eq!(v["results"][0]["source"], "youtube_music", "{v}");
+    let (st, v) = pick(&s, cut, "youtube_music", VID_FOUND).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        pick(&s, cut, "youtube_music", "../x").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let named = add(&s, song("real name", "Small Artist", 101.0));
+    let (_, v) = look_up(&s, named, None).await;
+    assert_eq!(v["results"][0]["title"], "Real Name Of It", "{v}");
 }

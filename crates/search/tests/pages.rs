@@ -592,3 +592,62 @@ async fn an_opened_albums_song_count_is_known_after_a_restart() {
     let counts = again.release_counts().unwrap();
     assert_eq!(counts.get(&id), Some(&(r.track_count as i64)));
 }
+
+#[tokio::test]
+async fn library_songs_get_their_number_from_the_release_list() {
+    let (s, calls, db) = setup();
+    let song = |id: &str, title: &str, link: &str| {
+        let (t, _) = tracks::insert_or_get(
+            &db.conn(),
+            &NewTrack {
+                source: "youtube".into(),
+                source_id: Some(id.into()),
+                source_url: Some(link.into()),
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO track_releases (track_id, site, release_id) VALUES (?1, 'youtube', ?2)",
+                (t.id, "MPREb_E7NpKw54NIT"),
+            )
+            .unwrap();
+        t.id
+    };
+    let linked = song(
+        "d9zk2j3JPK4",
+        "Renamed here",
+        "https://www.youtube.com/watch?v=d9zk2j3JPK4",
+    );
+    let stranger = song(
+        "aaaaaaaaaaa",
+        "Not on this list",
+        "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+    );
+    let place = |id: i64| -> (Option<i64>, Option<i64>) {
+        db.conn()
+            .query_row(
+                "SELECT track_number, track_count FROM track_releases WHERE track_id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let mut failed = std::collections::HashMap::new();
+    let n = s
+        .look_up_places(&mut failed, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(n, 2);
+    assert_eq!(calls.count("browse MPREb_E7NpKw54NIT"), 1);
+    let (number, count) = place(linked);
+    assert_eq!(number, Some(1));
+    assert!(count.is_some_and(|c| c > 1));
+    assert_eq!(place(stranger), (None, count));
+    // Read once: nothing is left to ask for.
+    let n = s
+        .look_up_places(&mut failed, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(n, 0);
+}

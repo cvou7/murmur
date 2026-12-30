@@ -1,5 +1,5 @@
 <script lang="ts">
-  import RowMenu from "./RowMenu.svelte";
+  import RowMenu, { checklists } from "./RowMenu.svelte";
   import { EntityMenus, provideMenus } from "../lib/entitymenu.svelte";
   import { rawOf } from "../lib/plainerror";
   import { restoreScroll, scrollerOf } from "../lib/scrollback";
@@ -13,6 +13,8 @@
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { availableScreens, isOn, panelScreens } from "../lib/modules";
+  import { shownOrder } from "../lib/shownorder";
+  import { hasFile } from "../lib/track";
   import { Library, provideLibrary } from "../lib/library.svelte";
   import { Playlists, providePlaylists } from "../lib/playlists.svelte";
   import { Undo } from "../lib/undo.svelte";
@@ -69,10 +71,8 @@
   import { startMix } from "../lib/discovery.svelte";
   import ResolveScreen from "../screens/Resolve.svelte";
   import { Resolve } from "../lib/resolve.svelte";
-  import LibraryCheck from "../screens/LibraryCheck.svelte";
   import { Duplicates } from "../lib/duplicates.svelte";
   import ImportScreen from "../screens/Import.svelte";
-  import OrganizeScreen from "../screens/Organize.svelte";
   import { Credits, provideCredits } from "../lib/credits.svelte";
   import { Artists, provideArtists } from "../lib/artists.svelte";
   import { get } from "../lib/api";
@@ -93,6 +93,7 @@
   import { Metadata, provideMetadata } from "../lib/metadata.svelte";
   import EditLyrics from "./EditLyrics.svelte";
   import ShareLyrics from "./ShareLyrics.svelte";
+  import LookUpLyrics from "./LookUpLyrics.svelte";
   import TranslationDownload from "./TranslationDownload.svelte";
   import EditTags from "./EditTags.svelte";
   import { TagEditor } from "../lib/tageditor.svelte";
@@ -106,6 +107,7 @@
   import Battle from "../screens/Battle.svelte";
   import { Battles, provideBattles } from "../lib/battle.svelte";
   import { locateTarget, revealPlaying } from "../lib/locate";
+  import { libraryGo } from "../lib/goto";
   import { fitBox, isOut, isCard, piecesIn, stacks, type Box, type CardId, type FloatId, type PieceId } from "../lib/layout";
   import { cardExists } from "../lib/cards";
   import { fitting, grid, type Split } from "../lib/panelgrid";
@@ -119,7 +121,7 @@
   let { view, modules }: { view: View; modules: readonly string[] } = $props();
 
   const screens = $derived(availableScreens(modules));
-  // Resolve metadata shows in the panel only while there's something on it (or it's open).
+  // Clean up shows in the panel only while there's something on it (or it's open).
   const inPanel = $derived(
     panelScreens(modules).filter(
       (s) => s.id !== "resolve" || (credits?.pending.length ?? 0) > 0 || (resolve?.count.songs ?? 0) > 0 || (view.screen === "resolve" && (credits != null || resolve != null)),
@@ -192,7 +194,7 @@
   if (player)
     player.playingFrom = () => {
       const here = view.here();
-      return here && !["battle", "settings", "check", "resolve", "import", "organize"].includes(here.screen) ? here : null;
+      return here && !["battle", "settings", "resolve", "import"].includes(here.screen) ? here : null;
     };
   const downloadsOn = $derived(isOn(modules, "downloads"));
   // svelte-ignore state_referenced_locally
@@ -206,6 +208,8 @@
   };
   undo.onError = (e) => library.say(e);
   library.undo = undo;
+  // svelte-ignore state_referenced_locally
+  library.listsLeftovers = isOn(modules, "library");
   // A playing file can't go to the Recycle Bin (the player has it open), so
   // the player moves on first and gets a moment to let go of it.
   if (player)
@@ -325,6 +329,13 @@
     artists,
     onArtist: (a, name) => (artistLinks ? openArtist(a, name) : undefined),
     onRelease: (k, name) => (searchOn ? openRelease(k, name) : undefined),
+    onPlaylist: (p, at) => (view.setFullScreen(false), view.openPlaylist(p, at)),
+    onLocate: () => void locatePlaying(),
+    libraryGo: (t) => {
+      const go = libraryGo(t, view, artists);
+      const leaving = (open: (() => void) | null) => open && (() => (view.setFullScreen(false), open()));
+      return { artist: leaving(go.artist), album: leaving(go.album) };
+    },
   });
   provideMenus(menus);
   // svelte-ignore state_referenced_locally
@@ -342,8 +353,8 @@
     provideLyrics(lyrics);
     lyrics.undo = undo;
     library.editLyrics = (song) => (lyrics.editing = song);
+    library.lookUpLyrics = (song) => (lyrics.lookingUp = song);
     library.findLyrics = (ids) => void lyrics.findNew(ids);
-    library.dropFileLyrics = (ids) => void lyrics.dropFileLyrics(ids);
   }
   // svelte-ignore state_referenced_locally
   const songCredits = isOn(modules, "song_credits") ? new SongCreditsStore(library, undo) : null;
@@ -463,14 +474,18 @@
 
   /**
    * A playlist or folder double-clicked in the panel plays from its start,
-   * in its own order (a folder: all its songs, each once). With shuffle on
-   * it starts anywhere, as shuffle would.
+   * in the order its page shows: its sort, if one is set (a folder: all its
+   * songs, each once). With shuffle on it starts anywhere, as shuffle would.
    */
-  async function playFromPanel(what: { playlist: number } | { folder: number }) {
+  async function playFromPanel(what: { playlist: number } | { folder: number } | { auto: number }) {
+    if ("auto" in what) return playAuto(what.auto);
     if (!player || !playlists) return;
     const wanted = player.picking();
     try {
-      const ids = await playlists.playable(what);
+      const entries = await playlists.playableEntries(what);
+      const sort = view.sortOf("playlist" in what ? `playlist:${what.playlist}` : `folder:${what.folder}`);
+      const ordered = await shownOrder(entries, sort, { player, ratings, artists, library }, (e) => e.track, (e) => e.added);
+      const ids = ordered.map((e) => e.track.id);
       if (!ids.length || !wanted()) return;
       const start = player.view?.shuffle ? Math.floor(Math.random() * ids.length) : 0;
       // Played from the panel: the list itself is where it's from.
@@ -479,6 +494,22 @@
           ? { screen: "playlist", playlist: { id: what.playlist, name: playlists.list.find((p) => p.id === what.playlist)?.name ?? null } }
           : { screen: "folder", folder: { id: what.folder, name: playlists.folders.find((f) => f.id === what.folder)?.name ?? null } };
       await player.playTracks(ids, start, from);
+    } catch (e) {
+      library.say(e);
+    }
+  }
+
+  /** The same for an auto playlist. */
+  async function playAuto(id: number) {
+    if (!player) return;
+    const wanted = player.picking();
+    try {
+      const { tracks } = await get<{ tracks: Track[] }>(`/api/autoplaylists/${id}`);
+      const sorted = await shownOrder(tracks, view.sortOf(`auto:${id}`), { player, ratings, artists, library }, (t) => t, (t) => t.added_at);
+      const ids = sorted.filter((t) => (hasFile(t) || t.source_url != null) && !library.isGone(t)).map((t) => t.id);
+      if (!ids.length || !wanted()) return;
+      const start = player.view?.shuffle ? Math.floor(Math.random() * ids.length) : 0;
+      await player.playTracks(ids, start, { screen: "autoplaylist", auto: { id, name: autos?.list.find((a) => a.id === id)?.name ?? null } });
     } catch (e) {
       library.say(e);
     }
@@ -1070,7 +1101,7 @@
     <div class="react-edge" aria-hidden="true"></div>
   {/if}
   {#if player && view.fullScreen}
-    <FullScreen {player} onClose={() => view.setFullScreen(false)} onArtist={artistLinks ? openArtist : undefined} onTitle={titleLinks ? openSong : undefined} onRelease={searchOn ? openRelease : undefined} queueOpen={view.queueOpen} onCloseQueue={() => view.toggleQueue()} onIdle={(idle) => (fullIdle = idle)} idleFade={view.idleFade} onIdleFade={(on) => view.setIdleFade(on)} />
+    <FullScreen {player} onClose={() => view.setFullScreen(false)} onArtist={artistLinks ? openArtist : undefined} onTitle={titleLinks ? openSong : undefined} onRelease={searchOn ? openRelease : undefined} onLocate={locatePlaying} queueOpen={view.queueOpen} onCloseQueue={() => view.toggleQueue()} onIdle={(idle) => (fullIdle = idle)} idleFade={view.idleFade} onIdleFade={(on) => view.setIdleFade(on)} />
   {:else}
   <TopBar
     canBack={view.canBack}
@@ -1128,7 +1159,7 @@
             }
           : undefined}
         onToggleFolder={(id, open) => view.setFolderOpen(id, open)}
-        onPlay={player && playlists ? playFromPanel : undefined}
+        onPlay={player ? playFromPanel : undefined}
         activeSite={view.screen === "webplaylist" && view.page ? siteKey(view.page.site as "youtube" | "soundcloud", view.page.id) : null}
         onOpenSite={sitesOn ? (p) => openFrom(as, () => view.openWebPlaylist({ site: p.site, id: p.site_id, name: p.title })) : undefined}
         onPlaySite={sitesOn && player ? (p) => void playSite(p) : undefined}
@@ -1235,7 +1266,7 @@
       {#if editing}
         <LayoutEditor playerOn={player != null} />
       {:else if player && view.miniFull}
-        <FullScreen mini {player} onClose={() => view.setMiniFull(false)} onArtist={artistLinks ? openArtist : undefined} onTitle={titleLinks ? openSong : undefined} onRelease={searchOn ? openRelease : undefined} />
+        <FullScreen mini {player} onLocate={locatePlaying} onClose={() => view.setMiniFull(false)} onArtist={artistLinks ? openArtist : undefined} onTitle={titleLinks ? openSong : undefined} onRelease={searchOn ? openRelease : undefined} />
       {:else if !screens.some((s) => s.id === view.screen)}
         <!-- A screen whose module is off is never drawn, not even for a moment. -->
       {:else if view.screen === "songs"}
@@ -1270,17 +1301,11 @@
         <HistoryScreen {view} {searchOn} />
       {:else if view.screen === "stats"}
         <StatsScreen {view} {searchOn} artistsOn={artists != null} />
-      {:else if view.screen === "resolve" && (credits || resolve || duplicates)}
-        <ResolveScreen {view} {credits} {resolve} {duplicates} {player} {ratings} {playlists} />
+      {:else if view.screen === "resolve" && (credits || resolve || duplicates || isOn(modules, "library"))}
+        <ResolveScreen {view} filesOn={isOn(modules, "library")} {credits} {resolve} {duplicates} {player} {ratings} {playlists} />
       {:else if view.screen === "battle" && battles}
         {#key view.battle?.id}
           <Battle {view} {battles} fallback={leaveBattle} />
-        {/key}
-      {:else if view.screen === "check"}
-        <LibraryCheck />
-      {:else if view.screen === "organize"}
-        {#key view.organizeSongs}
-          <OrganizeScreen {view} />
         {/key}
       {:else if view.screen === "import"}
         <ImportScreen
@@ -1289,7 +1314,7 @@
           sources={[...(linkImportOn ? ["link" as const] : []), ...(isOn(modules, "playlists") ? ["murmur" as const] : []), ...(isOn(modules, "musicbee") ? ["musicbee" as const] : []), ...(isOn(modules, "lastfm") ? ["lastfm" as const] : []), ...(isOn(modules, "listenbrainz") ? ["listenbrainz" as const] : [])]}
         />
       {:else if view.screen === "settings"}
-        <Settings {view} playbackOn={player != null} searchOn={isOn(modules, "search")} libraryOn={isOn(modules, "library")} organizeOn={isOn(modules, "organize")} musicbeeOn={isOn(modules, "musicbee")} lastfmOn={isOn(modules, "lastfm")} listenbrainzOn={isOn(modules, "listenbrainz")} lyricsOn={isOn(modules, "lyrics")} songCreditsOn={songCredits != null} discordOn={isOn(modules, "discord")} extensionOn={isOn(modules, "extension")} subsonicOn={isOn(modules, "subsonic")} backupOn={isOn(modules, "backup")} reactOn={isOn(modules, "react") && player != null} duplicatesOn={duplicates != null} onLayout={layoutOn ? () => layout.start() : undefined} />
+        <Settings {view} playbackOn={player != null} searchOn={isOn(modules, "search")} libraryOn={isOn(modules, "library")} organizeOn={isOn(modules, "organize")} lastfmOn={isOn(modules, "lastfm")} listenbrainzOn={isOn(modules, "listenbrainz")} lyricsOn={isOn(modules, "lyrics")} songCreditsOn={songCredits != null} discordOn={isOn(modules, "discord")} extensionOn={isOn(modules, "extension")} subsonicOn={isOn(modules, "subsonic")} backupOn={isOn(modules, "backup")} reactOn={isOn(modules, "react") && player != null} duplicatesOn={duplicates != null} onLayout={layoutOn ? () => layout.start() : undefined} />
       {/if}
     </main>
     {/if}
@@ -1417,9 +1442,7 @@
       wideWaveform={view.wideWaveform}
       onToggleWaveform={() => view.setWideWaveform(!view.wideWaveform)}
       onArtist={artistLinks ? openArtist : undefined}
-      onRelease={searchOn ? openRelease : undefined}
       onTitle={titleLinks ? openSong : undefined}
-      onLocate={locatePlaying}
     />
     </div>
   {/if}
@@ -1506,6 +1529,11 @@
     <EditLyrics {lyrics} {player} song={lyrics.editing} />
   {/key}
 {/if}
+{#if lyrics?.lookingUp}
+  {#key lyrics.lookingUp}
+    <LookUpLyrics {lyrics} song={lyrics.lookingUp} />
+  {/key}
+{/if}
 {#if lyrics?.sharing}
   {#key lyrics.sharing}
     <ShareLyrics {lyrics} song={lyrics.sharing} />
@@ -1552,7 +1580,7 @@
 {/if}
 {#if highlights?.marking}
   <Toast {below} text="Drag to mark a part, or pull an end" stay onDone={() => highlights.stopMarking()} action={{ label: "Done", run: () => highlights.stopMarking() }} />
-{:else if undo.toast}
+{:else if undo.toast && !checklists.open}
   {#key undo.toast.id}
     <Toast {below} text={undo.toast.text} onDone={() => undo.dismiss()} action={{ label: "Undo", run: () => void undo.undo() }} />
   {/key}

@@ -41,6 +41,8 @@ pub struct FileInfo {
     pub year: Option<i32>,
     /// The date tag as precisely as it says: "2021", "2021-05" or "2021-05-03".
     pub released: Option<String>,
+    /// How many songs the tags say the release has.
+    pub track_total: Option<u32>,
 }
 
 fn open(path: &Path) -> Result<lofty::file::TaggedFile, String> {
@@ -164,6 +166,7 @@ pub fn read(path: &Path) -> Result<FileInfo, String> {
         disc_total: tag.and_then(|t| t.disk_total()).filter(|n| *n > 0),
         year: tag.and_then(year_of),
         released: tag.and_then(released_of),
+        track_total: tag.and_then(|t| t.track_total()).filter(|n| *n > 0),
     })
 }
 

@@ -177,7 +177,7 @@ describe("playlists module gating", () => {
 
   it("lists playlists in the library panel when it's on", async () => {
     render(Shell, { view: new View(), modules: ["playlists"] });
-    expect(await screen.findByRole("button", { name: /Gym/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Gym/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "New playlist or folder" })).toBeTruthy();
   });
 });
@@ -187,12 +187,15 @@ describe("adding to a playlist", () => {
     render(Shell, { view: onSearch(), modules: ["search", "downloads", "playlists"] });
     await openRowMenu();
     await fireEvent.click(await screen.findByRole("menuitem", { name: /Add to playlist/ }));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Gym" }));
+    await fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Gym" }));
     expect(await screen.findByText("Download this song locally so it can never be lost?")).toBeTruthy();
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith("/api/playlists/3/tracks"))?.body).toEqual({ track_ids: [5] }),
     );
     expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/api/tracks")).length).toBe(1);
+    // The note waits for the boxes to be put away, so it never covers them.
+    expect(screen.queryByText("Added to Gym")).toBeNull();
+    await fireEvent.keyDown(window, { key: "Escape" });
     expect(await screen.findByText("Added to Gym")).toBeTruthy();
   });
 
@@ -201,7 +204,7 @@ describe("adding to a playlist", () => {
     render(Shell, { view: onSearch(), modules: ["search", "downloads", "playlists"] });
     await openRowMenu();
     await fireEvent.click(await screen.findByRole("menuitem", { name: /Add to playlist/ }));
-    await fireEvent.click(screen.getByRole("menuitem", { name: "Gym" }));
+    await fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Gym" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/playlists/3/tracks"))).toBe(true));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -228,7 +231,7 @@ describe("dragging songs onto a playlist", () => {
     expect(row.getAttribute("draggable")).toBe("true");
     const dt = fakeTransfer();
     await fireEvent.dragStart(row, { dataTransfer: dt });
-    const target = screen.getByRole("button", { name: /Gym/ });
+    const target = screen.getByRole("button", { name: /^Gym/ });
     await fireEvent.dragOver(target, { dataTransfer: dt });
     await fireEvent.drop(target, { dataTransfer: dt });
     await waitFor(() =>
@@ -242,7 +245,7 @@ describe("dragging songs onto a playlist", () => {
     const row = (await screen.findByText(RESULT.title)).closest("li")!;
     const dt = fakeTransfer();
     await fireEvent.dragStart(row, { dataTransfer: dt });
-    const target = screen.getByRole("button", { name: /Gym/ });
+    const target = screen.getByRole("button", { name: /^Gym/ });
     await fireEvent.dragOver(target, { dataTransfer: dt });
     await fireEvent.drop(target, { dataTransfer: dt });
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/playlists/3/tracks"))).toBe(true));
@@ -367,7 +370,7 @@ describe("which playlists a song is in", () => {
 describe("playlist screen", () => {
   it("opens from the panel and shows its songs", async () => {
     render(Shell, { view: new View(), modules: ["playlists", "downloads"] });
-    await fireEvent.click(await screen.findByRole("button", { name: /Gym/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: /^Gym/ }));
     expect(await screen.findByRole("heading", { name: "Gym" })).toBeTruthy();
     expect(await screen.findByText(RESULT.title)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download 1 song" })).toBeTruthy();
@@ -448,7 +451,7 @@ describe("folders", () => {
   it("makes a folder from +, opens it, and remembers it open", async () => {
     const v = new View();
     render(Shell, { view: v, modules: ["playlists"] });
-    await screen.findByRole("button", { name: /Gym/ });
+    await screen.findByRole("button", { name: /^Gym/ });
     await fireEvent.click(screen.getByRole("button", { name: "New playlist or folder" }));
     await fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/playlists/folders"))).toBe(true));
@@ -459,12 +462,25 @@ describe("folders", () => {
     expect(await screen.findByText(/This folder is empty/)).toBeTruthy();
   });
 
+  it("makes a playlist inside the folder from its page, and opens it", async () => {
+    folders = [{ id: 1, name: "Workout", created_at: "" }];
+    const v = new View();
+    v.openFolder({ id: 1, name: "Workout" });
+    render(Shell, { view: v, modules: ["playlists"] });
+    await fireEvent.click(await screen.findByRole("button", { name: "More for Workout" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "New playlist" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/folder"))).toBe(true));
+    expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/folder"))?.body).toEqual({ folder_id: 1 });
+    await waitFor(() => expect(v.screen).toBe("playlist"));
+    expect(v.openFolders).toEqual([1]);
+  });
+
   it("files a playlist dragged onto a folder, and plays the folder", async () => {
     folders = [{ id: 1, name: "Workout", created_at: "" }];
     const v = new View();
     v.setFolderOpen(1, true);
     render(Shell, { view: v, modules: ["playlists", "playback"] });
-    const gym = await screen.findByRole("button", { name: /Gym/ });
+    const gym = await screen.findByRole("button", { name: /^Gym/ });
     const dt = fakeTransfer();
     await fireEvent.dragStart(gym, { dataTransfer: dt });
     const target = screen.getByRole("button", { name: /^Workout/ });
@@ -475,7 +491,7 @@ describe("folders", () => {
     );
     expect(await screen.findByText("Moved Gym to Workout")).toBeTruthy();
     // Now inside the open folder.
-    expect(within(screen.getByRole("list", { name: "In Workout" })).getByRole("button", { name: /Gym/ })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "In Workout" })).getByRole("button", { name: /^Gym/ })).toBeTruthy();
 
     // The folder's page lists the songs of its playlists, not the playlists.
     await fireEvent.click(target);

@@ -1,30 +1,31 @@
 <script lang="ts">
-  // Organize files: moves and renames library files into one
+  // Organizing, in Settings > Library: moves and renames library files into one
   // layout. Nothing moves until the user has seen every move and pressed
   // Move; each run can be undone from History, even after a restart.
-  import Said from "../components/Said.svelte";
+  import Said from "./Said.svelte";
   import { formatDateTime } from "../lib/dates";
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { isTauri } from "@tauri-apps/api/core";
   import { get, post, put } from "../lib/api";
   import { useLibrary } from "../lib/library.svelte";
   import { relative, runSummary, scopeLabel, type Plan, type Run, type Scope, type Status } from "../lib/organize";
   import type { View } from "../lib/view.svelte";
-  import Loading from "../components/Loading.svelte";
-  import Switch from "../components/Switch.svelte";
-  import ConfirmDialog from "../components/ConfirmDialog.svelte";
-  import RowMenu, { divider, type MenuEntry } from "../components/RowMenu.svelte";
+  import Loading from "./Loading.svelte";
+  import Switch from "./Switch.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
+  import RowMenu, { divider, type MenuEntry } from "./RowMenu.svelte";
 
   let { view }: { view: View } = $props();
   const library = useLibrary();
 
-  /** Rows drawn before "Show all". */
-  const FIRST = 300;
+  /** Rows drawn before "Show all": the rest of Settings stays within reach. */
+  const FIRST = 8;
+  /** Time for the parts above to fill in before scrolling to this one. */
+  const SETTLE_MS = 150;
 
   let status = $state<Status | null>(null);
   let error = $state<string | null>(null);
-  // svelte-ignore state_referenced_locally
-  let scope = $state<Scope>(view.organizeSongs?.length ? { kind: "songs", ids: [...view.organizeSongs] } : { kind: "library" });
+  let scope = $state<Scope>({ kind: "library" });
   let pattern = $state("");
   let custom = $state(false);
   let example = $state<{ album: string; single: string } | null>(null);
@@ -57,15 +58,32 @@
         custom = !status.presets.some((p) => p.pattern === pattern);
         removeEmpty = status.remove_empty;
       }
-      auto = status.auto_downloads;
+      auto = status.auto;
       error = null;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
   }
 
+  let section = $state<HTMLElement>();
+  let showHistory = $state(false);
+
+  let loaded: Promise<void> = Promise.resolve();
   onMount(() => {
-    void load();
+    loaded = load();
+  });
+
+  // Asked for from a song's menu or the command palette: start over with those
+  // songs (or the whole library), and bring this part into view.
+  $effect(() => {
+    if (!view.showOrganize) return;
+    untrack(() => {
+      view.showOrganize = false;
+      const ids = view.organizeSongs;
+      setScope(ids?.length ? { kind: "songs", ids: [...ids] } : { kind: "library" });
+      // Once this part has its height: before that there's nothing to scroll to.
+      void loaded.then(tick).then(() => setTimeout(() => section?.scrollIntoView?.({ block: "start" }), SETTLE_MS));
+    });
   });
 
   // The pattern, checked as it's typed, with where two songs would go.
@@ -78,8 +96,8 @@
       try {
         example = await get<{ album: string; single: string }>(`/api/organize/example?pattern=${encodeURIComponent(p)}`);
         patternError = null;
-        // New downloads follow the layout on screen.
-        if (auto) void put("/api/organize/settings", { auto_downloads: true, pattern: p }).catch(() => {});
+        // Songs that move on their own follow the layout on screen.
+        if (auto) void put("/api/organize/settings", { auto: true, pattern: p }).catch(() => {});
       } catch (e) {
         example = null;
         patternError = e instanceof Error ? e.message : String(e);
@@ -193,8 +211,8 @@
   async function setAuto(on: boolean) {
     autoError = null;
     try {
-      const r = await put<{ auto_downloads: boolean }>("/api/organize/settings", { auto_downloads: on, pattern });
-      auto = r.auto_downloads;
+      const r = await put<{ auto: boolean }>("/api/organize/settings", { auto: on, pattern });
+      auto = r.auto;
     } catch (e) {
       auto = !on;
       autoError = e instanceof Error ? e.message : String(e);
@@ -219,35 +237,36 @@
 
 </script>
 
-<div class="scroll" data-scroll>
-  <section class="organize">
-    <header>
-      <h1>Organize files</h1>
-      <p class="lede">
-        Moves and renames your music files into one layout, inside the library folder each one is in. You see every move first, nothing is ever overwritten, and each run can be undone.
-      </p>
-    </header>
-
+<section aria-labelledby="organize-heading" bind:this={section}>
+  <h3 id="organize-heading">Organizing</h3>
+  <p class="hint">Moves and renames your music files into one layout, inside the library folder each one is in. You see every move first, nothing is ever overwritten, and each run can be undone.</p>
     {#if !status && !error}
       <Loading label="Loading" />
     {:else if status}
-      <div class="setup">
+      <div class="toggle-row">
+        <Switch checked={auto} onchange={(on) => void setAuto(on)}>
+          <span class="label">Organize files automatically</span>
+          <span class="detail">New downloads move into the layout below a couple of minutes after they finish. When you change a song's artist, album or title, its file moves to match. Songs that need review or would clash stay where they are and are listed in History, and every move can be undone there.</span>
+        </Switch>
+        {#if autoError}<p class="error" role="alert"><Said text={autoError} /></p>{/if}
+      </div>
+      <div class="setup" data-words="move rename folders">
         <div class="field">
-          <span class="label">What</span>
+          <span class="name">What</span>
           <button class="pick" aria-haspopup="menu" onclick={(e) => openAt(e, scopeItems)} disabled={running || previewing}>
             <span class="current">{scopeLabel(scope, status.folders)}</span>
             <span class="chev" aria-hidden="true">⌄</span>
           </button>
         </div>
         <div class="field">
-          <span class="label">Layout</span>
+          <span class="name">Layout</span>
           <button class="pick" aria-haspopup="menu" onclick={(e) => openAt(e, patternItems)} disabled={running || previewing}>
             <span class="current">{custom ? "Your own pattern" : (preset?.label ?? pattern)}</span>
             <span class="chev" aria-hidden="true">⌄</span>
           </button>
         </div>
         {#if custom}
-          <div class="field own">
+          <div class="own">
             <input
               type="text"
               spellcheck="false"
@@ -262,22 +281,15 @@
           <p class="error" role="alert"><Said text={patternError} /></p>
         {:else if example}
           <p class="example">
-            <span class="detail">An album song</span> <span class="path">{example.album}</span><br />
-            <span class="detail">A single</span> <span class="path">{example.single}</span>
+            <span class="detail">An album song <span class="path">{example.album}</span></span>
+            <span class="detail">A single <span class="path">{example.single}</span></span>
           </p>
         {/if}
         <p class="hint">
-          The artist folder uses the album artist, else the song's first artist. Songs with no album, or whose album is just the song itself, go to Singles.
+          The artist folder follows the artist you see in Murmur. An album by several artists stays together under its album artist. Songs with no album, or whose album is just the song itself, go to Singles.
         </p>
-        <div class="auto">
-          <Switch checked={auto} onchange={(on) => void setAuto(on)}>
-            <span class="label-text">Organize new downloads automatically</span>
-            <span class="detail">Songs you download from now on move into this layout a couple of minutes after they finish. Songs that need review or would clash stay where they are and are listed in History, and every move can be undone there.</span>
-          </Switch>
-          {#if autoError}<p class="error" role="alert"><Said text={autoError} /></p>{/if}
-        </div>
         <div class="actions">
-          <button class="primary" onclick={preview} disabled={previewing || running || !!patternError || !pattern}>Preview</button>
+          <button class="ghost" onclick={preview} disabled={previewing || running || !!patternError || !pattern}>Organize now</button>
           {#if previewing}<Loading label="Working out the moves" />{/if}
         </div>
       </div>
@@ -315,7 +327,7 @@
 
         {#if moves.length}
           <div class="group">
-            <h2>To move <span class="count tabular">{moves.length.toLocaleString()}</span></h2>
+            <h4>To move <span class="count tabular">{moves.length.toLocaleString()}</span></h4>
             <ul>
               {#each showAll ? moves : moves.slice(0, FIRST) as m (m.track_id)}
                 <li class="move" class:out={left[m.track_id]}>
@@ -343,7 +355,7 @@
 
         {#if stays.length}
           <div class="group">
-            <h2>Stay where they are <span class="count tabular">{stays.length.toLocaleString()}</span></h2>
+            <h4>Stay where they are <span class="count tabular">{stays.length.toLocaleString()}</span></h4>
             <p class="lede">Murmur never guesses or overwrites, so these aren't moved.</p>
             <ul>
               {#each showAllLeft ? stays : stays.slice(0, FIRST) as s (s.track_id)}
@@ -367,7 +379,8 @@
 
       {#if status.runs.length}
         <div class="group">
-          <h2>History</h2>
+          <button class="text-button" aria-expanded={showHistory} onclick={() => (showHistory = !showHistory)}>{showHistory ? "Hide history" : "History"}</button>
+          {#if showHistory}
           <ul>
             {#each status.runs as r (r.id)}
               <li class="run">
@@ -384,12 +397,12 @@
               </li>
             {/each}
           </ul>
+          {/if}
         </div>
       {/if}
     {/if}
     {#if error}<p class="error" role="alert"><Said text={error} /></p>{/if}
-  </section>
-</div>
+</section>
 
 {#if menu}
   <RowMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
@@ -406,156 +419,47 @@
 {/if}
 
 <style>
-  /* The content area doesn't scroll itself: each screen does. */
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .organize {
-    padding: var(--space-6);
-    max-width: var(--about-width);
-  }
-  h1 {
-    margin: 0;
-    font-size: var(--font-size-xxl);
-    font-weight: var(--font-weight-heavy);
-    line-height: var(--line-height-tight);
-  }
-  h2 {
-    margin: 0;
-    font-size: var(--font-size-lg);
-    font-weight: var(--font-weight-bold);
-  }
-  .lede,
-  .hint {
-    margin: var(--space-1) 0 0;
-    color: var(--color-text-tertiary);
-    font-size: var(--font-size-sm);
-  }
+  /* The page's look is settings.css; this is what only organizing has. */
   .setup {
-    margin-top: var(--space-6);
+    margin-top: var(--space-4);
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: var(--space-3);
   }
   .field {
     display: flex;
     align-items: center;
     gap: var(--space-4);
+    max-width: 100%;
   }
-  .field.own {
+  .own {
+    align-self: stretch;
+    display: flex;
     flex-direction: column;
-    align-items: stretch;
     gap: var(--space-1);
   }
-  .label {
+  .name {
     min-width: var(--space-8);
     flex: none;
     color: var(--color-text-secondary);
     font-size: var(--font-size-sm);
   }
-  .detail {
-    color: var(--color-text-tertiary);
-    font-size: var(--font-size-sm);
-  }
-  .pick {
-    max-width: 100%;
-    min-width: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-3);
-    height: var(--button-height);
-    padding: 0 var(--space-5);
-    border: var(--border-width) solid var(--color-border-strong);
-    border-radius: var(--radius-pill);
-    background: transparent;
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-medium);
-  }
-  .pick:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
-  .current {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .chev {
-    color: var(--color-text-tertiary);
-  }
-  input {
-    height: var(--button-height);
-    padding: 0 var(--space-4);
-    border: var(--border-width) solid var(--color-border-strong);
-    border-radius: var(--radius-md);
-    background: var(--color-surface);
-    color: var(--color-text);
-    font: inherit;
-    font-size: var(--font-size-sm);
-  }
+  .setup .hint,
   .example {
     margin: 0;
-    line-height: 1.7;
   }
-  .auto {
-    margin-top: var(--space-3);
-  }
-  .auto .detail {
-    display: block;
-  }
-  .label-text {
-    display: block;
-    color: var(--color-text);
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    margin-top: var(--space-2);
-  }
-  .primary,
-  .ghost {
-    flex: none;
-    height: var(--button-height);
-    padding: 0 var(--space-5);
-    border-radius: var(--radius-pill);
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-medium);
-  }
-  .primary {
-    border: none;
-    background: var(--color-primary-bg);
-    color: var(--color-primary-text);
-  }
-  .primary:hover:not(:disabled) {
-    background: var(--color-primary-bg-hover);
-  }
-  .ghost {
-    border: var(--border-width) solid var(--color-border-strong);
-    background: transparent;
-  }
-  .ghost:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
-  .text-button {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--color-text-secondary);
-    font: inherit;
-    font-size: var(--font-size-sm);
-    cursor: pointer;
-  }
-  .text-button:hover:not(:disabled) {
-    color: var(--color-text);
+  h4 {
+    margin: 0;
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-bold);
   }
   .more {
     margin-top: var(--space-3);
   }
   .result,
   .summary {
-    margin-top: var(--space-6);
+    margin-top: var(--space-5);
     padding: var(--space-4) var(--space-5);
     border: var(--border-width) solid var(--color-border);
     border-radius: var(--radius-lg);
@@ -574,7 +478,7 @@
     overflow-wrap: anywhere;
   }
   .group {
-    margin-top: var(--space-7);
+    margin-top: var(--space-6);
   }
   .count {
     margin-left: var(--space-2);
@@ -623,9 +527,5 @@
   }
   .reason {
     color: var(--color-text-secondary);
-  }
-  .error {
-    color: var(--color-warning);
-    font-size: var(--font-size-sm);
   }
 </style>

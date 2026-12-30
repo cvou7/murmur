@@ -5,10 +5,9 @@
   // The player bar across the bottom: what's playing, the
   // controls, the waveform seek bar, volume, and the queue and now-playing
   // toggles. Only drawn when the playback module is on.
-  import { copyLinkItem, openItem } from "../lib/open";
-  import { ApiError, post } from "../lib/api";
+  import { useMenus } from "../lib/entitymenu.svelte";
   import { itemCover, type Player } from "../lib/player.svelte";
-  import type { QueueItem, SubmitResult } from "../lib/types";
+  import type { QueueItem } from "../lib/types";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import VolumeSlider from "./VolumeSlider.svelte";
@@ -19,8 +18,6 @@
   import ArtistLine from "./ArtistLine.svelte";
   import { usePlaylists } from "../lib/playlists.svelte";
   import { endSongDrag, selectText, startItemDrag } from "../lib/drag.svelte";
-  import { addQueueItem, playlistItems, queueIds } from "../lib/songmenu";
-  import RowMenu, { divider, isDivider, type MenuEntry } from "./RowMenu.svelte";
   import type { ArtistKey } from "../lib/types";
   import { get } from "../lib/api";
   import { useLibrary } from "../lib/library.svelte";
@@ -29,11 +26,9 @@
   import { useDiscordPresence } from "../lib/discordpresence.svelte";
   import type { Track } from "../lib/types";
   import RatingBox from "./RatingBox.svelte";
-  import { useLater } from "../lib/later.svelte";
   import { useLayout } from "../lib/layout.svelte";
   import type { PieceId, ZoneId } from "../lib/layout";
   import LayoutPiece from "./LayoutPiece.svelte";
-  import type { Release } from "../lib/types";
 
   let {
     player,
@@ -47,9 +42,7 @@
     bassStrip = false,
     onToggleBass,
     onArtist,
-    onRelease,
     onTitle,
-    onLocate,
     onSound,
     onSoundPopup,
     fullScreen = false,
@@ -71,13 +64,10 @@
     /** The bass visualizer's strip is showing. */
     bassStrip?: boolean;
     onToggleBass?: () => void;
-    /** Open artist and release pages; absent when search is off. */
+    /** Opens artist pages; absent when search is off. */
     onArtist?: (a: ArtistKey, name: string | null) => void;
-    onRelease?: (k: ArtistKey, title: string | null) => void;
     /** The playing song's title opens its album, or its own page (any song kind). */
     onTitle?: (item: QueueItem) => void;
-    /** "Locate playing song": back to the list it plays from. */
-    onLocate?: () => void;
     /** Opens the sound settings; absent with the Sound module off. */
     onSound?: () => void;
     /** The Sound popup opened or closed (full screen holds still while it's up). */
@@ -89,7 +79,6 @@
   const sound = useSound();
   /** What the Sound popup opened from, while it's up. */
   let soundFrom = $state<HTMLElement | null>(null);
-  let moreButton: HTMLElement | null = null;
   $effect(() => onSoundPopup?.(!!soundFrom));
   function toggleSound(from: HTMLElement | null) {
     soundFrom = soundFrom ? null : from;
@@ -159,12 +148,6 @@
     }
     if (id != null) await ratings.set([id], value);
   }
-  // Save for later: the playing song, or its album, can
-  // be saved from wherever the user is, through the More menu or a
-  // right-click on the song. A library song is saved by its link on the site
-  // (also used for Open on site); a song only on disk has none. Null when the
-  // listen-later module is off.
-  const later = useLater();
   const playlists = usePlaylists();
   /** What the Discord button says: on, off, or on but this song is kept off by a list. */
   const discordTip = $derived.by(() => {
@@ -180,153 +163,32 @@
           : `it's in ${h.ref}, a folder under Don't show on Discord`;
     return `This song isn't shown on Discord: ${why}. The switch is on for other songs; click to turn it off`;
   });
-  let trackUrl = $state<{ id: number; url: string | null } | null>(null);
+  // The song's other actions live in one menu, the same one Now Playing and
+  // the full views open (lib/entitymenu). Null outside the shell.
+  const menus = useMenus();
+  let moreButton: HTMLElement | null = null;
+  let bar: HTMLElement | undefined = $state();
+  // With its button hidden (Edit layout), the Sound popup opens from the menu.
   $effect(() => {
-    const c = cur;
-    if (c?.kind !== "track") return;
-    const id = c.track_id;
-    get<Track>(`/api/tracks/${id}`)
-      .then((t) => (trackUrl = { id, url: t.source_url }))
-      .catch(() => (trackUrl = { id, url: null }));
-  });
-  const songUrl = $derived(
-    cur?.kind === "stream" ? cur.url : cur?.kind === "track" && trackUrl?.id === cur.track_id ? trackUrl.url : null,
-  );
-  const savedSong = $derived(later && songUrl ? later.song({ url: songUrl, source_id: "" }) : null);
-
-  function toggleSong() {
-    const c = cur;
-    if (!later || !c || !songUrl) return;
-    if (savedSong) void later.remove(savedSong.id);
-    else if (c.title)
-      void later.saveSong({
-        url: songUrl,
-        source_id: "",
-        title: c.title,
-        artist: c.artist,
-        album: null,
-        duration: c.duration,
-        cover_url: c.cover_url,
-        artist_page: c.pages?.artist ?? null,
-        release_page: c.pages?.release ?? null,
-      });
-  }
-
-  // The album is saved with its page's own title and art, read when asked.
-  async function saveAlbum(k: { site: Release["site"]; id: string }) {
-    if (!later) return;
-    try {
-      const r = await get<Release>(`/api/search/release?site=${k.site}&id=${encodeURIComponent(k.id)}`);
-      await later.savePage({
-        kind: "release",
-        site: r.site,
-        id: r.id,
-        title: r.title,
-        artist: r.artist,
-        cover_url: r.cover_url,
-        release_kind: r.kind,
-        year: r.year,
-        artist_page: r.artist_page,
-      });
-    } catch (e) {
-      player.say(e instanceof ApiError ? e.message : String(e));
-    }
-  }
-
-  // Saving for later leads the More menu; a right-click on the song opens the
-  // same menu.
-  const laterItems = $derived.by((): MenuEntry[] => {
-    const c = cur;
-    if (!later || !c) return [];
-    const items: MenuEntry[] = [];
-    if (songUrl)
-      items.push(
-        savedSong
-          ? { label: "Remove song from listen later", run: toggleSong }
-          : { label: "Save song for later", run: toggleSong },
-      );
-    const release = c.pages?.release;
-    if (release) {
-      const saved = later.page("release", release);
-      items.push(
-        saved
-          ? { label: "Remove album from listen later", run: () => void later.remove(saved.id) }
-          : { label: "Save album for later", run: () => void saveAlbum(release) },
-      );
-    }
-    return items;
+    if (!menus) return;
+    menus.sound = sound && layout.isHidden("bar.sound") ? () => (soundFrom = moreButton ?? bar ?? null) : null;
+    return () => (menus.sound = null);
   });
 
+  /** Anywhere on the bar that isn't a control, the song's title and artist included. */
   function openContext(e: MouseEvent) {
-    if (!cur) return;
-    if (!moreItems.some((i) => !isDivider(i))) return;
-    e.preventDefault();
-    moreButton = e.currentTarget as HTMLElement;
-    menu = { x: e.clientX, y: e.clientY };
+    // The waveform's own menu (highlights) comes first.
+    if (!cur || e.defaultPrevented || layout.editing) return;
+    const on = e.target as Element;
+    if (!on.closest(".text") && on.closest('button, input, select, a, [role="slider"]')) return;
+    void menus?.playing(e, cur);
   }
-
-  let downloading = $state(false);
-
-  async function download() {
-    if (cur?.kind !== "stream" || downloading) return;
-    downloading = true;
-    try {
-      const r = await post<SubmitResult>("/api/downloads", { url: cur.url });
-      player.say(
-        r.result === "already_downloaded"
-          ? "Already in your library."
-          : r.result === "already_queued"
-            ? "Already downloading."
-            : "Downloading. It'll be in your library when it's done.",
-      );
-    } catch (e) {
-      player.say(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      downloading = false;
-    }
-  }
-
-  // The song's other actions live in one "More" menu, so the bar stays calm
-  // as modules add their own (lyrics, ratings and the rest).
-  // Grouped the way a song row's menu is.
-  // The menu reads the items live, so it fills in as the song's link arrives.
-  let menu = $state<{ x: number; y: number } | null>(null);
-  const moreItems = $derived.by((): MenuEntry[] => {
-    const c = cur;
-    if (!c) return [];
-    const items: MenuEntry[] = [];
-    // Add to playlist (it used to be its own "+" here): every song can go
-    // in one, so the menu is always there with the playlists module on.
-    if (playlists && (c.kind === "track" || c.title))
-      items.push({ label: "Add to playlist", items: playlistItems(playlists, (p) => addQueueItem(playlists, c, p), queueIds(c)) });
-    items.push(...laterItems, divider);
-    if (c.kind === "stream" && downloadsOn) items.push({ label: "Download", run: download });
-    items.push(divider);
-    if (onLocate) items.push({ label: "Locate playing song", run: onLocate });
-    const artist = c.pages?.artist ?? (c.kind === "track" ? artistPages?.firstPage({ id: c.track_id }) : null);
-    if (onArtist && artist) items.push({ label: "Go to artist", run: () => onArtist(artist, c.artist) });
-    const release = c.pages?.release;
-    if (onRelease && release) items.push({ label: "Go to album", run: () => onRelease(release, null) });
-    items.push(divider);
-    const copy = copyLinkItem(songUrl, (text) => player.say(text));
-    if (copy) items.push(copy);
-    const open = openItem(songUrl, (e) => player.say(String(e)));
-    if (open) items.push(open);
-    items.push(divider);
-    const stopAfter = v?.stop_after ?? false;
-    items.push({ label: "Stop after this song", on: stopAfter, run: () => void player.setStopAfter(!stopAfter) });
-    // With its button hidden (Edit layout), the popup is still reached from here.
-    if (sound && layout.isHidden("bar.sound")) items.push({ label: "Sound…", run: () => (soundFrom = moreButton) });
-    const off: MenuEntry[] = v?.sleep_ends_at ? [{ label: "Sleep timer off", run: () => void player.setSleep(null) }, divider] : [];
-    const times: MenuEntry[] = SLEEP_MINUTES.map((m) => ({ label: `In ${m} minutes`, run: () => void player.setSleep(m) }));
-    items.push({ label: "Sleep timer", items: [...off, ...times] });
-    return items;
-  });
 
   function openMore(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!cur) return;
     moreButton = e.currentTarget as HTMLElement;
-    menu = { x: r.left, y: r.top };
+    const r = moreButton.getBoundingClientRect();
+    void menus?.playingAt({ x: r.left, y: r.top }, cur);
   }
 
   const repeatLabel = $derived(
@@ -343,7 +205,7 @@
       case "bar.rating":
         return !!ratings && (!!cur || editing);
       case "bar.more":
-        return editing || moreItems.some((e) => !isDivider(e));
+        return editing || !!cur;
       case "bar.scrobble":
         return !!scrobbling && scrobbling.connected.length > 0;
       case "bar.discord":
@@ -361,7 +223,6 @@
     }
   }
 
-  const SLEEP_MINUTES = [15, 30, 45, 60, 90];
   // Minutes left on the sleep timer, re-read while it runs.
   let clock = $state(Date.now());
   $effect(() => {
@@ -538,9 +399,10 @@
   {/each}
 {/snippet}
 
-<footer class="bar {layout.current.bar}" aria-label="Player">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<footer class="bar {layout.current.bar}" aria-label="Player" bind:this={bar} oncontextmenu={openContext}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="now" data-tour={cur ? "now-song" : undefined} oncontextmenu={openContext}>
+  <div class="now" data-tour={cur ? "now-song" : undefined}>
     {#if cur}
       <!-- The cover and title drag the song onto a playlist, like a row. -->
       <span class="grab" draggable={playlists ? "true" : undefined} ondragstart={(e) => startItemDrag(e, cur)} ondragend={endSongDrag} aria-hidden="true">
@@ -591,10 +453,6 @@
     <div class="group" data-zone="barRight" data-dir="x">{@render pieces("barRight")}</div>
   </div>
 </footer>
-
-{#if menu}
-  <RowMenu x={menu.x} y={menu.y} items={moreItems} onClose={() => (menu = null)} />
-{/if}
 
 {#if sound && soundFrom}
   <SoundPopup

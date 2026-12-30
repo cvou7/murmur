@@ -165,6 +165,20 @@ export class SongCreditsStore {
     this.version++;
   }
 
+  /** The people credited on each library song, to search songs by. Producers
+   *  for now; other roles would join them here. */
+  readonly names = $derived.by(() => {
+    const by = new Map<number, string[]>();
+    for (const p of this.producers) {
+      for (const id of p.tracks) {
+        const had = by.get(id);
+        if (had) had.push(p.name);
+        else by.set(id, [p.name]);
+      }
+    }
+    return by;
+  });
+
   /** The one producer these can be: by their MusicBrainz ID, else by a name
    *  only one producer has. */
   producer(name: string, mbid: string | null = null): Producer | null {

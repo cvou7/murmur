@@ -222,6 +222,41 @@ pub const MIGRATIONS: &[Migration] = &[
         );
     ",
     },
+    Migration {
+        version: 15,
+        name: "songs whose details the user changed",
+        sql: "
+        -- See song_edits.rs. Songs whose details the user changed (or put
+        -- back) since auto-organize last looked.
+        CREATE TABLE song_edits (
+            track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+            at       INTEGER NOT NULL,
+            edits    INTEGER NOT NULL DEFAULT 0,
+            undone   INTEGER NOT NULL DEFAULT 0,
+            tries    INTEGER NOT NULL DEFAULT 0
+        );
+        -- Artists the user gave a song, and the file's album artist that
+        -- they stand above (empty: none).
+        CREATE TABLE artist_picks (
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            line     TEXT NOT NULL,
+            first    TEXT NOT NULL,
+            over     TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (track_id, line)
+        );
+    ",
+    },
+    Migration {
+        version: 16,
+        name: "a song's place on its release",
+        sql: "
+        -- From the release's own track list: the song's number on it (none
+        -- when the list doesn't have the song) and how many songs it has
+        -- (none until the list was read).
+        ALTER TABLE track_releases ADD COLUMN track_number INTEGER;
+        ALTER TABLE track_releases ADD COLUMN track_count INTEGER;
+    ",
+    },
 ];
 
 /// A year that can be right: none before 1900 or after 2200.
@@ -733,6 +768,50 @@ pub fn set_release(
     Ok(())
 }
 
+/// Keeps what a release's track list says about a song on it: its number
+/// (`None`: the list doesn't have it) and how many songs there are.
+pub fn set_release_place(
+    conn: &Connection,
+    track_id: i64,
+    number: Option<u32>,
+    count: usize,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE track_releases SET track_number = ?2, track_count = ?3 WHERE track_id = ?1",
+        params![track_id, number, count as i64],
+    )?;
+    Ok(())
+}
+
+/// A library song known to be on a release whose track list wasn't read.
+pub struct Unplaced {
+    pub track_id: i64,
+    /// `youtube` or `soundcloud`.
+    pub site: String,
+    pub release_id: String,
+    pub title: String,
+    pub link: Option<String>,
+}
+
+pub fn releases_to_place(conn: &Connection) -> rusqlite::Result<Vec<Unplaced>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, r.site, r.release_id, t.title, t.source_url FROM tracks t
+           JOIN track_releases r ON r.track_id = t.id
+          WHERE t.hidden = 0 AND r.release_id IS NOT NULL AND r.track_count IS NULL
+          ORDER BY r.release_id, t.id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Unplaced {
+            track_id: r.get(0)?,
+            site: r.get(1)?,
+            release_id: r.get(2)?,
+            title: r.get(3)?,
+            link: r.get(4)?,
+        })
+    })?;
+    rows.collect()
+}
+
 /// Keeps when a streaming-only song came out, as its site says, unless a
 /// date is already known (the site said when it was added). Songs with a
 /// file are left to the file's own tag and download data.
@@ -1013,7 +1092,9 @@ pub fn remove(
     .ok_or(RemoveError::NotFound)?;
     let mut binned = None;
     match (&file, &t.file_path) {
-        (File::Keep, Some(path)) => crate::files::leave_out(&tx, path)?,
+        (File::Keep, Some(path)) => {
+            crate::files::leave_out(&tx, path, crate::files::LeftOut::Removed)?
+        }
         (File::Recycle(bin), Some(_)) => binned = on_disk.map(|p| (*bin, p)),
         _ => {}
     }
@@ -1102,6 +1183,21 @@ pub fn move_file(conn: &Connection, id: i64, from: &str, to: &str) -> rusqlite::
         )?;
     }
     Ok(n > 0)
+}
+
+/// A download just gave the song a file. Auto-organize deals with each
+/// download once, so one it dealt with before counts as new again: it's
+/// another file, saved in the downloads folder like any new one.
+pub fn file_downloaded(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    let organized: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'organize_seen')",
+        [],
+        |r| r.get(0),
+    )?;
+    if organized {
+        conn.execute("DELETE FROM organize_seen WHERE track_id = ?1", [id])?;
+    }
+    Ok(())
 }
 
 /// Tells the library scan that Murmur itself changed a song's file (the tag

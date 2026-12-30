@@ -6,6 +6,7 @@
 import { get, post } from "./api";
 import type { Library } from "./library.svelte";
 import { formatTime } from "./player.svelte";
+import { hasFile } from "./track";
 import type { Track } from "./types";
 
 export interface Copy {
@@ -129,6 +130,26 @@ export function factsText(c: Copy): string {
     .join(" · ");
 }
 
+/** The files that go to the Recycle Bin when this group is merged with the
+ *  switch on: none when the kept copy only streams, or plays the same file. */
+export function filesToBin(g: Group, keep: number): number {
+  const kept = g.songs.find((s) => s.track.id === keep);
+  if (!kept || !hasFile(kept.track)) return 0;
+  return g.songs.filter((s) => s.track.id !== keep && hasFile(s.track) && s.track.file_path !== kept.track.file_path).length;
+}
+
+/** "Merged into one song; 1 file went to the Recycle Bin". */
+export function mergedText(songs: number, r: { recycled?: number; stayed?: unknown[] }): string {
+  const files = (n: number) => (n === 1 ? "1 file" : `${n.toLocaleString()} files`);
+  return [
+    songs === 1 ? "Merged into one song" : `Merged copies of ${songs.toLocaleString()} songs`,
+    r.recycled ? `${files(r.recycled)} went to the Recycle Bin` : null,
+    r.stayed?.length ? `${files(r.stayed.length)} couldn't go there and stayed` : null,
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
 export function lengthText(s: number | null): string {
   return s == null ? "" : formatTime(s);
 }
@@ -224,8 +245,14 @@ export class Duplicates {
       const r = await post<T>(path, body);
       this.#library.undo?.push(text(r), async () => {
         const [p, b] = back(r);
-        await post(p, b);
+        const un = await post<{ files_missing?: number } | undefined>(p, b);
         await this.#changed();
+        if (un?.files_missing)
+          this.#library.say(
+            un.files_missing === 1
+              ? "The songs are back, but 1 file couldn't be taken out of the Recycle Bin."
+              : `The songs are back, but ${un.files_missing} files couldn't be taken out of the Recycle Bin.`,
+          );
       });
     } catch (e) {
       this.#library.say(e);
@@ -233,12 +260,15 @@ export class Duplicates {
     await this.#changed();
   }
 
-  /** Merges each group's other songs into the one to keep. */
-  merge(picks: { keep: number; merge: number[] }[]) {
-    return this.#step<{ undo: number }>(
+  /** Merges each group's other songs into the one to keep. With `recycle`
+   *  (confirmed by the user) their files go to the Recycle Bin. */
+  async merge(picks: { keep: number; merge: number[] }[], recycle = false) {
+    // A file that's playing can't go to the bin.
+    if (recycle) await this.#library.releaseFiles?.(picks.flatMap((p) => p.merge));
+    return this.#step<{ undo: number; recycled?: number; stayed?: unknown[] }>(
       "/api/duplicates/merge",
-      { groups: picks },
-      () => (picks.length === 1 ? "Merged into one song" : `Merged copies of ${picks.length} songs`),
+      recycle ? { groups: picks, recycle } : { groups: picks },
+      (r) => mergedText(picks.length, r),
       (r) => [`/api/duplicates/merge/undo/${r.undo}`],
     );
   }

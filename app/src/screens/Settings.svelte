@@ -24,10 +24,13 @@
   import ReactSettings from "../components/ReactSettings.svelte";
   import SoundSettings from "../components/SoundSettings.svelte";
   import HighlightsSettings from "../components/HighlightsSettings.svelte";
+  import OrganizeSettings from "../components/OrganizeSettings.svelte";
   import BackupSettings from "../components/BackupSettings.svelte";
   import { startTour } from "../lib/tour.svelte";
   import AppearanceSettings from "../components/AppearanceSettings.svelte";
   import AboutSettings from "../components/AboutSettings.svelte";
+  import StartupSettings from "../components/StartupSettings.svelte";
+  import { startupState, type Startup } from "../lib/startup";
   import RowMenu, { divider, type MenuEntry } from "../components/RowMenu.svelte";
   import type { View } from "../lib/view.svelte";
   import "./settings.css";
@@ -38,7 +41,6 @@
     searchOn = false,
     libraryOn = false,
     organizeOn = false,
-    musicbeeOn = false,
     lastfmOn = false,
     listenbrainzOn = false,
     lyricsOn = false,
@@ -50,7 +52,7 @@
     backupOn = false,
     duplicatesOn = false,
     onLayout,
-  }: { view: View; playbackOn?: boolean; searchOn?: boolean; libraryOn?: boolean; organizeOn?: boolean; musicbeeOn?: boolean; lastfmOn?: boolean; listenbrainzOn?: boolean; lyricsOn?: boolean; songCreditsOn?: boolean; discordOn?: boolean; extensionOn?: boolean; subsonicOn?: boolean; reactOn?: boolean; backupOn?: boolean; duplicatesOn?: boolean; /** Starts editing the layout; absent with that module off. */ onLayout?: () => void } = $props();
+  }: { view: View; playbackOn?: boolean; searchOn?: boolean; libraryOn?: boolean; organizeOn?: boolean; lastfmOn?: boolean; listenbrainzOn?: boolean; lyricsOn?: boolean; songCreditsOn?: boolean; discordOn?: boolean; extensionOn?: boolean; subsonicOn?: boolean; reactOn?: boolean; backupOn?: boolean; duplicatesOn?: boolean; /** Starts editing the layout; absent with that module off. */ onLayout?: () => void } = $props();
   const library = useLibrary();
   const soundOn = useSound() != null;
 
@@ -223,7 +225,11 @@
     deviceMenu = { x: r.left, y: r.bottom };
   }
 
+  // Opening at sign-in; null where the app has no such setting.
+  let startup = $state<Startup | null>(null);
+
   onMount(() => {
+    void startupState().then((s) => (startup = s));
     void loadAutoplay();
     loadFolders();
     loadDevices();
@@ -254,9 +260,10 @@
       { id: "appearance", label: "Appearance", on: true },
       { id: "lyrics", label: "Lyrics", on: lyricsOn || songCreditsOn },
       { id: "react", label: "React to music", on: reactOn },
-      { id: "library", label: "Library", on: libraryOn || duplicatesOn || musicbeeOn || library.downloadsOn },
+      { id: "library", label: "Library", on: libraryOn || duplicatesOn || organizeOn || library.downloadsOn },
       { id: "accounts", label: "Accounts", on: lastfmOn || listenbrainzOn || discordOn },
       { id: "devices", label: "Devices", on: subsonicOn || extensionOn },
+      { id: "startup", label: "Startup", on: startup != null },
       { id: "backup", label: "Backup and about", on: true },
     ].filter((x) => x.on),
   );
@@ -445,13 +452,13 @@
       <ReactSettings others={!view.bassOnly} onOthers={(on) => view.setBassOnly(!on)} />
     </div>
   {/if}
-  {#if libraryOn || duplicatesOn || musicbeeOn || library.downloadsOn}
+  {#if libraryOn || duplicatesOn || organizeOn || library.downloadsOn}
     <div class="pane" data-section="library" data-name="Library" hidden={searching ? !found?.has("library") : current.id !== "library"}>
       <h2>Library</h2>
   {#if libraryOn}
     <section aria-labelledby="library-heading">
       <h3 id="library-heading">Library folders</h3>
-      <p class="hint">Music in these folders shows up in Songs, and changes are picked up while Murmur runs. Murmur only changes files it downloaded, or when you ask it to{#if organizeOn}, as with Organize files{/if}.</p>
+      <p class="hint">Music in these folders shows up in Songs, and changes are picked up while Murmur runs. Murmur only changes files it downloaded, or when you ask it to.</p>
       {#if folders}
         <ul class="entries folders">
           {#each folders.folders as f (f)}
@@ -492,27 +499,8 @@
             </span>
           {/if}
         </div>
-        <div class="actions">
-          <button class="ghost" onclick={() => view.go("check")}>Missing files…</button>
-          {#if duplicatesOn}
-            <button class="ghost" onclick={() => view.openResolve("copies")}>Find duplicates…</button>
-          {/if}
-          {#if organizeOn}
-            <button class="ghost" onclick={() => view.openOrganize(null)}>Organize files…</button>
-          {/if}
-        </div>
       {/if}
       {#if folderError}<p class="error" role="alert"><Said text={folderError} /></p>{/if}
-    </section>
-  {/if}
-
-  {#if duplicatesOn && !libraryOn}
-    <section aria-labelledby="duplicates-heading">
-      <h3 id="duplicates-heading">Duplicates</h3>
-      <p class="hint">Find songs that are in your library more than once.</p>
-      <div class="actions">
-        <button class="ghost" onclick={() => view.openResolve("copies")}>Find duplicates…</button>
-      </div>
     </section>
   {/if}
 
@@ -530,12 +518,18 @@
     </section>
   {/if}
 
-  {#if musicbeeOn}
-    <section aria-labelledby="import-heading">
-      <h3 id="import-heading">Import</h3>
-      <p class="hint">Bring in ratings, play counts, dates added and playlists from another player. You see everything before it's saved.</p>
+  {#if organizeOn}
+    <OrganizeSettings {view} />
+  {/if}
+
+  {#if libraryOn || duplicatesOn}
+    <section aria-labelledby="cleanup-heading">
+      <h3 id="cleanup-heading">Clean up</h3>
+      <p class="hint" data-words="duplicates missing leftover files metadata fixes">
+        {[duplicatesOn ? "Merge duplicates" : "", libraryOn ? "deal with missing and leftover files" : "", "fix song details"].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase())}.
+      </p>
       <div class="actions">
-        <button class="ghost" onclick={() => view.go("import")}>Import…</button>
+        <button class="ghost" onclick={() => view.openResolve(duplicatesOn ? "copies" : "files")}>Clean up library…</button>
       </div>
     </section>
   {/if}
@@ -571,6 +565,12 @@
       {/if}
     </div>
   {/if}
+    {#if startup}
+      <div class="pane" data-section="startup" data-name="Startup" hidden={searching ? !found?.has("startup") : current.id !== "startup"}>
+        <h2>Startup</h2>
+        <StartupSettings bind:startup />
+      </div>
+    {/if}
     <div class="pane" data-section="backup" data-name="Backup and about" hidden={searching ? !found?.has("backup") : current.id !== "backup"}>
       <h2>Backup and about</h2>
       {#if backupOn}

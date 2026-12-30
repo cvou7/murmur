@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::autotime::Hearing;
+use crate::lookup::Pick;
 use crate::own::OwnLine;
 use crate::share::Names;
 use crate::{
@@ -24,6 +25,9 @@ pub fn router(l: Lyrics) -> Router {
         .route("/song/candidates", post(candidates))
         .route("/song/possible", post(possible))
         .route("/song/source", post(source))
+        .route("/song/lookup", post(look_up))
+        .route("/song/pick", post(pick))
+        .route("/song/pick/undo", post(undo_pick))
         .route("/song/own", get(own).put(put_own).delete(remove_own))
         .route("/find", get(finding).post(find).delete(stop_finding))
         .route("/find/undo", post(undo_find))
@@ -211,6 +215,90 @@ async fn source(
         duration: b.song.duration,
     };
     match l.choose_source(&r, &b.source) {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+impl SongBody {
+    fn song(self) -> SongRef {
+        SongRef {
+            track_id: self.track_id,
+            url: self.url,
+            title: self.title,
+            artist: self.artist,
+            duration: self.duration,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LookUpBody {
+    #[serde(flatten)]
+    song: SongBody,
+    /// The names to search for, as the user typed them.
+    #[serde(rename = "as")]
+    names: Option<SearchNames>,
+}
+
+#[derive(Deserialize)]
+struct SearchNames {
+    title: String,
+    artist: String,
+}
+
+/// `POST /api/lyrics/song/lookup` `{…song, "as": {title, artist}}`: every
+/// version the sites have, to pick from. Changes nothing.
+async fn look_up(
+    State(l): State<Lyrics>,
+    body: Result<Json<LookUpBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, format!("expected a song: {e}")),
+    };
+    let (title, artist) = b.names.map(|n| (n.title, n.artist)).unzip();
+    match l.look_up_all(&b.song.song(), title, artist).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct PickBody {
+    #[serde(flatten)]
+    song: SongBody,
+    pick: Pick,
+}
+
+/// `POST /api/lyrics/song/pick` `{…song, "pick": {source, id}}`.
+async fn pick(State(l): State<Lyrics>, body: Result<Json<PickBody>, JsonRejection>) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, format!("expected a pick: {e}")),
+    };
+    match l.pick(&b.song.song(), &b.pick).await {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct UndoPickBody {
+    #[serde(flatten)]
+    song: SongBody,
+    undo: u64,
+}
+
+async fn undo_pick(
+    State(l): State<Lyrics>,
+    body: Result<Json<UndoPickBody>, JsonRejection>,
+) -> Response {
+    let b = match body {
+        Ok(Json(b)) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, format!("expected a pick: {e}")),
+    };
+    match l.undo_pick(&b.song.song(), b.undo) {
         Ok(a) => Json(a).into_response(),
         Err(e) => fail(e),
     }

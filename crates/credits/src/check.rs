@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use murmur_core::files::{self, Backup};
 use murmur_core::names::{self, compact, SourceNames, ARTIST_JOIN, FILE_ARTIST_JOIN};
-use murmur_core::{tags, tracks, Database};
+use murmur_core::{song_edits, tags, tracks, Database};
 use serde_json::Value;
 
 use crate::lookup::{self, Song};
@@ -110,6 +110,28 @@ pub fn set_artists(
         return Ok(write_file_artists(db, Path::new(file), &t.title, artists));
     }
     Ok(None)
+}
+
+/// Notes artists the user picked, for auto-organize. `before` is the line
+/// from before the pick.
+pub fn note_pick(
+    db: &Database,
+    track_id: i64,
+    before: Option<&str>,
+    artists: &[String],
+) -> anyhow::Result<()> {
+    let line = artists.join(ARTIST_JOIN);
+    let Some(first) = artists.first().filter(|_| before != Some(line.as_str())) else {
+        return Ok(());
+    };
+    let conn = db.conn();
+    let over = tracks::get(&conn, track_id)?
+        .and_then(|t| t.file_path)
+        .and_then(|p| tags::read(Path::new(&p)).ok())
+        .and_then(|i| i.album_artist);
+    song_edits::edited(&conn, track_id)?;
+    song_edits::pick_artists(&conn, track_id, &line, first, over.as_deref())?;
+    Ok(())
 }
 
 /// Puts back the artists saved before Murmur changed them: the app's line,

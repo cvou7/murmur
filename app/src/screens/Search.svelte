@@ -19,7 +19,7 @@
   import Icon from "../components/Icon.svelte";
   import { MergedList, PagedList, sumCount, type Page, type SongList } from "../lib/paged.svelte";
   import { mergeRanked } from "../lib/rank";
-  import { findInLibrary, findOwnAlbums, findOwnArtists, findOwnPlaylists, findOwnProducers, inLibrary, libraryKeys, loadAllTracks } from "../lib/libraryfind";
+  import { findInLibrary, findOwnAlbums, findOwnArtists, findOwnPlaylists, findOwnProducers, meantProducers, inLibrary, libraryKeys, loadAllTracks } from "../lib/libraryfind";
   import { recent as recentImports } from "../lib/playlistimport";
   import LyricResults from "../components/LyricResults.svelte";
   import LibraryResults from "../components/LibraryResults.svelte";
@@ -192,11 +192,17 @@
 
   const ownArtists = $derived(artistPages ? findOwnArtists(artistPages.credits, view.query) : []);
   const ownProducers = $derived(artistPages && songCredits ? findOwnProducers(songCredits.producers, view.query) : []);
+  /** The library songs made by the producer whose name was typed. */
+  const producedSongs = $derived.by(() => {
+    const who = meantProducers(ownProducers, view.query);
+    const ids = new Set(who.flatMap((p) => p.tracks));
+    return { who, tracks: ids.size ? tracks.filter((t) => ids.has(t.id)) : [] };
+  });
   const ownAlbums = $derived(
     artistPages ? findOwnAlbums(tracks, view.query, (t) => artistPages.firstPage(t)?.id ?? null) : [],
   );
   const ownPlaylists = $derived(playlists ? findOwnPlaylists(playlists.list, view.query) : []);
-  const librarySongs = $derived(tracks.length ? findInLibrary(tracks, view.query).total : null);
+  const librarySongs = $derived(tracks.length ? findInLibrary(tracks, view.query, songCredits?.names).total : null);
 
   function count(s: SearchSource): string | null {
     if (!lists) return null;
@@ -345,6 +351,7 @@
         {lyrics}
         {lyricCount}
         producers={ownProducers}
+        produced={producedSongs}
       />
     {:else if isSongSource(view.source)}
       {#key sites.join()}
@@ -359,7 +366,7 @@
       {/key}
     {:else if view.source === "library"}
       <OwnCards {view} artists={ownArtists} albums={ownAlbums} playlists={ownPlaylists} producers={ownProducers} />
-      <LibraryResults query={view.query} {view} inLyrics={!!lyrics && !!lyricMine} onCount={(n) => (libraryCount = n)} />
+      <LibraryResults query={view.query} {view} producers={ownProducers.length > 0} inLyrics={!!lyrics && !!lyricMine} onCount={(n) => (libraryCount = n)} />
       {#if lyrics}
         <LyricResults query={view.query} {lyrics} libraryOnly onMine={(n) => (lyricMine = n)} onOpenPlaylist={(p, at) => view.openPlaylist(p, at)} onArtist={(a, name) => view.openArtist({ ...a, name })} />
       {/if}

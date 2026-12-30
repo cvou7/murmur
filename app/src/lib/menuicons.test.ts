@@ -36,7 +36,7 @@ describe("menu icons", () => {
       "Rate…", "Count in album score", "Don't scrobble", "Don't show on Discord", "Battle", "Battle its songs", "Go to artist", "Go to album",
       "Show in folder", "Show in Gym", "Show in playlist", "Song info", "More", "In playlists (3)", "Open on YouTube",
       "Open on SoundCloud", "Open", "Done", "Remove from this playlist", "Remove from library", "Rename", "Edit description",
-      "Add description", "Export as M3U…", "Delete playlist", "Delete folder", "Look up again", "Edit tags…", "Edit lyrics…", "Add a source…", "Add an alias…",
+      "Add description", "Export as M3U…", "Delete playlist", "Delete folder", "Look up again", "Edit tags…", "Edit lyrics…", "Look up lyrics…", "Add a source…", "Add an alias…",
       "Add another name", "Locate playing song", "Stop after this song", "Sleep timer", "Import…", "Import playlist from link…",
       "Search with other words…", "Use a YouTube or SoundCloud link…", "Leave out", "Same song as “X” by Y",
       "Not the same song", "A folder…", "Change picture…", "Remove picture",

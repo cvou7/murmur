@@ -2,15 +2,20 @@
   // The Top pill on Search: the best of each kind on one page,
   // the first songs of the Songs pill (same site filter, same order), then one row each of artists, albums
   // and playlists (online, best match first, saved ones marked), each with
-  // "See all" to its pill. Producers are known only from the user's own songs.
+  // "See all" to its pill. Producers are known only from the user's own songs;
+  // typing one's name shows the songs they made.
   import SearchSongs from "./SearchSongs.svelte";
   import SearchCards from "./SearchCards.svelte";
   import LyricResults from "./LyricResults.svelte";
+  import CreditsLeft from "./CreditsLeft.svelte";
+  import TrackList from "./TrackList.svelte";
+  import { useArtists } from "../lib/artists.svelte";
+  import { trackRow } from "../lib/pages";
   import ProducerCards from "./ProducerCards.svelte";
-  import type { Producer } from "../lib/songcredits.svelte";
+  import { useSongCredits, type Producer } from "../lib/songcredits.svelte";
   import type { LyricsStore } from "../lib/lyrics.svelte";
   import type { PagedList, SongList } from "../lib/paged.svelte";
-  import type { ArtistRef, ReleaseRef, SearchResult, SearchSource, Site, WebPlaylistRef } from "../lib/types";
+  import type { ArtistRef, ReleaseRef, SearchResult, SearchSource, Site, Track, WebPlaylistRef } from "../lib/types";
   import type { View } from "../lib/view.svelte";
 
   type Item = ArtistRef | ReleaseRef | WebPlaylistRef;
@@ -30,6 +35,7 @@
     lyrics = null,
     lyricCount = null,
     producers = [],
+    produced = { who: [], tracks: [] },
   }: {
     view: View;
     /** The Songs pill's list, as its site filter has it: Top shows its first few. */
@@ -51,6 +57,8 @@
     lyricCount?: number | null;
     /** Producers of library songs that match. */
     producers?: Producer[];
+    /** The producer whose name was typed (or several with that name), and the library songs they made. */
+    produced?: { who: Producer[]; tracks: Track[] };
   } = $props();
 
   /** A row is shown while it's loading or has something; hidden when every source came back empty. */
@@ -58,6 +66,17 @@
     if (!lists) return false;
     const all = [lists.youtube, lists.soundcloud];
     return all.some((l) => l.state === "loading" || l.items.length > 0);
+  }
+
+  const artistPages = useArtists();
+  const credits = useSongCredits();
+  const producedRows = $derived(produced.tracks.slice(0, 5).map((t) => trackRow(t, artistPages?.creditsOf(t))));
+
+  /** Their page; the Library pill when several people have the name. */
+  function allProduced() {
+    const [p, more] = produced.who;
+    if (more || !artistPages || !credits) go("library");
+    else view.openArtist({ ...credits.pageOf(p, artistPages), name: p.name });
   }
 
   const go = (s: SearchSource) => view.setSource(s);
@@ -82,6 +101,16 @@
       </p>
     {/if}
   </section>
+  {#if producedRows.length}
+    <section>
+      <div class="row-head">
+        <h2>Produced by {produced.who[0].name}</h2>
+        <button class="see-all" onclick={allProduced}>See all</button>
+      </div>
+      <TrackList showSite tracks={producedRows} label={`Produced by ${produced.who[0].name}`} onArtist={(a, name) => view.openArtist({ ...a, name })} onPlaylist={(p, at) => view.openPlaylist(p, at)} />
+      <CreditsLeft {view} />
+    </section>
+  {/if}
   {#if lyrics && lyricCount}
     <section>
       {@render heading("Lyrics", "lyrics")}

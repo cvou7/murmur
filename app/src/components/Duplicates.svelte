@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Find duplicates, on Resolve metadata's tabs. Three lists, one
+  // Duplicates, on Clean up's tabs. Three lists, one
   // shown at a time (`part`); the page around it opens and closes the data.
   //   Same song       surely the same song: Merge each, or Merge all.
   //   Possible matches  something doesn't add up: only one at a time.
@@ -11,7 +11,9 @@
   import Cover from "./Cover.svelte";
   import DuplicateGroup from "./DuplicateGroup.svelte";
   import Loading from "./Loading.svelte";
-  import { lengthText, type Duplicates, type Group } from "../lib/duplicates.svelte";
+  import Switch from "./Switch.svelte";
+  import { filesToBin, lengthText, type Duplicates, type Group } from "../lib/duplicates.svelte";
+  import { useLibrary } from "../lib/library.svelte";
   import type { Player } from "../lib/player.svelte";
   import type { Playlists } from "../lib/playlists.svelte";
   import type { Ratings } from "../lib/ratings.svelte";
@@ -23,6 +25,8 @@
     ratings,
     playlists,
   }: { part: "copies" | "maybe" | "videos"; duplicates: Duplicates; player: Player | null; ratings: Ratings | null; playlists: Playlists | null } = $props();
+
+  const library = useLibrary();
 
   /** Groups drawn at once; the rest come with "Show more". */
   const PAGE = 50;
@@ -39,6 +43,11 @@
   let maybeShown = $state(PAGE);
   let busy = $state(false);
   let asking = $state<"merge" | "swap" | null>(null);
+  /** Merging sends the other files to the Recycle Bin too. Off each time the
+   *  page opens, and every merge that would delete a file asks first. */
+  let recycle = $state(false);
+  /** The one group being asked about. */
+  let askingOne = $state<Group | null>(null);
 
   /** The copy picked in a group, when it isn't the suggested one. */
   let picked = $state<Record<string, number>>({});
@@ -48,6 +57,10 @@
     keep: keepOf(g),
     merge: g.songs.map((s) => s.track.id).filter((id) => id !== keepOf(g)),
   });
+  const going = (list: Group[]) => (recycle ? list.reduce((n, g) => n + filesToBin(g, keepOf(g)), 0) : 0);
+  const files = (n: number) => (n === 1 ? "1 file" : `${n.toLocaleString()} files`);
+  /** Whether any merge here could leave a file behind: else there's nothing to switch. */
+  const canRecycle = $derived((part === "maybe" ? maybe : sure).some((g) => g.songs.some((s) => filesToBin(g, s.track.id) > 0)));
   const ids = (g: Group) => g.songs.map((s) => s.track.id);
 
   let lists = $state<Record<number, string[]>>({});
@@ -88,12 +101,36 @@
     const what = asking;
     asking = null;
     if (!yes) return;
-    if (what === "merge") void run(() => duplicates.merge(sure.map(pick)));
+    if (what === "merge") void run(() => duplicates.merge(sure.map(pick), going(sure) > 0));
     else if (what === "swap") void run(() => duplicates.swap(swappable.map((v) => v.track.id)));
+  }
+
+  function mergeOne(g: Group) {
+    if (going([g])) askingOne = g;
+    else void run(() => duplicates.merge([pick(g)]));
+  }
+
+  function answerOne(yes: boolean) {
+    const g = askingOne;
+    askingOne = null;
+    if (yes && g) void run(() => duplicates.merge([pick(g)], true));
   }
 
   const songs = (n: number) => `${n.toLocaleString()} ${n === 1 ? "song" : "songs"}`;
 </script>
+
+{#snippet recycleSwitch()}
+  <div class="recycle" class:off={!canRecycle}>
+    <Switch bind:checked={recycle} disabled={!canRecycle}>Also send the other files to the Recycle Bin</Switch>
+    <p class="lede">
+      {!canRecycle
+        ? "Not needed here: merging these leaves no spare file on your computer."
+        : recycle
+          ? "Undo brings them back. Copies stay if the one you keep only streams."
+          : `They stay on your computer${library.listsLeftovers ? ", and Missing & leftover lists them" : ""}.`}
+    </p>
+  </div>
+{/snippet}
 
 {#snippet groupList(list: Group[], shown: number)}
   <ul>
@@ -101,12 +138,13 @@
       <DuplicateGroup
         group={g}
         keep={keepOf(g)}
+        {recycle}
         {busy}
         {player}
         {ratings}
         {lists}
         onKeep={(id) => (picked = { ...picked, [key(g)]: id })}
-        onMerge={() => run(() => duplicates.merge([pick(g)]))}
+        onMerge={() => mergeOne(g)}
         onNotSame={(one) => run(() => notSame(g, one))}
       />
     {/each}
@@ -151,12 +189,13 @@
       <div class="part">
         <div class="part-head">
           <div>
-            <p class="lede">The same song saved more than once, on any site or in your files. Pick the copy to keep: the best one is picked already. Merging brings plays, ratings and playlists together and deletes no file.</p>
+            <p class="lede">The same song saved more than once, on any site or in your files. Pick the copy to keep: the best one is picked already. Merging brings plays, ratings and playlists together.</p>
           </div>
           {#if sure.length > 1}
             <button class="button" disabled={busy} onclick={() => (asking = "merge")}>Merge all {sure.length.toLocaleString()}</button>
           {/if}
         </div>
+        {@render recycleSwitch()}
         {@render groupList(sure, sureShown)}
         {#if sure.length > sureShown}
           <button class="text-button more" onclick={() => (sureShown += PAGE)}>Show more</button>
@@ -167,6 +206,7 @@
     {#if part === "maybe" && maybe.length}
       <div class="part">
         <p class="lede">These could be the same song, but something doesn't match. Play them and decide. Merge all never includes these.</p>
+        {@render recycleSwitch()}
         {@render groupList(maybe, maybeShown)}
         {#if maybe.length > maybeShown}
           <button class="text-button more" onclick={() => (maybeShown += PAGE)}>Show more</button>
@@ -240,7 +280,22 @@
   {/if}
 </section>
 
-{#if asking === "merge"}
+{#if askingOne}
+  {@const n = going([askingOne])}
+  <ConfirmDialog
+    title={n === 1 ? "Merge and delete the other file?" : `Merge and delete ${files(n)}?`}
+    note={`The songs become one, and ${n === 1 ? "the file you're not keeping goes" : "the files you're not keeping go"} to the Recycle Bin. Undo (Ctrl+Z) takes back both.`}
+    confirm="Merge and delete"
+    onAnswer={answerOne}
+  />
+{:else if asking === "merge" && going(sure)}
+  <ConfirmDialog
+    title={`Merge copies of ${songs(sure.length)} and delete ${files(going(sure))}?`}
+    note="Each keeps the copy picked in the list, and the other files go to the Recycle Bin. The ones under Possible matches aren't touched, and Undo takes it all back in one step."
+    confirm="Merge all and delete"
+    onAnswer={answer}
+  />
+{:else if asking === "merge"}
   <ConfirmDialog
     title={`Merge copies of ${songs(sure.length)}?`}
     note="Each keeps the copy picked in the list. The ones under Possible matches aren't touched, no file is deleted, and Undo takes it all back in one step."
@@ -289,6 +344,9 @@
   }
   .part {
     margin-top: var(--space-5);
+  }
+  .recycle {
+    margin-top: var(--space-4);
   }
   .part-head {
     display: flex;

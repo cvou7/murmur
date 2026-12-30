@@ -295,6 +295,7 @@ pub fn to_look_up(conn: &Connection, days: f64, limit: u32) -> rusqlite::Result<
          LEFT JOIN lyrics l ON l.key = 't:' || t.id
          WHERE (l.key IS NULL
             OR (l.found = 0 AND (instr(',' || l.tried || ',', ',online,') = 0 OR instr(',' || l.tried || ',', ',all_sites,') = 0
+                                 OR instr(',' || l.tried || ',', ',other_names,') = 0
                                  OR julianday('now') - julianday(l.checked_at) > ?1))
             -- A site's words that no version has synced (see `synced_is_due`).
             OR (l.found = 1 AND l.instrumental = 0 AND l.synced IS NULL
@@ -327,6 +328,7 @@ pub fn progress(conn: &Connection, days: f64) -> rusqlite::Result<Progress> {
         "SELECT COUNT(*),
                 COALESCE(SUM(l.found = 1 OR o.id IS NOT NULL), 0),
                 COALESCE(SUM(l.key IS NULL OR (l.found = 0 AND (instr(',' || l.tried || ',', ',online,') = 0 OR instr(',' || l.tried || ',', ',all_sites,') = 0
+                                 OR instr(',' || l.tried || ',', ',other_names,') = 0
                                   OR julianday('now') - julianday(l.checked_at) > ?1))), 0)
          FROM tracks t LEFT JOIN lyrics l ON l.key = 't:' || t.id
               LEFT JOIN own_lyrics o ON o.track_id = t.id",

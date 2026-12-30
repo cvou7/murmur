@@ -66,7 +66,7 @@ export interface PaletteContext {
   openSong?: (item: QueueItem) => void;
   createPlaylist: () => void;
   createFolder: () => void;
-  playFromPanel: (what: { playlist: number } | { folder: number }) => void;
+  playFromPanel: (what: { playlist: number } | { folder: number } | { auto: number }) => void;
   playSite?: (p: SitePlaylist) => void;
 }
 
@@ -328,7 +328,7 @@ function commands(c: PaletteContext): PaletteItem[] {
   }
   if (on("organize")) add("organize", "Organize files", "organize", shows(c, () => view.openOrganize(null)), { keywords: "move rename folders" });
   if (on("duplicates")) add("duplicates", "Find duplicates", "disc", shows(c, () => view.openResolve("copies")), { keywords: "copies same song merge" });
-  if (on("library")) add("check", "Library check", "warning", shows(c, () => view.go("check")), { keywords: "missing files" });
+  if (on("library")) add("check", "Missing and leftover files", "warning", shows(c, () => view.openResolve("files")), { keywords: "library check missing leftover stray unused clean up" });
 
   if (c.reactor) {
     const r = c.reactor;
@@ -469,15 +469,7 @@ function playlistEntries(c: PaletteContext): PaletteItem[] {
       sub: "Auto playlist",
       icon: "playlist",
       run: shows(c, () => view.openAuto({ id: a.id, name: a.name })),
-      play: player
-        ? () =>
-            void get<{ tracks: Track[] }>(`/api/autoplaylists/${a.id}`)
-              .then(({ tracks }) => {
-                const ids = tracks.filter((t) => playable(t, c.library)).map((t) => t.id);
-                if (ids.length) return player.playTracks(ids, 0, { screen: "autoplaylist", auto: { id: a.id, name: a.name } });
-              })
-              .catch((e) => c.library.say(e))
-        : undefined,
+      play: player ? () => c.playFromPanel({ auto: a.id }) : undefined,
     });
   }
   return out;

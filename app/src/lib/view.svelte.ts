@@ -34,8 +34,8 @@ function isPage(s: ScreenId | null): boolean {
 
 const KEY = "strata.view";
 
-/** The tabs of Resolve metadata. */
-export type ResolveTab = "fixes" | "lookup" | "copies" | "videos" | "changed";
+/** The tabs of Clean up. */
+export type ResolveTab = "fixes" | "copies" | "files" | "changed";
 
 /** One place in the history; also where a queue was played from. */
 export interface Place {
@@ -235,7 +235,9 @@ export class View {
   locating = $state(0);
   /** Songs picked for "Organize files" in the song menu (not saved). */
   organizeSongs = $state<number[] | null>(null);
-  /** The open tab of Resolve metadata; null lets the page choose (not saved). */
+  /** Settings should open at its Organizing part, which starts over (not saved). */
+  showOrganize = $state(false);
+  /** The open tab of Clean up; null lets the page choose (not saved). */
   resolveTab = $state<ResolveTab | null>(null);
   /** A song to scroll to and light up when the playlist screen opens (not saved). */
   focusTrack = $state<number | null>(null);
@@ -254,10 +256,13 @@ export class View {
 
   constructor() {
     const saved = load();
-    // Credits and Find duplicates became part of Resolve metadata.
+    // Credits, Find duplicates and Library check became part of Clean up, and
+    // Organize files part of Settings.
     const was = saved.screen as string | undefined;
     if (was === "duplicates") this.resolveTab = "copies";
-    this.screen = was === "credits" || was === "duplicates" ? "resolve" : (saved.screen ?? null);
+    if (was === "check") this.resolveTab = "files";
+    if (was === "organize") this.settingsSection = "library";
+    this.screen = was === "credits" || was === "duplicates" || was === "check" ? "resolve" : was === "organize" ? "settings" : (saved.screen ?? null);
     this.panelWidth = saved.panelWidth ?? null;
     this.panelHidden = saved.panelHidden ?? false;
     this.panelRail = saved.panelRail ?? false;
@@ -751,11 +756,12 @@ export class View {
     this.#sync();
   }
 
-  /** Opens Organize files, for the picked songs or (none) the whole library. */
+  /** Opens organizing in Settings, for the picked songs or (none) the whole library. */
   openOrganize(ids: number[] | null) {
-    // A new array each time, so an open Organize screen starts over.
     this.organizeSongs = ids?.length ? [...ids] : null;
-    this.go("organize");
+    this.showOrganize = true;
+    this.settingsSection = "library";
+    this.go("settings");
   }
 
   /** The section Settings shows, kept while the app is open. */
@@ -769,7 +775,7 @@ export class View {
     this.go("settings");
   }
 
-  /** Opens Resolve metadata on one of its tabs. */
+  /** Opens Clean up on one of its tabs. */
   openResolve(tab: ResolveTab) {
     this.resolveTab = tab;
     this.go("resolve");

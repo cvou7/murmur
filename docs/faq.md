@@ -12,7 +12,7 @@ It's made for 64-bit Windows 11. Windows 10 should work but hasn't been tested. 
 
 ### Will it change my music files?
 
-Not by reading them. Murmur changes a file only if it downloaded it, or when you ask it to, by editing tags or organizing files. Both can be undone. If you delete a song's file from Murmur, it goes to the Recycle Bin.
+Not by reading them. Murmur changes a file only if it downloaded it, or when you ask it to, by editing tags or organizing files. Both can be undone. If you delete a file from Murmur, with its song, with a merged duplicate or from the leftover files, it goes to the Recycle Bin.
 
 ### What does it send over the internet?
 
@@ -54,7 +54,7 @@ If a stream won't start after a few tries, Murmur goes on to the next song. If i
 
 ### A song vanished from YouTube or SoundCloud
 
-It stays in your library, and playlists show it dimmed. **Resolve metadata** lists these songs under **No longer online**. If you downloaded it, your file still plays.
+It stays in your library, and playlists show it dimmed. **Clean up** (**Settings > Library**) lists these songs under **Song details > No longer online**. If you downloaded it, your file still plays.
 
 ## Your library
 

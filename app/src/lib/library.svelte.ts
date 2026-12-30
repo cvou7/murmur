@@ -116,12 +116,12 @@ export class Library {
   editTags: ((trackIds: number[]) => void) | null = null;
   /** Edit lyrics of a song, in the library or not; null while lyrics are off. */
   editLyrics: ((song: LyricsSong) => void) | null = null;
+  /** Look a song's lyrics up and pick them by hand; null while lyrics are off. */
+  lookUpLyrics: ((song: LyricsSong) => void) | null = null;
   /** Say who produced the picked songs; null while song credits are off. */
   addProducer: ((trackIds: number[]) => void) | null = null;
   /** Find new lyrics for the picked songs; null while lyrics are off. */
   findLyrics: ((trackIds: number[]) => void) | null = null;
-  /** Stop using the lyrics saved with the picked songs' files; null while lyrics are off. */
-  dropFileLyrics: ((trackIds: number[]) => void) | null = null;
   /** Start a mix from a song (the discovery module); null while it's off. */
   startMix: ((seed: MixSeed) => void) | null = null;
   /** The song whose info card is open (Song info in the song menu). */
@@ -266,6 +266,9 @@ export class Library {
   goneNote(t: Pick<Track, "source">): string {
     return `Not on ${t.source === "soundcloud" ? "SoundCloud" : "YouTube"} any more`;
   }
+
+  /** The library module is on, so files left behind are listed in Clean up. */
+  listsLeftovers = false;
 
   /** Shows a song's file in the system's file manager. */
   async reveal(trackId: number) {

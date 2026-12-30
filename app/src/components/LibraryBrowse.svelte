@@ -286,6 +286,8 @@
   <LibraryTools what={kind} bind:find {sortName} onSort={sortMenu} />
 {/if}
 
+<!-- The filter and sort above stay put; only this scrolls. -->
+<div class="scroll" class:bare-rail={compact}>
 {#if !data}
   {#if libraryLists.failed && !compact}<p class="empty">Couldn't read your {kind}.</p>{/if}
 {:else if rows.length === 0}
@@ -319,13 +321,27 @@
     {/each}
   </ul>
 {/if}
+</div>
 
 {#if menu}
   <RowMenu x={menu.x} y={menu.y} title={menu.title} items={menu.items} onClose={() => (menu = null)} />
 {/if}
 
 <style>
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    /* Out to the sides of what holds it, so the scrollbar sits at the edge. */
+    margin-inline: calc(var(--list-inset) * -1);
+    padding: 0 var(--list-inset) var(--space-5);
+  }
+  /* The narrow list shows no bar, so its pictures stay centred under the buttons. */
+  .bare-rail {
+    scrollbar-width: none;
+  }
   .tools {
+    flex: none;
     display: flex;
     flex-direction: column;
     align-items: center;

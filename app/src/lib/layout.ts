@@ -67,7 +67,7 @@ export const PIECE_NAMES: Record<PieceId, string> = {
   "page.discover": "Discover",
   "page.history": "History",
   "page.stats": "Stats",
-  "page.resolve": "Resolve metadata",
+  "page.resolve": "Clean up",
   "tab.playlists": "Playlists",
   "tab.albums": "Albums",
   "tab.artists": "Artists",

@@ -13,7 +13,7 @@
 //! ([`note_recycled`]) and the caller puts the file back ([`recycled_file`]).
 
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params_from_iter, Connection, OptionalExtension};
 use serde_json::{json, Map, Value as Json};
 
 use crate::db::Migration;
@@ -198,6 +198,26 @@ pub fn note_recycled(conn: &Connection, token: i64) -> rusqlite::Result<()> {
         [token],
     )?;
     Ok(())
+}
+
+/// Takes [`note_recycled`] back: the file couldn't go after all.
+pub(crate) fn not_recycled(conn: &Connection, token: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE removed_tracks SET snapshot = json_remove(snapshot, '$.recycled') WHERE id = ?1",
+        [token],
+    )?;
+    Ok(())
+}
+
+/// The file the song played when this snapshot was taken.
+pub(crate) fn file_of(conn: &Connection, token: i64) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT json_extract(snapshot, '$.path') FROM removed_tracks WHERE id = ?1",
+        [token],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 /// The file that went to the Recycle Bin with this removal, if one did.
@@ -446,7 +466,7 @@ mod tests {
         let c = db.conn();
         let id = song(&c, "a", Some("C:/Music/x.flac"));
         let token = take(&c, id).unwrap().unwrap();
-        crate::files::leave_out(&c, "C:/Music/x.flac").unwrap();
+        crate::files::leave_out(&c, "C:/Music/x.flac", crate::files::LeftOut::Removed).unwrap();
         c.execute("DELETE FROM tracks WHERE id = ?1", [id]).unwrap();
         assert_eq!(crate::files::left_out(&c).unwrap().len(), 1);
         restore(&c, token).unwrap();

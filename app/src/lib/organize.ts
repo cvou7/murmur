@@ -44,7 +44,7 @@ export interface Run {
   undone_at: string | null;
   moved_back: number;
   undo_left: Problem[];
-  /** Songs the run left where they were (new downloads). */
+  /** Songs a run on its own left where they were. */
   left_in_place?: Problem[];
 }
 
@@ -52,8 +52,8 @@ export interface Status {
   presets: Preset[];
   pattern: string;
   remove_empty: boolean;
-  /** New downloads move into the layout on their own. */
-  auto_downloads: boolean;
+  /** New downloads and edited songs move into the layout on their own. */
+  auto: boolean;
   folders: string[];
   runs: Run[];
 }

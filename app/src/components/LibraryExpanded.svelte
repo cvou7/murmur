@@ -194,9 +194,17 @@
   .list {
     flex: none;
     width: clamp(var(--library-panel-min), 28%, var(--library-panel-width));
-    overflow-y: auto;
-    padding: 0 var(--space-2) var(--space-5);
+    --list-inset: var(--space-2);
+    display: flex;
+    flex-direction: column;
+    /* Its search and sort stay put; the rows inside scroll. */
+    overflow: hidden;
+    padding: 0 var(--space-2);
     border-right: var(--border-width) solid var(--color-border);
+  }
+  .list > :global(.panel) {
+    flex: 1;
+    min-height: 0;
   }
   .list.narrow {
     width: var(--library-rail-width);

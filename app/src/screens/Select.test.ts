@@ -214,7 +214,7 @@ describe("picking songs in a list", () => {
     };
     await fireEvent.dragStart(await rowOf("Bravo"), { dataTransfer: dt });
     expect(data["text/plain"]).toBe("2 songs");
-    const target = screen.getByRole("button", { name: /Gym/ });
+    const target = screen.getByRole("button", { name: /^Gym/ });
     await fireEvent.dragOver(target, { dataTransfer: dt });
     await fireEvent.drop(target, { dataTransfer: dt });
     await waitFor(() =>
@@ -234,37 +234,26 @@ describe("picking songs in a list", () => {
     expect(within(menu).getByText("2 songs selected")).toBeTruthy();
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Add to playlist" }));
     const menus = screen.getAllByRole("menu");
-    expect(within(menus[menus.length - 1]).getByRole("menuitem", { name: "Gym" })).toBeTruthy();
+    expect(within(menus[menus.length - 1]).getByRole("menuitemcheckbox", { name: "Gym" })).toBeTruthy();
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove from this playlist" }));
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith("/api/playlists/3/entries/remove"))?.body).toEqual({ entry_ids: [10, 12] }),
     );
   });
 
-  it("says a song is already there, even while an earlier add's Undo is still up", async () => {
-    const real = globalThis.fetch;
-    let adds = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const res = await real(input, init);
-        if (!String(input).endsWith("/api/playlists/3/tracks") || init?.method !== "POST") return res;
-        const first = adds++ === 0;
-        const body = { added: first ? 1 : 0, already: first ? 0 : 1, added_ids: first ? [1] : [], playlist: GYM };
-        return new Response(JSON.stringify(body), { status: 200 });
-      }),
-    );
+  it("keeps the menu open while boxes are ticked, so a song can go in several", async () => {
+    extraPlaylists = [{ ...GYM, id: 4, name: "Chill" }];
     render(Shell, { view: onSongs(), modules: MODULES });
-    const addToGym = async () => {
-      await fireEvent.contextMenu(await rowOf("Alpha"));
-      await fireEvent.click(await screen.findByRole("menuitem", { name: "Add to playlist" }));
-      await fireEvent.click(await screen.findByRole("menuitem", { name: "Gym" }));
-    };
-    await addToGym();
-    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
-    await addToGym();
-    expect(await screen.findByText("Already in Gym")).toBeTruthy();
-    expect(calls.some((c) => c.url.includes("/entries/remove"))).toBe(false);
+    await fireEvent.contextMenu(await rowOf("Alpha"));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Add to playlist" }));
+    const gym = await screen.findByRole("menuitemcheckbox", { name: "Gym" });
+    expect(gym.getAttribute("aria-checked")).toBe("false");
+    await fireEvent.click(gym);
+    await fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Chill" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/playlists/4/tracks"))).toBe(true));
+    expect(screen.getByRole("menuitemcheckbox", { name: "Gym" })).toBeTruthy();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 
@@ -400,7 +389,7 @@ describe("the song menu", () => {
 describe("double-clicking in the library panel", () => {
   it("plays a playlist from its start", async () => {
     render(Shell, { view: new View(), modules: MODULES });
-    await fireEvent.dblClick(await screen.findByRole("button", { name: /Gym/ }));
+    await fireEvent.dblClick(await screen.findByRole("button", { name: /^Gym/ }));
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith("/api/playback/play"))?.body).toEqual({
         items: [{ track_id: 1 }, { track_id: 2 }, { track_id: 3 }],
@@ -425,7 +414,7 @@ describe("double-clicking in the library panel", () => {
 
   it("does nothing with playback off", async () => {
     render(Shell, { view: new View(), modules: ["playlists"] });
-    await fireEvent.dblClick(await screen.findByRole("button", { name: /Gym/ }));
+    await fireEvent.dblClick(await screen.findByRole("button", { name: /^Gym/ }));
     await new Promise((r) => setTimeout(r, 20));
     expect(calls.some((c) => c.url.includes("/api/playback"))).toBe(false);
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findInLibrary, findOwnAlbums, findOwnArtists, findOwnPlaylists, inLibrary, LIBRARY_LIMIT, libraryKeys, playlistKey } from "./libraryfind";
+import { findInLibrary, foundBy, findOwnAlbums, findOwnArtists, findOwnPlaylists, inLibrary, LIBRARY_LIMIT, libraryKeys, meantProducers, playlistKey } from "./libraryfind";
 import type { Track } from "./types";
 
 const t = (id: number, title: string, artist = "A", album: string | null = null): Track => ({
@@ -27,6 +27,23 @@ describe("findInLibrary", () => {
   it("puts exact and starting titles first", () => {
     const all = [t(1, "Love Me Do"), t(2, "Do"), t(3, "Doo Wop")];
     expect(findInLibrary(all, "do").found.map((x) => x.id)).toEqual([2, 3, 1]);
+  });
+
+  it("finds songs by who produced them, and says so only when nothing else does", () => {
+    const all = [t(1, "Impossible", "Lucy"), t(2, "Beat (prod. m8i)", "Lucy"), t(3, "Other", "Lucy")];
+    const by = new Map([[1, ["m8i", "jo"]], [2, ["m8i"]]]);
+    expect(findInLibrary(all, "m8i", by).found.map((x) => x.id)).toEqual([1, 2]);
+    expect(findInLibrary(all, "lucy m8i", by).found.map((x) => x.id)).toEqual([1, 2]);
+    expect(foundBy(all[0], "m8i", by.get(1))).toEqual(["m8i"]);
+    expect(foundBy(all[1], "m8i", by.get(2))).toEqual([]);
+    expect(foundBy(all[2], "m8i", undefined)).toEqual([]);
+  });
+
+  it("knows which producer was meant", () => {
+    const [a, b, c] = [{ name: "sorrow" }, { name: "Sorrow" }, { name: "sorrows" }];
+    expect(meantProducers([a, b, c], "sorrow")).toEqual([a, b]);
+    expect(meantProducers([c], "sorr")).toEqual([c]);
+    expect(meantProducers([a, c], "sorr")).toEqual([]);
   });
 
   it("finds nothing for an empty search, and caps a long list", () => {

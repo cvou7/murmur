@@ -11,7 +11,7 @@ use murmur_core::files::{self, Backup};
 use murmur_core::names::{ARTIST_JOIN, FILE_ARTIST_JOIN};
 use murmur_core::tags::{self, Details};
 use murmur_core::tracks::{self, Chosen};
-use murmur_core::Database;
+use murmur_core::{song_edits, Database};
 use serde::{Deserialize, Serialize};
 
 use crate::candidate::{Candidate, Current, Field};
@@ -120,6 +120,16 @@ pub fn current(db: &Database, track_id: i64) -> anyhow::Result<Current> {
     })
 }
 
+/// The details a file's folder or name can come from.
+fn details(s: &Snapshot) -> (&str, Option<&str>, Option<&str>, Option<&str>) {
+    (
+        &s.title,
+        s.artist.as_deref(),
+        s.album.as_deref(),
+        s.released.as_deref(),
+    )
+}
+
 /// Writes the taken fields of a candidate. Returns the song before and after.
 pub fn apply(
     db: &Database,
@@ -199,6 +209,21 @@ pub fn apply(
         }
     }
     let after = snapshot(db, track_id)?;
+    if details(&before) != details(&after) {
+        song_edits::edited(&db.conn(), track_id)?;
+    }
+    if let (true, Some(line), Some(first)) = (
+        after.artist != before.artist,
+        &after.artist,
+        c.artists.first(),
+    ) {
+        let over = t
+            .file_path
+            .as_deref()
+            .and_then(|p| tags::read(Path::new(p)).ok())
+            .and_then(|i| i.album_artist);
+        song_edits::pick_artists(&db.conn(), track_id, line, first, over.as_deref())?;
+    }
     Ok((before, after))
 }
 
@@ -256,6 +281,9 @@ pub fn undo(
         if let Err(e) = files::write_details(&db.conn(), Path::new(&p), &d, Backup::Yes) {
             tracing::warn!(file = %p, "details not put back in the file: {e}");
         }
+    }
+    if details(before) != details(after) {
+        song_edits::undone(&db.conn(), track_id)?;
     }
     Ok(())
 }

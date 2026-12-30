@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, within, render, screen, waitFor } from "@testing-library/svelte";
 import Shell from "./Shell.svelte";
 import { View } from "../lib/view.svelte";
 
@@ -221,7 +221,9 @@ describe("shell", () => {
             ? { playlists: [gym], folders: [] }
             : u.includes("/api/playback/waveform")
               ? { status: "computing" }
-              : { tracks: [TRACK], total: 1 };
+              : u.endsWith("/api/tracks/7")
+                ? TRACK
+                : { tracks: [TRACK], total: 1 };
         return new Response(JSON.stringify(body), { status: 200 });
       }),
     );
@@ -231,15 +233,98 @@ describe("shell", () => {
     const more = await waitFor(() => footer.querySelector<HTMLButtonElement>('button[aria-label="More for the playing song"]')!);
     await fireEvent.click(more);
     await fireEvent.click(await screen.findByRole("menuitem", { name: "Add to playlist" }));
-    const item = await screen.findByRole("menuitem", { name: "Gym" });
+    const item = await screen.findByRole("menuitemcheckbox", { name: "Gym" });
     await fireEvent.click(item);
     await waitFor(() => expect(posted).toEqual([{ url: "/api/playlists/3/tracks", body: { track_ids: [7] } }]));
+
+    // The menu stays open for more playlists; Escape closes it.
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.contextMenu(within(footer).getByRole("button", { name: "Next" }));
+    await fireEvent.contextMenu(within(footer).getByRole("slider", { name: "Seek" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await fireEvent.contextMenu(footer.querySelector(".right")!);
+    expect(await screen.findByRole("menuitem", { name: "Add to queue" })).toBeTruthy();
   });
 
   it("has no full-width waveform or its switch without playback", () => {
     render(Shell, { view: new View(), modules: ["downloads"] });
     expect(screen.queryByRole("slider", { name: "Seek (waveform)" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Full-width waveform" })).toBeNull();
+  });
+
+  it("plays a playlist double-clicked in the panel in its page's sort", async () => {
+    const posted: { url: string; body: unknown }[] = [];
+    const gym = { id: 3, name: "Gym", description: null, folder_id: null, track_count: 3, downloaded_count: 3, duration: 600, covers: [] };
+    const entries = ["Cello", "Alto", "Bass"].map((title, i) => ({
+      entry_id: i + 1,
+      position: i,
+      added_at: "2026-12-01T00:00:00Z",
+      track: { ...TRACK, id: i + 1, title },
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input);
+        if (init?.method === "POST") {
+          posted.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : null });
+          return new Response(null, { status: 204 });
+        }
+        const body = u.includes("/api/playback/state")
+          ? PLAYER_STATE
+          : u.match(/\/api\/playlists\/3/)
+            ? { ...gym, entries }
+            : u.includes("/api/playlists")
+              ? { playlists: [gym], folders: [] }
+              : u.includes("/api/playback/waveform")
+                ? { status: "computing" }
+                : { tracks: [], total: 0 };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    const view = new View();
+    view.setSort("playlist:3", { key: "title", desc: false });
+    render(Shell, { view, modules: ["playback", "playlists"] });
+    await fireEvent.dblClick((await screen.findByText("Gym")).closest("button")!);
+    await waitFor(() => expect(posted.find((p) => p.url.endsWith("/play"))?.body).toMatchObject({ items: [{ track_id: 2 }, { track_id: 3 }, { track_id: 1 }], start: 0 }));
+
+    // The button on its cover does the same, without opening the page.
+    posted.length = 0;
+    await fireEvent.click(screen.getByRole("button", { name: "Play Gym in the library" }));
+    await waitFor(() => expect(posted.find((p) => p.url.endsWith("/play"))?.body).toMatchObject({ items: [{ track_id: 2 }, { track_id: 3 }, { track_id: 1 }], start: 0 }));
+    expect(view.screen).not.toBe("playlist");
+  });
+
+  it("shows pause on the cover of the playlist that's playing", async () => {
+    const posted: string[] = [];
+    const gym = { id: 3, name: "Gym", description: null, folder_id: null, track_count: 1, downloaded_count: 1, duration: 200, covers: [] };
+    const state = { ...PLAYER_STATE, playing: true, from: { screen: "playlist", playlist: { id: 3, name: "Gym" } } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input);
+        if (init?.method === "POST") {
+          posted.push(u);
+          return new Response(null, { status: 204 });
+        }
+        const body = u.includes("/api/playback/state")
+          ? state
+          : u.includes("/api/playlists")
+            ? { playlists: [gym], folders: [] }
+            : u.includes("/api/playback/waveform")
+              ? { status: "computing" }
+              : { tracks: [], total: 0 };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    render(Shell, { view: new View(), modules: ["playback", "playlists"] });
+    await fireEvent.click(await screen.findByRole("button", { name: "Pause Gym in the library" }));
+    await waitFor(() => expect(posted.some((u) => u.endsWith("/toggle"))).toBe(true));
+    expect(posted.some((u) => u.endsWith("/play"))).toBe(false);
+    // Paused, the same button goes on where it was.
+    await fireEvent.click(await screen.findByRole("button", { name: "Play Gym in the library" }));
+    await waitFor(() => expect(posted.filter((u) => u.endsWith("/toggle"))).toHaveLength(2));
+    expect(posted.some((u) => u.endsWith("/play"))).toBe(false);
   });
 
   it("sends where a song is played from, and locates it there from the More menu", async () => {

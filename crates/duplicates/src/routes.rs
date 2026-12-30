@@ -109,10 +109,15 @@ struct MergeGroup {
 #[serde(deny_unknown_fields)]
 struct MergeBody {
     groups: Vec<MergeGroup>,
+    /// Send the other copies' files to the Recycle Bin too.
+    #[serde(default)]
+    recycle: bool,
 }
 
 /// `POST /merge {"groups": [{"keep", "merge": [...]}]}`: merges each group's
-/// songs into the one to keep, all or none, as one undoable step.
+/// songs into the one to keep, all or none, as one undoable step. With
+/// `"recycle": true` the others' files then go to the Recycle Bin; `stayed`
+/// lists the ones that couldn't, which doesn't undo the merge.
 async fn merge_groups(State(d): State<Duplicates>, b: Body<MergeBody>) -> Response {
     let b = match body(b) {
         Ok(b) => b,
@@ -126,22 +131,52 @@ async fn merge_groups(State(d): State<Duplicates>, b: Body<MergeBody>) -> Respon
     if pairs.is_empty() || pairs.len() > MAX {
         return error(StatusCode::BAD_REQUEST, "pick the songs to merge");
     }
-    // Bound first, so the lock isn't held while answering.
-    let r = merge::merge(&d.db.conn(), &pairs);
-    match r {
-        Ok(undo) => {
-            tracing::info!("merged {} songs into {}", pairs.len(), b.groups.len());
-            Json(json!({ "undo": undo, "merged": pairs.len() })).into_response()
+    let (merged, into, recycle) = (pairs.len(), b.groups.len(), b.recycle);
+    let done = tokio::task::spawn_blocking(move || {
+        if recycle {
+            return merge::merge_and_recycle(&d.db, &pairs, d.bin.as_ref());
         }
-        Err(e) => merge_error(e),
+        merge::merge(&d.db.conn(), &pairs).map(|undo| merge::Recycled {
+            undo,
+            ..Default::default()
+        })
+    });
+    match done.await {
+        Ok(Ok(r)) => {
+            tracing::info!(recycled = r.recycled, "merged {merged} songs into {into}");
+            for (path, why) in &r.stayed {
+                tracing::warn!("{path} stayed after its song was merged: {why}");
+            }
+            let stayed: Vec<_> = r
+                .stayed
+                .iter()
+                .map(|(path, why)| json!({ "path": path, "why": why }))
+                .collect();
+            Json(json!({
+                "undo": r.undo,
+                "merged": merged,
+                "recycled": r.recycled,
+                "stayed": stayed,
+            }))
+            .into_response()
+        }
+        Ok(Err(e)) => merge_error(e),
+        Err(e) => failed(e),
     }
 }
 
+/// `POST /merge/undo/{token}`: the copies are songs of their own again, and
+/// files that went to the Recycle Bin with the merge come back.
 async fn undo_merge(State(d): State<Duplicates>, Path(token): Path<i64>) -> Response {
-    let r = merge::undo(&d.db.conn(), token);
-    match r {
-        Ok(ids) => Json(json!({ "restored": ids })).into_response(),
-        Err(e) => undo_error(e),
+    let done =
+        tokio::task::spawn_blocking(move || merge::undo_with_files(&d.db, token, d.bin.as_ref()));
+    match done.await {
+        Ok(Ok(u)) => {
+            Json(json!({ "restored": u.restored, "files_missing": u.files_missing.len() }))
+                .into_response()
+        }
+        Ok(Err(e)) => undo_error(e),
+        Err(e) => failed(e),
     }
 }
 

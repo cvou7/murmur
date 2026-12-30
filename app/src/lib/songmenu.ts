@@ -130,7 +130,10 @@ export interface SongMenuParts {
   artist?: (() => void) | null;
   album?: (() => void) | null;
   inPlaylists?: MenuItem | null;
-  /** Single song only, in a folder: jumps to it in a playlist there. */
+  /** The playing song: saving its album for later, beside saving the song. */
+  saveAlbum?: MenuItem | null;
+  /** Single song only, in a folder: jumps to it in a playlist there, or to
+   *  the list the playing song is from. */
   showIn?: MenuItem | null;
   /** The list's own items that end the menu ("Done", "Remove from this playlist"). */
   end?: MenuItem[];
@@ -158,9 +161,12 @@ export const queueIds = (item: QueueItem) => [item.kind === "track" ? item.track
  * library first (a streaming entry), the way adding it from search does; one
  * whose title hasn't arrived yet can't be added. */
 export async function addQueueItem(playlists: Playlists, item: QueueItem, p: PlaylistRef) {
-  if (item.kind === "track") return playlists.addTracks(p, [item.track_id]);
+  if (item.kind === "track") {
+    await playlists.addTracks(p, [item.track_id]);
+    return [item.track_id];
+  }
   if (!item.title) return;
-  return playlists.addSongs(p, [
+  const added = await playlists.addSongs(p, [
     {
       url: item.url,
       source_id: "",
@@ -171,20 +177,17 @@ export async function addQueueItem(playlists: Playlists, item: QueueItem, p: Pla
       cover_url: item.cover_url,
     },
   ]);
+  return added.flatMap((t) => (t ? [t.id] : []));
 }
 
 /** The "Add to playlist" list: a new one first, then every playlist. */
 export function playlistItems(
   playlists: Playlists,
   add: (p: PlaylistRef) => Promise<unknown>,
-  /** The library ids of what would be added, to mark who has them already. */
+  /** The library ids of what would be added, to tick who has them already. */
   songs: readonly (number | null | undefined)[] = [],
-): MenuItem[] {
-  const holds = playlists.holding(songs);
-  return [
-    { label: "New playlist", run: () => void playlists.addToNew(add) },
-    ...playlists.list.map((p) => ({ label: p.name, icon: "playlist" as const, already: () => holds(p.id), run: () => void add(p) })),
-  ];
+): MenuEntry[] {
+  return [{ label: "New playlist", run: () => void playlists.addToNew(add) }, divider, ...playlists.checklist(add, songs)];
 }
 
 export function songMenu(songs: MenuSong[], parts: SongMenuParts): MenuEntry[] {
@@ -216,6 +219,7 @@ export function songMenu(songs: MenuSong[], parts: SongMenuParts): MenuEntry[] {
     const add = async (p: PlaylistRef) => {
       const ids = await trackIds(songs, parts);
       await playlists.addTracks(p, ids);
+      return ids;
     };
     out.push({ label: "Add to playlist", items: playlistItems(playlists, add, songs.map((s) => s.trackId)) });
   }
@@ -241,6 +245,7 @@ export function songMenu(songs: MenuSong[], parts: SongMenuParts): MenuEntry[] {
       }
     }
   }
+  if (parts.saveAlbum) out.push(parts.saveAlbum);
   if (songs.some((s) => s.trackId == null && s.song)) {
     out.push({ label: "Add to library", run: () => void trackIds(songs, parts) });
   }
@@ -283,26 +288,20 @@ export function songMenu(songs: MenuSong[], parts: SongMenuParts): MenuEntry[] {
     out.push({ label: "Add a producer…", run: () => addProducer(inLibrary) });
   }
 
-  // Edit lyrics: one song, in the library or only streaming.
-  const editLyrics = library.editLyrics;
-  if (editLyrics && one && (one.trackId != null || one.url)) {
+  // Look up and edit lyrics: one song, in the library or only streaming.
+  if (one && (one.trackId != null || one.url)) {
     const { title, artist, duration, trackId, url } = one;
     const song = trackId != null ? { kind: "track" as const, track_id: trackId } : { kind: "stream" as const, url: url! };
-    out.push({ label: "Edit lyrics…", run: () => editLyrics({ title, artist, duration, ...song }) });
+    const lookUpLyrics = library.lookUpLyrics;
+    if (lookUpLyrics) out.push({ label: "Look up lyrics…", run: () => lookUpLyrics({ title, artist, duration, ...song }) });
+    const editLyrics = library.editLyrics;
+    if (editLyrics) out.push({ label: "Edit lyrics…", run: () => editLyrics({ title, artist, duration, ...song }) });
   }
 
-  // Find new lyrics: several library songs at once. One song has Look again.
+  // Find new lyrics: several library songs at once. One song is looked up by hand.
   const findLyrics = library.findLyrics;
   if (findLyrics && inLibrary.length > 1) {
     out.push({ label: "Find new lyrics", run: () => findLyrics(inLibrary) });
-  }
-  const dropLyrics = library.dropFileLyrics;
-  if (dropLyrics && withFiles.length) {
-    out.push({
-      label: "Stop using file lyrics",
-      hint: "Drops the lyrics saved with the file and searches online. The file isn't changed",
-      run: () => dropLyrics(withFiles),
-    });
   }
 
   // Rating. Songs from the sites go into the library first,

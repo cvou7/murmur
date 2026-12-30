@@ -108,6 +108,29 @@ pub const MIGRATIONS: &[Migration] = &[
         );
     ",
     },
+    Migration {
+        version: 7,
+        name: "forget radios that may be random songs",
+        // Random answers used to be kept as radios, and can't be told apart
+        // now. Everything here is asked again when it's next needed.
+        sql: "
+        DELETE FROM discovery_cache WHERE key LIKE 'radio:%' OR key LIKE 'rec:%';
+    ",
+    },
+    Migration {
+        version: 8,
+        name: "recommended songs that stay until refreshed",
+        sql: "
+        CREATE TABLE discovery_recommended (
+            -- `<playlist id>:<when it was made>`: an id can be used again.
+            list  TEXT PRIMARY KEY,
+            songs TEXT NOT NULL,
+            -- How many times it has been refreshed, and the links shown before.
+            round INTEGER NOT NULL,
+            seen  TEXT NOT NULL
+        );
+    ",
+    },
 ];
 
 pub fn now() -> i64 {
@@ -132,6 +155,40 @@ pub fn cache(conn: &Connection, key: &str, value: &str, at: i64) -> rusqlite::Re
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, fetched_at = excluded.fetched_at",
         params![key, value, at],
     )?;
+    Ok(())
+}
+
+/// A playlist's recommended songs as they were last gathered.
+pub fn recommended(
+    conn: &Connection,
+    list: &str,
+) -> rusqlite::Result<Option<(String, i64, String)>> {
+    conn.query_row(
+        "SELECT songs, round, seen FROM discovery_recommended WHERE list = ?1",
+        [list],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
+pub fn keep_recommended(
+    conn: &Connection,
+    list: &str,
+    songs: &str,
+    round: i64,
+    seen: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO discovery_recommended (list, songs, round, seen) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (list) DO UPDATE
+         SET songs = excluded.songs, round = excluded.round, seen = excluded.seen",
+        params![list, songs, round, seen],
+    )?;
+    Ok(())
+}
+
+pub fn forget(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM discovery_cache WHERE key = ?1", [key])?;
     Ok(())
 }
 

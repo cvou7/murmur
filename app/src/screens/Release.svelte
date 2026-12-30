@@ -199,6 +199,7 @@
       if (a) t.library = { track_id: a.id, downloaded: hasFile(a) };
     });
     adding = false;
+    return added.flatMap((a) => (a ? [a.id] : []));
   }
 
   function playlistMenu(e: MouseEvent) {
@@ -453,11 +454,13 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-5);
+    gap: var(--space-3) var(--space-5);
     margin: var(--space-5) 0;
   }
   .play {
+    flex: none;
     width: var(--page-play);
     height: var(--page-play);
     display: grid;
@@ -488,6 +491,7 @@
     background: var(--color-surface-hover);
   }
   .add {
+    white-space: nowrap;
     height: var(--button-height);
     display: inline-flex;
     align-items: center;

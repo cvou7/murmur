@@ -1,17 +1,19 @@
 <script lang="ts">
-  // Resolve metadata: everything that's wrong with the songs in
-  // one place. One list is on screen at a time, picked by a tab and, inside
-  // it, a pill; so a long list never hides another.
-  //   Fixes             to say yes to: from catalogs, names from titles, songs
+  // Clean up: everything that needs fixing in the library, in one place. One
+  // list is on screen at a time, picked by a tab and, inside it, a pill; so a
+  // long list never hides another.
+  //   Song details      to say yes to: from catalogs, names from titles, songs
   //                     to pick a version for, artists the credits module
   //                     found, what the source changed, and removed songs.
-  //   Missing info      not searched yet (Find fixes asks the catalogs, only
-  //                     when pressed), and no match.
-  //   Duplicates, Music videos   the duplicates module's part.
+  //                     Also the ones not searched yet (Find fixes asks the
+  //                     catalogs, only when pressed), and with no match.
+  //   Duplicates        the duplicates module's part, music videos included.
+  //   Missing & leftover files (the library module).
   //   Recently changed  each with Undo, and what was left as it is.
   // Nothing changes until it's picked here.
   import Said from "../components/Said.svelte";
   import { onMount, untrack } from "svelte";
+  import LibraryCheck from "./LibraryCheck.svelte";
   import ArtistChange from "../components/ArtistChange.svelte";
   import Cover from "../components/Cover.svelte";
   import DetailChange from "../components/DetailChange.svelte";
@@ -51,6 +53,7 @@
     player = null,
     ratings = null,
     playlists = null,
+    filesOn = false,
   }: {
     view: View;
     credits: Credits | null;
@@ -59,6 +62,8 @@
     player?: Player | null;
     ratings?: Ratings | null;
     playlists?: Playlists | null;
+    /** The library module is on: its missing and leftover files have a tab. */
+    filesOn?: boolean;
   } = $props();
   const metadata = useMetadata();
 
@@ -110,16 +115,15 @@
       { id: "found", label: "Missing artists", n: found.length },
       { id: "site", label: "Changed online", n: site.length },
       { id: "gone", label: "No longer online", n: gone.length },
-    ],
-    lookup: [
       { id: "unasked", label: "Not searched yet", n: unasked.length },
       { id: "nothing", label: "No match", n: nothing.length },
     ],
     copies: [
       { id: "copies", label: "Same song", n: groupsOf("sure") },
       { id: "maybe", label: "Possible matches", n: groupsOf("maybe") },
+      { id: "videos", label: "Music videos", n: duplicates?.videos.length ?? 0 },
     ],
-    videos: [{ id: "videos", label: "Music videos", n: duplicates?.videos.length ?? 0 }],
+    files: [],
     changed: [
       { id: "changed", label: "Changed", n: changed },
       { id: "fine", label: "Marked as fine", n: resolve?.dismissed.length ?? 0 },
@@ -130,27 +134,27 @@
   const details = $derived(resolve != null || credits != null);
   const tabs = $derived.by(() => {
     const out: { id: ResolveTab; label: string }[] = [];
-    if (details) out.push({ id: "fixes", label: "Fixes" });
-    if (resolve) out.push({ id: "lookup", label: "Missing info" });
-    if (duplicates) out.push({ id: "copies", label: "Duplicates" }, { id: "videos", label: "Music videos" });
+    if (details) out.push({ id: "fixes", label: "Song details" });
+    if (duplicates) out.push({ id: "copies", label: "Duplicates" });
+    if (filesOn) out.push({ id: "files", label: "Missing & leftover" });
     if (details && total("changed")) out.push({ id: "changed", label: "Recently changed" });
     return out;
   });
   const tab = $derived<ResolveTab>(tabs.some((t) => t.id === view.resolveTab) ? view.resolveTab! : (tabs[0]?.id ?? "fixes"));
-  // Opens where there's something to do, then stays put: songs that move to
-  // Fixes while they're looked up don't take the page along.
+  // Opens where there's something to do, then stays put.
   $effect(() => {
     if (view.resolveTab || (resolve && !resolve.loaded)) return;
     untrack(() => {
-      if (!details) view.resolveTab = "copies";
-      else view.resolveTab = !total("fixes") && total("lookup") ? "lookup" : "fixes";
+      view.resolveTab = tabs[0]?.id ?? null;
     });
   });
 
   let picked = $state<Partial<Record<ResolveTab, Group>>>({});
-  const pills = $derived(parts[tab].filter((p) => p.n > 0));
+  // The two duplicates lists that can be checked stay, even while empty.
+  const always = (p: Part) => p.id === "copies" || p.id === "videos";
+  const pills = $derived(parts[tab].filter((p) => p.n > 0 || always(p)));
   // The last one of a list was dealt with: on to the next list.
-  const part = $derived<Group | null>(pills.find((p) => p.id === picked[tab])?.id ?? pills[0]?.id ?? null);
+  const part = $derived<Group | null>(pills.find((p) => p.id === picked[tab])?.id ?? pills.find((p) => p.n > 0)?.id ?? pills[0]?.id ?? null);
 
   let scroller: HTMLDivElement | undefined = $state();
   function show(t: ResolveTab, p?: Group) {
@@ -315,7 +319,7 @@
 <section class="resolve">
   <header>
     <div class="top">
-      <h1>{details ? "Resolve metadata" : "Find duplicates"}</h1>
+      <h1>Clean up</h1>
       {#if resolve && progress?.running}
         <div class="running" role="status">
           <Loading label="Finding fixes" />
@@ -331,11 +335,11 @@
         </button>
       {/each}
     </div>
-    {#if tab !== "videos" && pills.length}
+    {#if pills.length}
       <div class="pills" role="tablist" aria-label="Which list">
         {#each pills as p (p.id)}
           <button role="tab" class="pill" class:active={part === p.id} aria-selected={part === p.id} onclick={() => show(tab, p.id)}>
-            {p.label} <span class="n tabular">{p.n.toLocaleString()}</span>
+            {p.label}{#if p.n}{" "}<span class="n tabular">{p.n.toLocaleString()}</span>{/if}
           </button>
         {/each}
       </div>
@@ -343,9 +347,11 @@
   </header>
 
   <div class="scroll" data-scroll bind:this={scroller}>
-    {#if tab === "copies" || tab === "videos"}
+    {#if tab === "files"}
+      <LibraryCheck />
+    {:else if tab === "copies"}
       {#if duplicates}
-        <DuplicateLists part={tab === "videos" ? "videos" : part === "maybe" ? "maybe" : "copies"} {duplicates} {player} {ratings} {playlists} />
+        <DuplicateLists part={part === "videos" ? "videos" : part === "maybe" ? "maybe" : "copies"} {duplicates} {player} {ratings} {playlists} />
       {/if}
     {:else if resolve && !resolve.loaded}
       <div class="wait"><Loading label="Reading your library" /></div>
@@ -355,10 +361,8 @@
 
       {#if part === null}
         <p class="none">
-          {#if tab === "lookup"}
-            No song is missing info. Ones without an album, an artist or a full release date show up here.
-          {:else if unasked.length}
-            No fixes waiting. {unasked.length.toLocaleString()} {unasked.length === 1 ? "song hasn't" : "songs haven't"} been searched yet: see Missing info.
+          {#if unasked.length}
+            No fixes waiting.
           {:else}
             No fixes waiting.
           {/if}
@@ -528,7 +532,7 @@
         <div class="part-head">
           {@render lede(
             progress?.running
-              ? "You can keep using Murmur. Songs move to Fixes as matches are found."
+              ? "You can keep using Murmur. Songs move to the other lists as matches are found."
               : `Find fixes searches MusicBrainz, Apple Music, Deezer and YouTube Music, ${howLong(unasked.length)} for ${unasked.length === 1 ? "this song" : `these ${unasked.length.toLocaleString()}`}. Nothing changes until you apply it.`,
           )}
           {#if !progress?.running}

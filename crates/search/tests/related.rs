@@ -181,7 +181,11 @@ impl Backend for Videos {
         Box::pin(async { Ok(json("ytmusic_songs.json")) })
     }
     fn ytmusic_next(&self, _: Value) -> BoxFuture<'_, anyhow::Result<Value>> {
-        let rows: Vec<Value> = self
+        let seed = serde_json::json!({ "playlistPanelVideoRenderer": {
+            "videoId": "aaaaaaaaaaa",
+            "title": { "runs": [{ "text": "Anything" }] },
+        } });
+        let mut rows: Vec<Value> = self
             .0
             .iter()
             .enumerate()
@@ -197,6 +201,7 @@ impl Backend for Videos {
                 } })
             })
             .collect();
+        rows.push(seed);
         Box::pin(async { Ok(Value::Array(rows)) })
     }
     fn web_page(&self, _: String) -> BoxFuture<'_, anyhow::Result<String>> {
@@ -233,7 +238,8 @@ async fn a_video_is_swapped_for_its_song_or_left_out() {
         &seed(
             Some("https://music.youtube.com/watch?v=aaaaaaaaaaa"),
             "Anything",
-            "Anyone",
+            // Some of the radio is by the artist asked about, as in a real one.
+            a.artist.as_deref().unwrap(),
         ),
     )
     .await
@@ -254,7 +260,7 @@ impl Backend for Uploads {
     }
     fn ytmusic_next(&self, body: Value) -> BoxFuture<'_, anyhow::Result<Value>> {
         let real = body["videoId"] != "aaaaaaaaaaa";
-        let rows: Vec<Value> = self
+        let mut rows: Vec<Value> = self
             .artists
             .iter()
             .enumerate()
@@ -266,6 +272,10 @@ impl Backend for Uploads {
                 } })
             })
             .collect();
+        rows.push(serde_json::json!({ "playlistPanelVideoRenderer": {
+            "videoId": "aaaaaaaaaaa",
+            "title": { "runs": [{ "text": "Weird Fishes / Arpeggi" }] },
+        } }));
         Box::pin(async move {
             if real {
                 Ok(json("ytm_radio.json"))
@@ -303,4 +313,65 @@ async fn strangers_uploads_are_dropped_but_an_artists_own_are_kept() {
     // A small artist's radio is uploads too, but theirs are among them.
     let found = from_uploads("Tiny Rapper", &["Somebody", "Tiny Rapper", "Another"]).await;
     assert_eq!(found.len(), 3);
+}
+
+/// Catalog songs by strangers, as YouTube Music answers for some uploads,
+/// with or without the song asked about. Another upload has the real radio.
+struct Strangers {
+    with_seed: bool,
+}
+
+impl Backend for Strangers {
+    fn ytmusic(&self, _: &str, _: Filter) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async { Ok(json("ytmusic_songs.json")) })
+    }
+    fn ytmusic_next(&self, body: Value) -> BoxFuture<'_, anyhow::Result<Value>> {
+        let real = body["videoId"] != "aaaaaaaaaaa";
+        let row = |id: String, artist: &str| {
+            serde_json::json!({ "playlistPanelVideoRenderer": {
+                "videoId": id,
+                "title": { "runs": [{ "text": format!("Song {id}") }] },
+                "longBylineText": { "runs": [{ "text": artist }] },
+                "navigationEndpoint": { "watchEndpoint": {
+                    "watchEndpointMusicSupportedConfigs": { "watchEndpointMusicConfig": {
+                        "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" } } } },
+            } })
+        };
+        let mut rows: Vec<Value> = (0..16)
+            .map(|i| row(format!("random{i:05}"), "Stranger"))
+            .collect();
+        if self.with_seed {
+            rows.insert(0, row("aaaaaaaaaaa".into(), "Radiohead"));
+        }
+        Box::pin(async move {
+            if real {
+                Ok(json("ytm_radio.json"))
+            } else {
+                Ok(Value::Array(rows))
+            }
+        })
+    }
+    fn web_page(&self, _: String) -> BoxFuture<'_, anyhow::Result<String>> {
+        Box::pin(async { anyhow::bail!("not used") })
+    }
+    fn yt_dlp(&self, _: Vec<OsString>) -> BoxFuture<'_, anyhow::Result<Value>> {
+        Box::pin(async { anyhow::bail!("not used") })
+    }
+    fn yt_dlp_problem(&self) -> Option<String> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn random_catalog_songs_are_not_taken_for_a_radio() {
+    for with_seed in [false, true] {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let fake = Box::new(Strangers { with_seed });
+        let s = Search::with_backend(db, &SearchConfig::default(), fake);
+        let link = Some("https://music.youtube.com/watch?v=aaaaaaaaaaa");
+        let seed = seed(link, "Weird Fishes / Arpeggi", "Radiohead");
+        let found = Related::related(&s, &seed).await.unwrap();
+        assert!(!found.is_empty());
+        assert!(!found.iter().any(|s| s.title.starts_with("Song random")));
+    }
 }

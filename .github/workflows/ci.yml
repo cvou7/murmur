@@ -43,3 +43,5 @@ jobs:
       - run: npm run backend
       - run: cargo clippy --all-targets -- -D warnings
         working-directory: app/src-tauri
+      - run: cargo test
+        working-directory: app/src-tauri

@@ -17,9 +17,7 @@ export type ScreenId =
   | "discover"
   | "battle"
   | "resolve"
-  | "check"
   | "import"
-  | "organize"
   | "settings";
 
 export interface ScreenDef {
@@ -48,10 +46,10 @@ export const SCREENS: readonly ScreenDef[] = [
   { id: "history", label: "History", icon: "history", modules: ["playback"], inPanel: true },
   // What was played over a week, month, year or ever, and Wrapped.
   { id: "stats", label: "Stats", icon: "stats", modules: ["stats"], inPanel: true },
-  // What's wrong with songs' details, with fixes, the artists the
-  // credits module found, and copies of the same song. Listed only
-  // while there's something on it; Settings opens it for duplicates too.
-  { id: "resolve", label: "Resolve metadata", icon: "resolve", modules: ["metadata", "credits", "duplicates"], inPanel: true },
+  // Clean up: what's wrong with songs' details (with fixes and the artists the
+  // credits module found), copies of the same song, and missing and leftover
+  // files. Listed only while a song has something on it; Settings always opens it.
+  { id: "resolve", label: "Clean up", icon: "resolve", modules: ["metadata", "credits", "duplicates", "library"], inPanel: true },
   { id: "search", label: "Search", icon: "search", modules: ["search"], inPanel: false },
   // Artist and release pages: from the sites (search) and from the library (artists).
   { id: "artist", label: "Artist", icon: "search", modules: ["search", "artists"], inPanel: false },
@@ -66,15 +64,11 @@ export const SCREENS: readonly ScreenDef[] = [
   { id: "autoplaylist", label: "Auto playlist", icon: "playlist", modules: ["autoplaylists"], inPanel: false },
   // A battle, opened from a "Battle" menu item.
   { id: "battle", label: "Battle", icon: "songs", modules: ["battle"], inPanel: false },
-  // Missing files, opened from Settings.
-  { id: "check", label: "Library check", icon: "songs", modules: ["library"], inPanel: false },
   // Import: playlist links, MusicBee, Last.fm and
   // ListenBrainz. Opened from the library panel's + menu and from Settings.
   { id: "import", label: "Import", icon: "songs", modules: ["playlist_import", "playlists", "musicbee", "lastfm", "listenbrainz"], inPanel: false },
-  // Organize files, opened from Settings and the song menu.
-  { id: "organize", label: "Organize files", icon: "folder", modules: ["organize"], inPanel: false },
   // Only modules with settings of their own give the Settings screen a reason to exist.
-  { id: "settings", label: "Settings", icon: "settings", modules: ["downloads", "playback", "library", "musicbee", "lastfm", "listenbrainz", "lyrics", "discord", "backup", "react", "duplicates", "extension", "subsonic"], inPanel: false },
+  { id: "settings", label: "Settings", icon: "settings", modules: ["downloads", "playback", "library", "musicbee", "lastfm", "listenbrainz", "lyrics", "discord", "backup", "react", "duplicates", "organize", "extension", "subsonic"], inPanel: false },
 ];
 
 export function availableScreens(modulesOn: readonly string[]): ScreenDef[] {

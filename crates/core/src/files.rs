@@ -22,7 +22,8 @@
 //!   the tag editor changes a song's tags with [`edit_song`],
 //!   which always keeps a copy first and which [`put_back_song`] undoes; and
 //!   "Remove from library" with its delete switch on sends a
-//!   song's file to the Recycle Bin with [`recycle`]. Nothing is ever deleted
+//!   song's file to the Recycle Bin with [`recycle`], as do merging copies
+//!   with its switch on and Delete in the Leftover files list. Nothing is ever deleted
 //!   outright: a file that can't go to the Recycle Bin stays where it is.
 
 use std::io::Write;
@@ -61,12 +62,49 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 
-/// Remembers that the file at `path` was removed from the library on
+/// Why each of those files was left out, for the Leftover files list. Kept
+/// apart: files left out before this was noted have no row here.
+pub const LEFT_OUT_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "why a file was left out of the library",
+    sql: "
+    CREATE TABLE left_out_reasons (
+        path_key TEXT PRIMARY KEY,
+        -- As it was written, since the key is all lower case.
+        path     TEXT NOT NULL,
+        why      TEXT NOT NULL,
+        -- The song it's about, by library ID: merged into, or swapped for.
+        song     INTEGER
+    );
+    ",
+}];
+
+/// Why a file on disk isn't in the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// Its song was removed from the library.
+    Removed,
+    /// Its song was merged into this one.
+    Merged(i64),
+    /// This song plays another file now.
+    Swapped(i64),
+}
+
+/// Remembers that the file at `path` was left out of the library on
 /// purpose, so scans skip it. The file itself is never touched.
-pub fn leave_out(conn: &Connection, path: &str) -> rusqlite::Result<()> {
+pub fn leave_out(conn: &Connection, path: &str, why: LeftOut) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO left_out_files (path_key) VALUES (?1)",
         [path_key(path)],
+    )?;
+    let (name, song) = match why {
+        LeftOut::Removed => ("removed", None),
+        LeftOut::Merged(id) => ("merged", Some(id)),
+        LeftOut::Swapped(id) => ("swapped", Some(id)),
+    };
+    conn.execute(
+        "INSERT OR REPLACE INTO left_out_reasons (path_key, path, why, song) VALUES (?1, ?2, ?3, ?4)",
+        params![path_key(path), path, name, song],
     )?;
     Ok(())
 }
@@ -74,11 +112,64 @@ pub fn leave_out(conn: &Connection, path: &str) -> rusqlite::Result<()> {
 /// Puts a file back on the list of files the library reads (it was dropped
 /// on the app again).
 pub fn take_back(conn: &Connection, path: &str) -> rusqlite::Result<()> {
-    conn.execute(
-        "DELETE FROM left_out_files WHERE path_key = ?1",
-        [path_key(path)],
-    )?;
+    for table in ["left_out_files", "left_out_reasons"] {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE path_key = ?1"),
+            [path_key(path)],
+        )?;
+    }
     Ok(())
+}
+
+/// Why files were left out, where it's known: `path_key` to the reason.
+pub fn left_out_reasons(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::HashMap<String, LeftOut>> {
+    let mut st = conn.prepare("SELECT path_key, why, song FROM left_out_reasons")?;
+    let rows = st.query_map([], |r| {
+        let song: Option<i64> = r.get(2)?;
+        let why = match (r.get::<_, String>(1)?.as_str(), song) {
+            ("merged", Some(id)) => LeftOut::Merged(id),
+            ("swapped", Some(id)) => LeftOut::Swapped(id),
+            _ => LeftOut::Removed,
+        };
+        Ok((r.get(0)?, why))
+    })?;
+    rows.collect()
+}
+
+/// Left-out files that Murmur made itself (its downloads), with their real
+/// paths: they're its own to list, wherever they are.
+pub fn left_out_owned(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "SELECT o.path FROM left_out_files l JOIN owned_files o ON o.path_key = l.path_key",
+    )?;
+    let rows = st.query_map([], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// Whether a song in the library plays this very file, also when its path
+/// goes through a linked folder or another drive letter.
+pub fn in_library(conn: &Connection, p: &Path) -> rusqlite::Result<bool> {
+    let want = key(p);
+    let name = |s: &str| s.rsplit('\\').next().unwrap_or_default().to_string();
+    let real = std::fs::canonicalize(p).ok();
+    let mut st = conn.prepare("SELECT file_path FROM tracks WHERE file_path IS NOT NULL")?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let path: String = r.get(0)?;
+        let k = path_key(&path);
+        // A link to the folder leaves the file's own name as it is, so only
+        // files called the same are worth asking the disk about.
+        if k == want
+            || (real.is_some()
+                && name(&k) == name(&want)
+                && std::fs::canonicalize(&path).ok() == real)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Every file left out of the library, as `path_key`s.
@@ -380,6 +471,7 @@ pub fn edit_owned(
     edit: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), FileError> {
     check_owned(conn, p)?;
+    let was = stamp(p)?;
     if backup_first == Backup::Yes {
         backup(conn, p)?;
     }
@@ -387,7 +479,26 @@ pub fn edit_owned(
         std::fs::copy(p, tmp)?;
         edit(tmp).map_err(std::io::Error::other)
     })?;
-    record(conn, p)
+    record(conn, p)?;
+    follow(conn, p, was);
+    Ok(())
+}
+
+/// After Murmur's own change to a song's file: see
+/// [`crate::song_edits::file_followed`]. The file is already written, so a
+/// problem here only costs Undo of an organize run.
+fn follow(conn: &Connection, p: &Path, was: (i64, i64)) {
+    let done = stamp(p).map_err(FileError::from).and_then(|now| {
+        Ok(crate::song_edits::file_followed(
+            conn,
+            &stored_path(p),
+            was,
+            now,
+        )?)
+    });
+    if let Err(e) = done {
+        tracing::warn!(file = %p.display(), "organize runs don't know Murmur changed the file: {e}");
+    }
 }
 
 /// Writes a song's title and artist into a file Murmur made (see
@@ -459,6 +570,7 @@ pub fn edit_song(
     if ours {
         record(conn, p)?;
     }
+    follow(conn, p, was);
     let (size, modified_ns) = stamp(p)?;
     Ok(EditedSong {
         backup: kept,
@@ -502,6 +614,7 @@ pub fn put_back_song(
     if ours {
         record(conn, p)?;
     }
+    follow(conn, p, (edit.size, edit.modified_ns));
     Ok(stamp(p)?)
 }
 
@@ -534,8 +647,8 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Moves a library file to a new name on the same drive (auto-organize; only
-///  when the user runs it). Refused when anything is at `to`:
+/// Moves a library file to a new name on the same drive (auto-organize: when
+/// the user runs it, or once they've turned it on). Refused when anything is at `to`:
 /// a file is never replaced. Missing folders on the way are made and
 /// returned, outermost first, so Undo can take them away again. A file
 /// Murmur made stays on record as Murmur's in its new place.
@@ -582,6 +695,36 @@ pub fn move_file(conn: &Connection, from: &Path, to: &Path) -> Result<Vec<PathBu
         params![key(from), key(to), to.display().to_string()],
     )?;
     Ok(made)
+}
+
+/// Shows a file in the system's file manager. Nothing is opened or changed.
+pub fn reveal(path: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer wants backslashes, and answers with exit code 1 even when it worked.
+        let p = path.replace('/', "\\");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{p}\""))
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", path])
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_default();
+        std::process::Command::new("xdg-open").arg(dir).spawn()?;
+        Ok(())
+    }
 }
 
 /// Where a file goes when the user deletes it: the system's Recycle Bin
@@ -633,7 +776,7 @@ impl Bin for SystemBin {
 }
 
 /// Sends a song's file to the bin, when the user asked for it (Remove from
-/// library with its delete switch on). Only a plain file: never a folder or
+/// library or a merge with the delete switch on, or Leftover files). Only a plain file: never a folder or
 /// a link. Murmur's record of a file it made stays, so a file Undo puts back
 /// is still Murmur's (the bin keeps its size and modified time).
 pub fn recycle(bin: &dyn Bin, p: &Path) -> Result<(), FileError> {

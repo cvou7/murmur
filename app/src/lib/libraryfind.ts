@@ -2,16 +2,21 @@
 // typed, the same forgiving way lists are searched (find.ts), best first:
 // songs whose title starts with the words, then the rest in library order.
 
-import { matches, normalize, query } from "./find";
+import { matches, normalize, query, type Query } from "./find";
 import type { Track } from "./types";
 
 /** Most songs the pill shows; a longer list asks for a narrower search. */
 export const LIBRARY_LIMIT = 200;
 
-export function findInLibrary(tracks: readonly Track[], text: string): { found: Track[]; total: number } {
+/** `credited`: the people behind each song (its producers), who find it too. */
+export function findInLibrary(
+  tracks: readonly Track[],
+  text: string,
+  credited?: ReadonlyMap<number, string[]>,
+): { found: Track[]; total: number } {
   const q = query(text);
   if (!q) return { found: [], total: 0 };
-  const hits = tracks.filter((t) => matches(q, [t.title, t.artist, t.album]));
+  const hits = tracks.filter((t) => songFits(q, t, credited));
   const first = normalize(text);
   const rank = (t: Track) => {
     const title = normalize(t.title);
@@ -20,6 +25,21 @@ export function findInLibrary(tracks: readonly Track[], text: string): { found: 
   // Array.sort is stable: equal ranks keep the library's order.
   const found = [...hits].sort((a, b) => rank(a) - rank(b));
   return { found: found.slice(0, LIBRARY_LIMIT), total: hits.length };
+}
+
+/** Whether a song of a list fits its search box: by title, artist, album or
+ *  the people credited on it (its producers). */
+export function songFits(q: Query, t: Track, credited?: ReadonlyMap<number, string[]>): boolean {
+  return matches(q, [t.title, t.artist, t.album, ...(credited?.get(t.id) ?? [])]);
+}
+
+/** The credited people a song was found by, when its own title, artist and
+ *  album don't say why it's there. */
+export function foundBy(t: Track, text: string, names: readonly string[] | undefined): string[] {
+  const q = query(text);
+  if (!q || !names?.length || matches(q, [t.title, t.artist, t.album])) return [];
+  const word = (w: string): Query => ({ words: [w] });
+  return names.filter((n) => q.words.some((w) => matches(word(w), [n])));
 }
 
 // ----- Artists, albums and playlists of the user's own -------
@@ -102,6 +122,14 @@ export function findOwnProducers<P extends { name: string; tracks: number[] }>(l
     .filter((p) => matches(q, [p.name]))
     .sort((a, b) => rank(a) - rank(b) || b.tracks.length - a.tracks.length)
     .slice(0, OWN_LIMIT);
+}
+
+/** Whose songs to show for what was typed: everyone with exactly that name,
+ *  else the only one it fits. `found` is what findOwnProducers gave. */
+export function meantProducers<P extends { name: string }>(found: readonly P[], text: string): P[] {
+  const name = normalize(text);
+  const exact = found.filter((p) => normalize(p.name) === name);
+  return exact.length ? exact : found.length === 1 ? [...found] : [];
 }
 
 /** The user's playlists whose name matches. */

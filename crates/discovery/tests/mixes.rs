@@ -197,7 +197,8 @@ async fn a_playlist_gets_songs_that_go_with_it_and_arent_in_it() {
         a.track("Alpha one", "Alpha", None),
     ];
     let ask = |extra: Value| {
-        let mut body = json!({ "track_ids": ids });
+        let playlist = json!({"id": 1, "created_at": "2026-01-02T03:04:05Z"});
+        let mut body = json!({ "playlist": playlist, "track_ids": ids });
         for (k, v) in extra.as_object().unwrap() {
             body[k] = v.clone();
         }
@@ -206,8 +207,11 @@ async fn a_playlist_gets_songs_that_go_with_it_and_arent_in_it() {
     let settled = |body: Value| {
         let a = &a;
         async move {
+            let mut body = body;
             for _ in 0..500 {
                 let (status, v) = a.call("POST", "/recommend", Some(body.clone())).await;
+                // Refresh is asked once; after that only for progress.
+                body.as_object_mut().unwrap().remove("refresh");
                 assert_eq!(status, 200, "{v}");
                 if v["refreshing"] != true {
                     return v;
@@ -218,16 +222,41 @@ async fn a_playlist_gets_songs_that_go_with_it_and_arent_in_it() {
         }
     };
     let v = settled(ask(json!({}))).await;
-    assert_eq!(songs(&v).len(), 10);
+    assert!((10..=20).contains(&songs(&v).len()));
     assert!(!titles(&v).contains(&"Alpha one".to_string()));
     assert!(songs(&v)
         .iter()
         .all(|s| !s["reason"].as_str().unwrap().is_empty()));
 
-    // Another round leaves out what's been shown.
+    // Asked again, a day later or with the playlist changed, it's the same
+    // list, and the sites aren't asked.
+    a.db.conn()
+        .execute("UPDATE discovery_cache SET fetched_at = 0", [])
+        .unwrap();
+    let asked = a.sites.asked.load(Ordering::SeqCst);
+    let same = settled(ask(json!({}))).await;
+    assert_eq!(songs(&same), songs(&v));
+    let fewer = settled(ask(json!({ "track_ids": [ids[0]] }))).await;
+    assert_eq!(songs(&fewer), songs(&v));
+    assert_eq!(a.sites.asked.load(Ordering::SeqCst), asked);
+
+    // A song since added to the playlist drops out; the rest stay in place.
+    let first = songs(&v)[0].clone();
+    let added = a.track(
+        first["title"].as_str().unwrap(),
+        first["artist"].as_str().unwrap(),
+        None,
+    );
+    let with = settled(ask(json!({ "track_ids": [ids[0], ids[1], added] }))).await;
+    assert!(!titles(&with).contains(&first["title"].as_str().unwrap().to_string()));
+    let kept = &songs(&v)[1..];
+    assert!(kept.iter().all(|s| songs(&with).contains(s)));
+
+    // Refreshing leaves out what's been shown, and that list is kept in turn.
     let shown: Vec<Value> = songs(&v).iter().map(|s| s["url"].clone()).collect();
-    let next = settled(ask(json!({ "round": 1, "skip": shown }))).await;
+    let next = settled(ask(json!({ "refresh": true }))).await;
     assert!(songs(&next).iter().all(|s| !shown.contains(&s["url"])));
+    assert_eq!(songs(&settled(ask(json!({}))).await), songs(&next));
 
     // "Not for me" takes it out at once, and it isn't offered again.
     let gone = songs(&next)[0].clone();
@@ -239,12 +268,20 @@ async fn a_playlist_gets_songs_that_go_with_it_and_arent_in_it() {
         .call("POST", "/recommend/dismiss", Some(not_for_me(true)))
         .await;
     assert_eq!(status, 204);
-    let again = settled(ask(json!({ "round": 1, "skip": shown }))).await;
+    let again = settled(ask(json!({}))).await;
     assert!(songs(&again).iter().all(|s| s["url"] != gone["url"]));
-    let fresh = settled(ask(json!({ "round": 2 }))).await;
+    let fresh = settled(ask(json!({ "refresh": true }))).await;
     assert!(songs(&fresh).iter().all(|s| s["url"] != gone["url"]));
     a.call("POST", "/recommend/dismiss", Some(not_for_me(false)))
         .await;
-    let back = settled(ask(json!({ "round": 1, "skip": shown }))).await;
-    assert!(songs(&back).iter().any(|s| s["url"] == gone["url"]));
+    // Undone before a refresh, it's back where it was.
+    let gone = songs(&fresh)[0].clone();
+    let turn = |on: bool| {
+        json!({"url": gone["url"], "title": gone["title"], "artist": gone["artist"],
+               "duration": gone["duration"], "dismissed": on})
+    };
+    a.call("POST", "/recommend/dismiss", Some(turn(true))).await;
+    a.call("POST", "/recommend/dismiss", Some(turn(false)))
+        .await;
+    assert_eq!(songs(&settled(ask(json!({}))).await), songs(&fresh));
 }

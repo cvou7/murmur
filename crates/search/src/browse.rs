@@ -101,7 +101,7 @@ pub(crate) struct Caches {
     discographies: Kept<Discography>,
     related: Kept<Vec<ArtistRef>>,
     sets: Kept<SetInfo>,
-    releases: Kept<Release>,
+    pub(crate) releases: Kept<Release>,
     /// A release's songs still listed by their music video.
     videos: Kept<HashSet<String>>,
     /// The song each music video is of, where one was surely found.
@@ -1000,7 +1000,7 @@ impl Search {
 
     /// A release page as its site has it now, with its songs that are
     /// still listed by their music video.
-    async fn read_release(
+    pub(crate) async fn read_release(
         &self,
         site: Site,
         id: &str,

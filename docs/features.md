@@ -22,12 +22,14 @@ What Murmur does, and where to find it.
 
 - **Waveform:** click or drag to seek. The full-width one can be turned off with its button in the player bar.
 - **Lyrics** follow the song when timed ones exist. Under **Settings > Lyrics** you can add romaji (and the same for Russian, Korean and Chinese) and a translation into your own language, both worked out on your computer.
+- **Messy titles:** a song titled "Song prod someone (free dl)" is looked up as "Song" too, so SoundCloud uploads find their lyrics. If the upload is longer or shorter than the release, shift the lines in **Time it**.
 - **Your own lyrics:** choose **Edit lyrics…** in a song's menu to write them, then tap along to time them. For a downloaded song, Murmur can also try to time them for you. **Share** sends your own to LRCLIB, so others get them.
-- **Better lyrics later:** **Find new lyrics**, in the menu of songs and playlists and under **Settings > Lyrics**, asks the sites again. Your own lyrics are left alone.
+- **Picking them yourself:** choose **Look up lyrics…** in a song's menu to read what each site has and pick one. You can change the title and artist and search again.
+- **Better lyrics later:** **Find new lyrics**, in the menu of several songs or a playlist and under **Settings > Lyrics**, asks the sites again. Your own lyrics are left alone. To drop the lyrics saved in your files and search online instead, use **Stop using them** under **Settings > Lyrics**.
 - **Full screen** shows the cover and large lyrics, with effects that move with the music. Songs with an official video can show that too. If Murmur doesn't find it, **Pick a video…** takes a YouTube link. Press Esc to leave.
 - **Sound:** a 10-band equalizer, playback speed, volume normalizing and crossfade. Your files stay as they are. The **Sound** button on the player bar has the equalizer, speed and crossfade.
 - **Highlights:** right-click the waveform and choose **Mark a highlight**, or Shift and drag on the seek bar. The highlights button can then play only those parts.
-- **Sleep timer** and **Stop after this song** are in the player bar's ⋯ menu.
+- **Sleep timer** and **Stop after this song** are in the playing song's menu: the player bar's ⋯, or a right-click on the player bar or Now Playing.
 
 ## Playlists
 
@@ -39,6 +41,7 @@ What Murmur does, and where to find it.
 
 - **Themes:** under **Settings > Appearance**, pick Dark, Light, Cocoa, Slate, colors matched to the cover, or your own.
 - **Edit layout:** move, hide, dock or float parts of the window and switch between saved layouts. Press **Ctrl+K** and type "layout".
+- **Open at sign-in:** under **Settings > Startup**, Murmur can open when you sign in to Windows, minimized if you like. It doesn't start playing.
 
 ## Ratings, battles and stats
 
@@ -51,8 +54,11 @@ What Murmur does, and where to find it.
 
 - **Look up metadata…** in a song's menu checks its details against its own site and music catalogs. You choose what to take.
 - **Edit tags…** changes the tags inside a file. The old file is kept for 30 days.
-- **Resolve metadata** gathers songs with something missing or wrong, and duplicates.
-- **Organize files…** under **Settings > Library folders** moves files into tidy folders. You see every move first, and each run can be undone.
+- **Clean up**, under **Settings > Library** (and in the top bar while a song needs a look), has everything that needs fixing:
+  - **Song details:** songs with something missing or wrong, with fixes to apply.
+  - **Duplicates:** copies of the same song, to merge. A switch, off by default, sends the other file to the Recycle Bin, and Undo brings it back.
+  - **Missing & leftover:** songs whose file is missing, and leftover files: music on your computer that isn't in your library. Send them to the Recycle Bin, add them back or leave them.
+- **Organizing**, under **Settings > Library**, moves files into tidy folders. Press **Organize now** to see every move first; each run can be undone. Turn on **Organize files automatically** and new downloads, and songs whose artist, album or title you change, move by themselves.
 
 ## Connecting other services
 

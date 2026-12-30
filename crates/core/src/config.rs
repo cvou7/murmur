@@ -36,7 +36,7 @@ battle = true
 # Finds every artist on a song (features, collaborations) and asks when unsure.
 credits = true
 # Look up metadata…: checks a song's own site and MusicBrainz when you ask, and changes
-# only the details you pick, with Undo. Also the Resolve metadata page: what's wrong with
+# only the details you pick, with Undo. Also Clean up's song details: what's wrong with
 # songs' details, with fixes to say yes to. Now and then it looks at whether each song's link
 # still works, to mark removed songs; no song is changed on its own.
 metadata = true

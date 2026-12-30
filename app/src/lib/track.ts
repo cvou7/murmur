@@ -5,7 +5,7 @@ import type { Track } from "./types";
 
 /**
  * The song's file is on disk. A song whose file was deleted or moved away
- * keeps its path (Library check shows where it was) but counts as not
+ * keeps its path (Clean up shows where it was) but counts as not
  * downloaded: it streams from its link, uses its site's cover, and can be
  * downloaded again.
  */

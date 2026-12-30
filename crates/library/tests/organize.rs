@@ -475,3 +475,97 @@ fn new_downloads_move_on_their_own_once_turned_on() {
     o.undo(run.id).unwrap();
     assert!(s.root.join("Murmur/new.wav").is_file());
 }
+
+#[test]
+fn a_song_downloaded_again_moves_like_a_new_one() {
+    let s = setup();
+    let o = s.lib.organizer().unwrap();
+    let lost = download(&s, "Murmur/lost.wav", "Lost", "Otuka", Some("Mirror Lake"));
+    std::fs::remove_file(s.root.join("Murmur/lost.wav")).unwrap();
+    o.set_auto(true, None).unwrap();
+
+    // Its file was gone when this was turned on; then it's downloaded again.
+    let again = |rel: &str| {
+        let p = s.root.join(rel);
+        song(&p, "Lost", Some("Otuka"), Some("Mirror Lake"), Some(2));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let conn = s.db.conn();
+        let file = tracks::NewTrack {
+            file_path: Some(w(&p)),
+            raw_metadata: Some("{}".into()),
+            ..Default::default()
+        };
+        tracks::replace_file(&conn, lost, &file).unwrap();
+        tracks::file_downloaded(&conn, lost).unwrap();
+    };
+    again("Murmur/lost.wav");
+    let sorted = s.root.join("Otuka/Mirror Lake/02 Lost.wav");
+    let run = o.organize_new_downloads().unwrap().expect("a run");
+    assert_eq!(run.moved, 1);
+    assert!(sorted.is_file());
+
+    // Lost and downloaded once more, after it was sorted already.
+    std::fs::remove_file(&sorted).unwrap();
+    again("Murmur/lost (2).wav");
+    let run = o.organize_new_downloads().unwrap().expect("a run");
+    assert!(sorted.is_file());
+
+    // Undo leaves it be: that isn't a new file.
+    o.undo(run.id).unwrap();
+    assert!(o.organize_new_downloads().unwrap().is_none());
+    assert!(s.root.join("Murmur/lost (2).wav").is_file());
+}
+
+#[test]
+fn a_release_of_several_songs_gets_its_folder_and_numbers() {
+    let s = setup();
+    let o = s.lib.organizer().unwrap();
+    o.set_auto(true, Some(murmur_library::organize::pattern::DEFAULT))
+        .unwrap();
+    let p = s.root.join("Murmur/mantras.wav");
+    song(&p, "Mantras", Some("Otuka"), Some("Mantras"), None);
+    // Downloaded five minutes ago.
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(300);
+    std::fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+    let (t, _) = tracks::insert_or_get(
+        &s.db.conn(),
+        &tracks::NewTrack {
+            source: "youtube".into(),
+            source_id: Some("d1lnHb6Ntv8".into()),
+            source_url: Some("https://www.youtube.com/watch?v=d1lnHb6Ntv8".into()),
+            title: "Mantras".into(),
+            artist: Some("Otuka".into()),
+            album: Some("Mantras".into()),
+            file_path: Some(w(&p)),
+            raw_metadata: Some("{}".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        o.organize_new_downloads().unwrap().is_none(),
+        "waits for the release lookup"
+    );
+    let found = tracks::FoundRelease {
+        site: "youtube".into(),
+        release_id: "MPREb_x".into(),
+        title: "Mantras".into(),
+        kind: Some("single".into()),
+    };
+    tracks::set_release(&s.db.conn(), t.id, Some(&found)).unwrap();
+    tracks::set_release_place(&s.db.conn(), t.id, Some(2), 3).unwrap();
+    let run = o.organize_new_downloads().unwrap().expect("a run");
+    assert_eq!(run.moved, 1, "{run:?}");
+    assert!(s.root.join("Otuka/Mantras/02 Mantras.wav").is_file());
+}

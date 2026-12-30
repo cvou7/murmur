@@ -4,8 +4,9 @@
 //! gathered moves to it: plays and history, playlist places, download jobs,
 //! its rating when the kept song has none, "Don't scrobble", and its links,
 //! so the song is recognised from every place it was found. Then the other
-//! copy's row leaves the library. No file is ever touched: the other copy's
-//! file stays on disk and scans skip it, as with "Remove from library".
+//! copy's row leaves the library. The other copy's file stays on disk and
+//! scans skip it, as with "Remove from library"; only when the user asked for
+//! it does it go to the Recycle Bin ([`merge_and_recycle`]).
 //!
 //! Like `trash`, the tables are found by asking SQLite, so a module added
 //! later is covered, and so are the tables of a module that's off. A table
@@ -16,10 +17,12 @@
 //! Every change is written down, so a merge can be undone for a week. A value
 //! the user changed since stays as they left it.
 
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::db::Migration;
+use crate::db::{Database, Migration};
 use crate::tracks::{self, Track};
 use crate::trash::{self, RestoreError};
 use crate::{files, privacy, source_url};
@@ -415,7 +418,7 @@ fn merge_one(tx: &Connection, batch: i64, keep: i64, lose: i64) -> Result<i64, M
             |r| r.get(0),
         )?;
         if !shared {
-            files::leave_out(tx, path)?;
+            files::leave_out(tx, path, files::LeftOut::Merged(keep))?;
         }
     }
     tx.execute("DELETE FROM tracks WHERE id = ?1", [lose])?;
@@ -547,6 +550,135 @@ pub fn undo(conn: &Connection, batch: i64) -> Result<Vec<i64>, UndoError> {
     }
     tx.commit()?;
     Ok(rows.into_iter().map(|r| r.1).collect())
+}
+
+/// What [`merge_and_recycle`] did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Recycled {
+    /// Takes the merge back, see [`undo_with_files`].
+    pub undo: i64,
+    /// Files that went to the Recycle Bin.
+    pub recycled: usize,
+    /// Files that stayed on disk, and why.
+    pub stayed: Vec<(String, String)>,
+}
+
+/// [`merge`], and then the other copies' files go to the Recycle Bin. A file
+/// that can't go stays where it is, left out of the library as after a plain
+/// merge; so does one that's still wanted: another song plays it, or the kept
+/// song has no file of its own, which would leave the user with none.
+pub fn merge_and_recycle(
+    db: &Database,
+    pairs: &[(i64, i64)],
+    bin: &dyn files::Bin,
+) -> Result<Recycled, MergeError> {
+    let undo = merge(&db.conn(), pairs)?;
+    let mut out = Recycled {
+        undo,
+        ..Default::default()
+    };
+    let rows: Vec<(i64, i64)> = db
+        .conn()
+        .prepare("SELECT kept_id, removed FROM merged_tracks WHERE batch = ?1 ORDER BY id")?
+        .query_map([undo], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // The merge is done and stands, whatever happens to a file from here on.
+    // The database is let go between files: the bin can take a moment.
+    for (kept, removed) in rows {
+        let conn = db.conn();
+        let Ok(Some(path)) = trash::file_of(&conn, removed) else {
+            continue;
+        };
+        if tracks::is_missing(Some(&path)) {
+            continue;
+        }
+        match recycle_copy(&conn, kept, removed, &path, bin) {
+            Ok(()) => out.recycled += 1,
+            Err(why) => out.stayed.push((path, why)),
+        }
+    }
+    Ok(out)
+}
+
+fn recycle_copy(
+    conn: &Connection,
+    kept: i64,
+    removed: i64,
+    path: &str,
+    bin: &dyn files::Bin,
+) -> Result<(), String> {
+    let db = |e: rusqlite::Error| e.to_string();
+    let song = resolve(conn, kept).map_err(db)?;
+    if !song.is_some_and(|t| t.file_path.is_some() && !t.file_missing) {
+        return Err("The song you kept has no file of its own".into());
+    }
+    if files::in_library(conn, Path::new(path)).map_err(db)? {
+        return Err("Another song in your library plays it".into());
+    }
+    // Noted first, so Undo knows even if Murmur stops right after.
+    trash::note_recycled(conn, removed).map_err(db)?;
+    files::recycle(bin, Path::new(path)).map_err(|e| {
+        if let Err(e) = trash::not_recycled(conn, removed) {
+            tracing::warn!("couldn't note that {path} stayed: {e}");
+        }
+        e.to_string()
+    })
+}
+
+/// What [`undo_with_files`] did.
+#[derive(Debug, PartialEq)]
+pub struct Undone {
+    pub restored: Vec<i64>,
+    /// Files that went to the Recycle Bin and couldn't be brought back.
+    pub files_missing: Vec<String>,
+}
+
+/// [`undo`], and the files that went to the Recycle Bin come back too.
+pub fn undo_with_files(
+    db: &Database,
+    batch: i64,
+    bin: &dyn files::Bin,
+) -> Result<Undone, UndoError> {
+    let (restored, binned) = {
+        let conn = db.conn();
+        let tokens: Vec<i64> = conn
+            .prepare("SELECT removed FROM merged_tracks WHERE batch = ?1")?
+            .query_map([batch], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let binned: Vec<String> = tokens
+            .into_iter()
+            .filter_map(|t| trash::recycled_file(&conn, t))
+            .collect();
+        (undo(&conn, batch)?, binned)
+    };
+    let files_missing = binned
+        .into_iter()
+        .filter(|path| match bin.put_back(Path::new(path)) {
+            Ok(back) => !back,
+            Err(e) => {
+                tracing::warn!("couldn't take {path} out of the Recycle Bin: {e}");
+                true
+            }
+        })
+        .collect();
+    Ok(Undone {
+        restored,
+        files_missing,
+    })
+}
+
+/// The files of copies merged in the last week (while a merge can be undone),
+/// as `path_key`, with the song each went into.
+pub fn merged_files(conn: &Connection) -> rusqlite::Result<Vec<(String, i64)>> {
+    let mut st = conn.prepare(
+        "SELECT json_extract(r.snapshot, '$.path'), m.kept_id
+           FROM merged_tracks m JOIN removed_tracks r ON r.id = m.removed
+          WHERE json_extract(r.snapshot, '$.path') IS NOT NULL",
+    )?;
+    let rows = st.query_map([], |r| {
+        Ok((files::path_key(&r.get::<_, String>(0)?), r.get(1)?))
+    })?;
+    rows.collect()
 }
 
 /// The song a merged copy went into, following later merges. `None` when

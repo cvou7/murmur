@@ -335,14 +335,15 @@ describe("search", () => {
       await fireEvent.click(await screen.findByRole("menuitem", { name: "Add to playlist" }));
     };
     await openList(first);
-    expect(await screen.findByRole("img", { name: "Already has this song" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Empty one" })).toBeTruthy();
+    const ticked = (name: string) => screen.getByRole("menuitemcheckbox", { name }).getAttribute("aria-checked");
+    await waitFor(() => expect(ticked("Late night")).toBe("true"));
+    expect(ticked("Empty one")).toBe("false");
     await fireEvent.keyDown(window, { key: "Escape" });
     await fireEvent.click(first);
     await fireEvent.click(second, { ctrlKey: true });
     await openList(second);
     expect(await screen.findByText("1 of 2")).toBeTruthy();
-    expect(screen.queryByRole("img", { name: /Already has/ })).toBeNull();
+    expect(ticked("Late night")).toBe("mixed");
   });
 
   it("has no lyrics on Top without the lyrics module", async () => {

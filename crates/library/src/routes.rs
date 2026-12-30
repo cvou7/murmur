@@ -17,6 +17,12 @@ pub fn router(l: Library) -> Router {
         .route("/", get(status))
         .route("/scan", post(scan))
         .route("/check", get(check))
+        .route("/leftovers", get(leftovers))
+        .route("/leftovers/delete", post(delete_leftovers))
+        .route("/leftovers/undo/{token}", post(undo_delete))
+        .route("/leftovers/add", post(add_leftovers))
+        .route("/leftovers/leave", post(leave_leftovers))
+        .route("/leftovers/reveal", post(reveal_leftover))
         .route(
             "/import",
             post(import).layer(axum::extract::DefaultBodyLimit::max(IMPORT_LIMIT)),
@@ -184,5 +190,116 @@ async fn add_paths(
     match tokio::task::spawn_blocking(move || l.add_in_place(&b.paths)).await {
         Ok((ids, skipped)) => Json(json!({ "track_ids": ids, "skipped": skipped })).into_response(),
         Err(e) => murmur_core::http::error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Most files one request names.
+const MAX_PATHS: usize = 20_000;
+
+type Paths<T> = Result<Json<T>, axum::extract::rejection::JsonRejection>;
+
+/// Runs a change to leftover files off the async threads and answers with
+/// what it did.
+async fn on_files<T: serde::Serialize + Send + 'static>(
+    count: usize,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Response {
+    use murmur_core::http::error;
+    if count == 0 || count > MAX_PATHS {
+        return error(StatusCode::BAD_REQUEST, "pick the files");
+    }
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err(e)) if e == crate::leftovers::BUSY => error(StatusCode::SERVICE_UNAVAILABLE, e),
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// `GET /api/library/leftovers`: music files that aren't in the library, and
+/// why (see `leftovers`).
+async fn leftovers(State(l): State<Library>) -> Response {
+    on_files(1, move || {
+        l.leftovers()
+            .map(|files| json!({ "files": files }))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// `POST /api/library/leftovers/delete {"paths"}`: sends leftover files to
+/// the Recycle Bin. Only files on the list, never deleted for good.
+/// `{"undo": 3, "deleted": 2, "failed": [{"path", "why"}]}`.
+async fn delete_leftovers(State(l): State<Library>, b: Paths<PathsBody>) -> Response {
+    match b {
+        Ok(Json(b)) => on_files(b.paths.len(), move || l.delete_leftovers(&b.paths)).await,
+        Err(e) => murmur_core::http::error(StatusCode::BAD_REQUEST, e.body_text()),
+    }
+}
+
+/// `POST /api/library/leftovers/undo/{token}`: takes them out of the bin again.
+async fn undo_delete(
+    State(l): State<Library>,
+    axum::extract::Path(token): axum::extract::Path<i64>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || l.undo_delete(token)).await {
+        Ok(Some((back, missing))) => {
+            Json(json!({ "back": back, "files_missing": missing })).into_response()
+        }
+        Ok(None) => murmur_core::http::error(
+            StatusCode::NOT_FOUND,
+            "that can't be undone any more; the files are in the Recycle Bin",
+        ),
+        Err(e) => murmur_core::http::error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// `POST /api/library/leftovers/add {"paths"}`: adds them as songs again,
+/// where they are.
+async fn add_leftovers(State(l): State<Library>, b: Paths<PathsBody>) -> Response {
+    match b {
+        Ok(Json(b)) => on_files(b.paths.len(), move || l.add_leftovers(&b.paths)).await,
+        Err(e) => murmur_core::http::error(StatusCode::BAD_REQUEST, e.body_text()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaveBody {
+    paths: Vec<String>,
+    leave: bool,
+}
+
+/// `POST /api/library/leftovers/leave {"paths", "leave"}`: they're fine where
+/// they are, so the list sets them aside, or takes that back.
+async fn leave_leftovers(State(l): State<Library>, b: Paths<LeaveBody>) -> Response {
+    match b {
+        Ok(Json(b)) => {
+            on_files(b.paths.len(), move || {
+                l.leave_leftovers(&b.paths, b.leave)
+                    .map(|n| json!({ "changed": n }))
+            })
+            .await
+        }
+        Err(e) => murmur_core::http::error(StatusCode::BAD_REQUEST, e.body_text()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevealBody {
+    path: String,
+}
+
+/// `POST /api/library/leftovers/reveal {"path"}`: shows the file in its folder.
+async fn reveal_leftover(State(l): State<Library>, b: Paths<RevealBody>) -> Response {
+    match b {
+        Ok(Json(b)) => {
+            on_files(1, move || {
+                l.reveal_leftover(&b.path).map(|()| json!({ "ok": true }))
+            })
+            .await
+        }
+        Err(e) => murmur_core::http::error(StatusCode::BAD_REQUEST, e.body_text()),
     }
 }

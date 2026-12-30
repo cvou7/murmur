@@ -126,12 +126,12 @@
 
 {#if id === "card.cover"}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="art" oncontextmenu={(e) => void menus?.song(e, cur)} draggable={playlists ? "true" : undefined} ondragstart={(e) => startItemDrag(e, cur)} ondragend={endSongDrag} ondblclick={onFullScreen} title={onFullScreen ? "Double-click for full screen" : undefined}>
+  <div class="art" oncontextmenu={(e) => void menus?.playing(e, cur)} draggable={playlists ? "true" : undefined} ondragstart={(e) => startItemDrag(e, cur)} ondragend={endSongDrag} ondblclick={onFullScreen} title={onFullScreen ? "Double-click for full screen" : undefined}>
     <Cover src={itemCover(cur)} size="fill" pulse blend={player.fade} look={player.coverLook()} />
   </div>
 {:else if id === "card.title"}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="info" oncontextmenu={(e) => void menus?.song(e, cur)}>
+  <div class="info" oncontextmenu={(e) => void menus?.playing(e, cur)}>
     {#key cur.uid}
       <div class="names" class:blend-in={player.fade > 0} style:--blend={`${player.fade / 2}s`}>
         <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -2,8 +2,8 @@
 //!
 //! Lists songs that are in the library more than once, sure copies apart
 //! from maybes, for the user to merge into one song (core `merge`: plays,
-//! rating, playlist places and links stay, files are never touched) or to
-//! say they're different songs. When asked, it also listens to the files
+//! rating, playlist places and links stay; a copy's file only goes to the
+//! Recycle Bin when they ask for that) or to say they're different songs. When asked, it also listens to the files
 //! ([`sound`]) and looks for the song behind each saved music video
 //! ([`video`]). Nothing is merged or swapped on its own, and everything can
 //! be undone.
@@ -153,6 +153,8 @@ pub struct Duplicates {
     pub(crate) db: Arc<Database>,
     tools: Arc<Tools>,
     site: Arc<dyn video::Site>,
+    /// Where copies' files go when the user asks for that with a merge.
+    pub(crate) bin: Arc<dyn murmur_core::files::Bin>,
     listening: Arc<Job>,
     checking: Arc<Job>,
     /// Facts about files already read, while they don't change.
@@ -214,10 +216,17 @@ impl Duplicates {
             db,
             tools,
             site,
+            bin: Arc::new(murmur_core::files::SystemBin),
             listening: Default::default(),
             checking: Default::default(),
             facts: Default::default(),
         })
+    }
+
+    /// Another bin (tests).
+    pub fn with_bin(mut self, bin: Arc<dyn murmur_core::files::Bin>) -> Duplicates {
+        self.bin = bin;
+        self
     }
 
     fn ffmpeg(&self) -> Result<PathBuf, String> {

@@ -60,6 +60,9 @@ async fn newer(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
     };
     let handle = app.clone();
     app.updater_builder()
+        // The update opens Murmur again with the arguments it started with; a
+        // window that was asked to start minimized should come back to view.
+        .installer_args([crate::startup::SHOW])
         .pubkey(pubkey)
         .endpoints(vec![url])
         .map_err(|e| e.to_string())?

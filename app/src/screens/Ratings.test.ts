@@ -424,8 +424,9 @@ describe("feedback round 2: save the playing song for later", () => {
     const bar = await screen.findByRole("contentinfo", { name: "Player" });
     await fireEvent.click(await within(bar).findByRole("button", { name: "More for the playing song" }));
     const menu = await screen.findByRole("menu");
-    expect(await within(menu).findByRole("menuitem", { name: "Open on YouTube" })).toBeTruthy();
-    await fireEvent.click(await within(menu).findByRole("menuitem", { name: "Save song for later" }));
+    // The same menu a song has in a list: the site link is under More.
+    expect(await within(menu).findByRole("menuitem", { name: "More" })).toBeTruthy();
+    await fireEvent.click(await within(menu).findByRole("menuitem", { name: "Save for later" }));
     await waitFor(() =>
       expect(laterPosts()[0]?.body).toMatchObject({ kind: "song", url: TRACKS[0].source_url, title: "Alpha" }),
     );
@@ -436,10 +437,9 @@ describe("feedback round 2: save the playing song for later", () => {
     render(Shell, { view: onSongs(), modules: [...ALL, "later"] });
     const bar = await screen.findByRole("contentinfo", { name: "Player" });
     await within(bar).findByText("Alpha");
-    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/tracks/1"))).toBe(true));
     await fireEvent.contextMenu(within(bar).getByText("Alpha"));
     const menu = await screen.findByRole("menu");
-    expect(await within(menu).findByRole("menuitem", { name: "Save song for later" })).toBeTruthy();
+    expect(await within(menu).findByRole("menuitem", { name: "Save for later" })).toBeTruthy();
     await fireEvent.click(within(menu).getByRole("menuitem", { name: "Save album for later" }));
     await waitFor(() =>
       expect(laterPosts()[0]?.body).toMatchObject({ kind: "release", id: "MPREb_lp", title: "LP", artist: "Otuka" }),

@@ -21,15 +21,20 @@
     on?: boolean;
     /** One of a set to choose from: the chosen one has a check mark. */
     checked?: boolean;
-    /** What's already there, at the item's end: a check mark when `all`, else
-     * the words. Asked when drawn, as it may be looked up after the menu opens. */
-    already?: () => Already | null;
+    /** A checkbox before the label (a playlist that has the song or not).
+     * Asked when drawn, as it may be looked up after the menu opens. */
+    box?: () => Tick;
   }
 
-  export interface Already {
-    all: boolean;
-    text: string;
+  export interface Tick {
+    /** "some": part of a selection, drawn as a dash. */
+    state: "on" | "off" | "some";
+    /** Words at the item's end ("1 of 3"). */
+    text: string | null;
   }
+
+  /** How many lists of checkboxes are on screen. */
+  export const checklists = $state({ open: 0 });
 
   /** A thin line between groups of items. */
   export const divider = { divider: true } as const;

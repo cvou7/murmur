@@ -8,17 +8,19 @@
     checked = $bindable(false),
     onchange,
     title,
+    disabled = false,
     children,
   }: {
     checked?: boolean;
     onchange?: (on: boolean) => void;
     title?: string;
+    disabled?: boolean;
     children?: Snippet;
   } = $props();
 </script>
 
 <label class="toggle" {title}>
-  <input type="checkbox" bind:checked onchange={() => onchange?.(checked)} />
+  <input type="checkbox" bind:checked {disabled} onchange={() => onchange?.(checked)} />
   <span class="track" aria-hidden="true"><span class="knob"></span></span>
   {#if children}<span class="text">{@render children()}</span>{/if}
 </label>
@@ -36,6 +38,10 @@
   }
   .toggle:hover {
     color: var(--color-text);
+  }
+  .toggle:has(input:disabled) {
+    color: var(--color-text-tertiary);
+    cursor: default;
   }
   input {
     position: absolute;

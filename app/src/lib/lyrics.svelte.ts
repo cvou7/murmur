@@ -145,6 +145,18 @@ export interface FindStatus {
   undo: boolean;
 }
 
+/** One site's entry under the names looked up, to read and pick. */
+export interface LyricsHit {
+  source: string;
+  id: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  duration: number | null;
+  kind: "word" | "line" | "plain" | "instrumental";
+  lyrics: { synced: LyricLine[] | null; plain: string; instrumental: boolean };
+}
+
 /** What sharing the user's lyrics to LRCLIB would upload. */
 export interface SharePreview {
   /** Why they can't be shared, in words for the user. */
@@ -359,6 +371,13 @@ export type LyricsSong = { title: string | null; artist: string | null; duration
   | { kind: "stream"; url: string }
 );
 
+/** The song as a request's body has it, with `more`. */
+function songBody(item: LyricsSong, more: Record<string, unknown>): Record<string, unknown> {
+  const body = { ...more };
+  for (const [k, v] of songQuery(item)) body[k] = k === "track_id" || k === "duration" ? Number(v) : v;
+  return body;
+}
+
 function songQuery(item: LyricsSong): URLSearchParams {
   const q = new URLSearchParams();
   if (item.kind === "track") q.set("track_id", String(item.track_id));
@@ -398,6 +417,8 @@ export class LyricsStore {
   editing = $state<LyricsSong | null>(null);
   /** The song whose lyrics are being shared; null while that's closed. */
   sharing = $state<LyricsSong | null>(null);
+  /** The song whose lyrics are being looked up by hand; null while that's closed. */
+  lookingUp = $state<LyricsSong | null>(null);
   /** For the left bar while a song is being timed, and until it's looked at. */
   timing = $state<TimingRun | null>(null);
   #timingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -543,6 +564,21 @@ export class LyricsStore {
     return r.before;
   }
 
+  /** What every site has under the song's names, or the typed ones. */
+  lookUp(item: LyricsSong, names?: { title: string; artist: string }): Promise<{ results: LyricsHit[]; failed: string[] }> {
+    return post("/api/lyrics/song/lookup", songBody(item, names ? { as: names } : {}));
+  }
+
+  /** Shows the picked entry's lyrics. Undo on the toast and Ctrl+Z. */
+  async pick(item: LyricsSong, hit: LyricsHit) {
+    const { undo } = await post<{ undo: number }>("/api/lyrics/song/pick", songBody(item, { pick: { source: hit.source, id: hit.id } }));
+    this.#changed();
+    this.undo?.push(`Changed the lyrics of ${item.title ?? "the song"}`, async () => {
+      await post("/api/lyrics/song/pick/undo", songBody(item, { undo }));
+      this.#changed();
+    });
+  }
+
   sharePreview(item: LyricsSong): Promise<SharePreview> {
     return get(`/api/lyrics/song/share?${songQuery(item)}`);
   }
@@ -590,16 +626,11 @@ export class LyricsStore {
     }
   }
 
-  /** Stops using the lyrics saved with these songs' files (null: all of
-   *  them) and searches online instead. The files aren't changed. */
-  async dropFileLyrics(trackIds: number[] | null) {
-    const s = await post<FindStatus>("/api/lyrics/find", { track_ids: trackIds, drop_files: true });
-    this.#found(s);
+  /** Stops using the lyrics saved with any song's file and searches online
+   *  instead. The files aren't changed. */
+  async dropFileLyrics() {
+    this.#found(await post<FindStatus>("/api/lyrics/find", { track_ids: null, drop_files: true }));
     this.#changed();
-    if (trackIds) {
-      const songs = trackIds.length === 1 ? "1 song" : `${trackIds.length} songs`;
-      this.undo?.push(`Stopped using file lyrics for ${songs}`, () => this.undoFind());
-    }
   }
 
   async useFileLyrics() {

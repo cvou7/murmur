@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::lrc::Lyrics;
+use crate::search_name::Name;
 
 pub const DEFAULT_BASE: &str = "https://lrclib.net";
 pub const USER_AGENT: &str = concat!(
@@ -86,7 +87,7 @@ pub struct Record {
 }
 
 impl Record {
-    fn lyrics(&self) -> Option<Lyrics> {
+    pub(crate) fn lyrics(&self) -> Option<Lyrics> {
         if self.instrumental {
             return Some(Lyrics {
                 instrumental: true,
@@ -262,6 +263,52 @@ impl Client {
         Ok(res.json().await?)
     }
 
+    /// Everything LRCLIB has that might be the song, for the user to pick
+    /// from: by title and artist, by title alone, and by any words.
+    pub async fn every_match(&self, song: &Song) -> anyhow::Result<Vec<Record>> {
+        let (title, artist) = query(song);
+        if title.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut all = Vec::new();
+        if let Some(a) = &artist {
+            all = self
+                .search(&[("track_name", title.as_str()), ("artist_name", a.as_str())])
+                .await?;
+            if let Some(every) = every_artist(song).filter(|every| every != a) {
+                let by = [("track_name", title.as_str()), ("artist_name", &every)];
+                all.extend(self.search(&by).await?);
+            }
+        }
+        all.extend(self.search(&[("track_name", title.as_str())]).await?);
+        let words = format!("{} {title}", artist.unwrap_or_default());
+        // A looser search: the others already answered if this one doesn't.
+        all.extend(
+            self.search(&[("q", words.trim())])
+                .await
+                .unwrap_or_default(),
+        );
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|r| seen.insert(r.id));
+        Ok(all)
+    }
+
+    /// One entry by its id; `None` when it's gone.
+    pub async fn by_id(&self, id: i64) -> anyhow::Result<Option<Record>> {
+        let res = self
+            .http
+            .get(format!("{}/api/get/{id}", self.base))
+            .send()
+            .await?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !res.status().is_success() {
+            anyhow::bail!("LRCLIB answered {}", res.status());
+        }
+        Ok(Some(res.json().await?))
+    }
+
     /// Publishes lyrics, for everyone who uses LRCLIB.
     pub async fn publish(&self, upload: &Upload) -> anyhow::Result<()> {
         #[derive(Deserialize)]
@@ -296,36 +343,77 @@ impl Client {
         Ok(())
     }
 
-    /// The song's lyrics on LRCLIB, if an entry is surely the same song.
-    /// At most three searches: by title and first artist, by title and every
-    /// artist, then by title alone.
-    pub async fn find(&self, song: &Song) -> anyhow::Result<Option<Lyrics>> {
+    /// The song's lyrics on LRCLIB, if an entry is surely the same song, and
+    /// every entry seen on the way. At most three searches: by title and first
+    /// artist, by title and every artist, then by title alone.
+    pub async fn find(&self, song: &Song) -> anyhow::Result<(Option<Lyrics>, Vec<Record>)> {
+        self.find_by(song, |all| pick(all, song)).await
+    }
+
+    /// The same searches for a song as it may be filed, whatever its length.
+    pub async fn find_as(&self, name: &Name) -> anyhow::Result<Option<Lyrics>> {
+        let synced = |all: &[Record]| pick_as(all, name).filter(|l| l.synced.is_some());
+        let (found, all) = self.find_by(&name.song, synced).await?;
+        Ok(found.or_else(|| pick_as(&all, name)))
+    }
+
+    async fn find_by(
+        &self,
+        song: &Song,
+        pick: impl Fn(&[Record]) -> Option<Lyrics>,
+    ) -> anyhow::Result<(Option<Lyrics>, Vec<Record>)> {
         let (title, artist) = query(song);
+        let mut all = Vec::new();
         if title.is_empty() {
-            return Ok(None);
+            return Ok((None, all));
         }
-        if let Some(a) = &artist {
-            let r = self
-                .search(&[("track_name", title.as_str()), ("artist_name", a.as_str())])
-                .await?;
-            if let Some(l) = pick(&r, song) {
-                return Ok(Some(l));
-            }
+        let mut searches = Vec::new();
+        if let Some(a) = artist {
             // LRCLIB doesn't find "xaev" in "xaev, alyx trick", and a common
             // title alone can crowd the song out: ask with every artist too.
-            let all = every_artist(song);
-            if let Some(all) = all.filter(|all| all != a) {
-                let r = self
-                    .search(&[("track_name", title.as_str()), ("artist_name", &all)])
-                    .await?;
-                if let Some(l) = pick(&r, song) {
-                    return Ok(Some(l));
-                }
+            let every = every_artist(song).filter(|every| *every != a);
+            searches.push(Some(a));
+            searches.extend(every.map(Some));
+        }
+        searches.push(None);
+        for by in searches {
+            let mut params = vec![("track_name", title.as_str())];
+            params.extend(by.as_deref().map(|a| ("artist_name", a)));
+            let got = self.search(&params).await?;
+            let found = pick(&got);
+            all.extend(got);
+            if found.is_some() {
+                return Ok((found, all));
             }
         }
-        let r = self.search(&[("track_name", title.as_str())]).await?;
-        Ok(pick(&r, song))
+        Ok((None, all))
     }
+}
+
+/// The best entry under this name: synced beats plain, then the closest
+/// length. A mark of "instrumental" isn't taken from a length that differs.
+pub fn pick_as(records: &[Record], name: &Name) -> Option<Lyrics> {
+    records
+        .iter()
+        .filter(|r| !r.instrumental)
+        .filter(|r| {
+            name.fits(
+                &r.track_name,
+                &r.artist_name,
+                r.album_name.as_deref(),
+                r.duration,
+            )
+        })
+        .filter_map(|r| Some((r.lyrics()?, r)))
+        .min_by(|(a, x), (b, y)| {
+            let plain = |l: &Lyrics| l.synced.is_none();
+            let off = |r: &Record| name.off(r.duration);
+            plain(a).cmp(&plain(b)).then(off(x).total_cmp(&off(y)))
+        })
+        .map(|(l, r)| {
+            tracing::debug!(title = %r.track_name, artist = %r.artist_name, length = r.duration, "LRCLIB has it by this name");
+            l
+        })
 }
 
 #[cfg(test)]
@@ -423,6 +511,26 @@ mod tests {
         ];
         let l = pick(&rs, &song("Song", "A", Some(200.0))).unwrap();
         assert_eq!(l.synced.unwrap()[0].text, "near");
+    }
+
+    #[test]
+    fn another_length_is_used_under_the_songs_name() {
+        let name = &crate::search_name::readings(&song("Song prod x", "A", Some(130.0)))[0];
+        let timed = |w: &str| format!("[00:01.00]{w}\n[00:02.00]x");
+        let mut marked = rec("Song", "A", 130.0, None, None);
+        marked.instrumental = true;
+        let rs = vec![
+            marked,
+            rec("Song", "A", 130.0, None, Some("plain")),
+            rec("Song", "A", 30.0, Some(&timed("far")), None),
+            rec("song", "a", 112.0, Some(&timed("near")), None),
+            rec("Song (Slowed)", "A", 130.0, Some(&timed("slowed")), None),
+        ];
+        let l = pick_as(&rs, name).unwrap();
+        assert_eq!(l.synced.unwrap()[0].text, "near");
+        // Plain ones only when nothing is timed.
+        assert_eq!(pick_as(&rs[..2], name).unwrap().plain, "plain");
+        assert_eq!(pick_as(&rs[..1], name), None);
     }
 
     #[test]

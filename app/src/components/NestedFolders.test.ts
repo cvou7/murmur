@@ -106,6 +106,24 @@ describe("nested folders in the store", () => {
     expect(calls.find((c) => c.url.endsWith("/api/playlists/folders"))?.body).toEqual({ name: "Top" });
   });
 
+  it("makes a playlist inside a folder", async () => {
+    const p = store();
+    await p.create("Mix", 5);
+    expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/folder"))?.body).toEqual({ folder_id: 5 });
+    calls = [];
+    await p.create("Top");
+    expect(calls.some((c) => c.url.endsWith("/folder"))).toBe(false);
+  });
+
+  it("offers New playlist on a folder's right-click menu, not a playlist's", async () => {
+    panel(store(), [1]);
+    await fireEvent.contextMenu(screen.getByRole("button", { name: /^Rock/ }));
+    expect(screen.getByRole("menuitem", { name: "New playlist" })).toBeTruthy();
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await fireEvent.contextMenu(screen.getByRole("button", { name: /^Loose/ }));
+    expect(screen.queryByRole("menuitem", { name: "New playlist" })).toBeNull();
+  });
+
   it("offers every folder but the ones a folder can't go in, in its Move to folder menu", () => {
     const p = store();
     const menu = p.moveFolderMenu(folder(2, "Internet", 1));

@@ -25,9 +25,13 @@
   import { usePlaylists } from "../lib/playlists.svelte";
   import { totalLength } from "../lib/pages";
   import { resultStatus, siteOf, sourceMark } from "../lib/search";
-  import { matches, query, sortBy, sourceName, type Sort } from "../lib/find";
+  import { songFits } from "../lib/libraryfind";
+  import { useSongCredits } from "../lib/songcredits.svelte";
+  import { query, sortBy, sourceName, type Sort } from "../lib/find";
   import type { FolderView, PlaylistRef, Track } from "../lib/types";
   import type { View } from "../lib/view.svelte";
+  import CreditsLeft from "../components/CreditsLeft.svelte";
+  import FoundBy from "../components/FoundBy.svelte";
   import LibraryArtists from "../components/LibraryArtists.svelte";
   import LibraryAlbum from "../components/LibraryAlbum.svelte";
   import LibraryTitle from "../components/LibraryTitle.svelte";
@@ -149,6 +153,8 @@
   let findText = $state("");
   const sortKey = $derived(`folder:${id}`);
   const sort = $derived(id != null ? view.sortOf(sortKey) : null);
+  // Null when the song credits module is off: no search by producer then.
+  const songCredits = useSongCredits();
   const q = $derived(query(findText));
   const placeOf = artistPlaces(artistPages, () => sort?.key === "artist", () => songs);
   const ordered = $derived(
@@ -194,7 +200,7 @@
       sortedColumn(sort),
     ),
   );
-  const shown = $derived(q ? ordered.filter((t) => matches(q, [t.title, t.artist, t.album])) : ordered);
+  const shown = $derived(q ? ordered.filter((t) => songFits(q, t, songCredits?.names)) : ordered);
   const drawn = windowed(() => shown.length, () => list);
   let list: HTMLOListElement | undefined = $state();
   // "Locate playing song": its row may not be in the page yet.
@@ -395,6 +401,15 @@
     }
   }
 
+  /** Makes a playlist inside this folder and opens it, its name ready to type. */
+  async function newPlaylistInside(folder: number) {
+    const made = await playlists.create(undefined, folder);
+    if (!made) return;
+    playlists.naming = made.id;
+    view.setFolderOpen(folder, true);
+    view.openPlaylist({ id: made.id, name: made.name });
+  }
+
   /** Makes a folder inside this one and opens it, its name ready to type. */
   async function newInside(parent: number) {
     const made = await playlists.createFolder(undefined, parent);
@@ -409,7 +424,13 @@
       ...menuAt(e),
       items: [
         { label: "Rename", run: startRename },
-        ...(f ? [{ label: "New folder", run: () => void newInside(f.id) }, playlists.moveFolderMenu(f)] : []),
+        ...(f
+          ? [
+              { label: "New playlist", run: () => void newPlaylistInside(f.id) },
+              { label: "New folder", run: () => void newInside(f.id) },
+              playlists.moveFolderMenu(f),
+            ]
+          : []),
         ...(battles && f ? [{ label: "Battle", run: () => void battles.askList(playlists, { folder: f.id, name: f.name }) }] : []),
         ...(f ? [{ label: "Export as Murmur playlist…", icon: "export" as const, run: doExportMurmur }] : []),
         divider,
@@ -500,7 +521,7 @@
       {#if songs.length === 0}
         <p class="quiet">
           {#if lists.length === 0 && subfolders.length === 0}
-            This folder is empty. Drag playlists or folders onto it in your library, or use ⋯ and Move to folder.
+            This folder is empty. Use ⋯ to make a playlist in it, or drag playlists or folders onto it in your library.
           {:else}
             Nothing in this folder has songs yet.
           {/if}
@@ -564,7 +585,7 @@
                 {:else if library.isGone(t)}
                   <span class="a" title={library.goneNote(t)}>{t.artist ? `${t.artist} · ` : ""}Removed</span>
                 {:else}
-                  <span class="a" title={t.artist ?? ""}><LibraryArtists track={t} {view} /></span>
+                  <span class="a" title={t.artist ?? ""}><LibraryArtists track={t} {view} /><FoundBy track={t} text={findText} /></span>
                 {/if}
               </span>
               {#if col("album")}<span style:order={view.rank("folder", "album")} class="dim" title={t.album ?? ""}><LibraryAlbum track={t} {view} /></span>{/if}
@@ -594,6 +615,7 @@
             </li>
           {/each}
         </ol>
+        {#if q}<CreditsLeft {view} text={findText} none={!shown.length} />{/if}
       {/if}
     {/if}
   </div>

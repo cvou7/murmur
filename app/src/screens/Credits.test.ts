@@ -100,18 +100,18 @@ async function topIcon(name: RegExp) {
   return within(await screen.findByRole("navigation", { name: "Views" })).queryByRole("button", { name });
 }
 
-describe("credits on the Resolve metadata page", () => {
+describe("credits on the Clean up page", () => {
   it("leaves no trace when the module is off", async () => {
     render(Shell, { view: new View(), modules: [] });
     await screen.findByText("Song (w/ B & C)");
     expect(screen.queryByText("Check artists")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Resolve metadata/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Clean up/ })).toBeNull();
     expect(calls.some((c) => c.url.includes("/api/credits"))).toBe(false);
   });
 
   it("is listed in the panel only while songs wait, and marks their rows", async () => {
     render(Shell, { view: new View(), modules: ["credits"] });
-    await waitFor(async () => expect((await topIcon(/Resolve metadata/))?.textContent).toContain("2"));
+    await waitFor(async () => expect((await topIcon(/Clean up/))?.textContent).toContain("2"));
     expect(await screen.findByText("Check artists")).toBeTruthy();
     cleanup();
     // Put away in the ⋯ menu, that says something is waiting.
@@ -125,7 +125,7 @@ describe("credits on the Resolve metadata page", () => {
     render(Shell, { view: new View(), modules: ["credits"] });
     await screen.findByText("Song (w/ B & C)");
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/credits"))).toBe(true));
-    expect(await topIcon(/Resolve metadata/)).toBeNull();
+    expect(await topIcon(/Clean up/)).toBeNull();
   });
 
   it("opens where the old Credits screen was left", () => {

@@ -149,7 +149,7 @@ impl Lyrics {
             artist: Some(names.artist.clone()),
             duration: song.duration,
         };
-        if let Ok(Some(theirs)) = self.lrclib.find(&asked).await {
+        if let Ok((Some(theirs), _)) = self.lrclib.find(&asked).await {
             p.replaces = true;
             if theirs.synced.is_some() && !p.synced {
                 p.blocked = Some(

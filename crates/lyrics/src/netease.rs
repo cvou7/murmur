@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::lrc::{is_credit, timed_words, Line, Lyrics};
 use crate::lrclib::{self, Song};
+use crate::search_name::Name;
 
 pub const DEFAULT_BASE: &str = "https://music.163.com";
 const USER_AGENT: &str =
@@ -339,6 +340,8 @@ pub fn parse_lyric(v: &Value) -> Option<Lyrics> {
 pub struct Outcome {
     pub lyrics: Option<Lyrics>,
     pub possible: Vec<Possible>,
+    /// Every song the searches answered with.
+    pub records: Vec<Record>,
 }
 
 #[derive(Clone)]
@@ -374,7 +377,7 @@ impl Client {
         Ok(serde_json::from_str(&res.text().await?)?)
     }
 
-    async fn search(&self, words: &str) -> anyhow::Result<Vec<Record>> {
+    pub(crate) async fn search(&self, words: &str) -> anyhow::Result<Vec<Record>> {
         let v = self
             .get(
                 "/api/search/get",
@@ -425,13 +428,27 @@ impl Client {
         if exact(&records, song).is_empty() && !title.is_ascii() {
             records.extend(self.search(&title).await?);
         }
-        let mut synced = None;
+        let lyrics = self.words_of(exact(&records, song)).await;
+        let possible = if lyrics.is_some() {
+            Vec::new()
+        } else {
+            possible(&records, song)
+        };
+        Ok(Outcome {
+            lyrics,
+            possible,
+            records,
+        })
+    }
+
+    /// The first of these songs' lyrics that are synced, else the first plain ones.
+    async fn words_of(&self, songs: Vec<&Record>) -> Option<Lyrics> {
         let mut plain = None;
-        for r in exact(&records, song).into_iter().take(TRY_EXACT) {
+        for r in songs.into_iter().take(TRY_EXACT) {
             match self.lyric(r.id).await {
                 Ok(Some(l)) if l.synced.is_some() => {
-                    synced = Some(l);
-                    break;
+                    tracing::debug!(title = %r.title, artist = %r.artist, length = r.duration, "NetEase has it");
+                    return Some(l);
                 }
                 Ok(Some(l)) => {
                     plain.get_or_insert(l);
@@ -440,13 +457,27 @@ impl Client {
                 Err(e) => tracing::debug!(error = %e, "NetEase lyric failed"),
             }
         }
-        let lyrics = synced.or(plain);
-        let possible = if lyrics.is_some() {
-            Vec::new()
-        } else {
-            possible(&records, song)
-        };
-        Ok(Outcome { lyrics, possible })
+        plain
+    }
+
+    /// Lyrics of the songs under this name, whatever their length: closest
+    /// length first.
+    pub async fn among(&self, records: &[Record], name: &Name) -> Option<Lyrics> {
+        let mut fits: Vec<&Record> = records
+            .iter()
+            .filter(|r| name.fits(&r.title, &r.artist, r.album.as_deref(), r.duration))
+            .collect();
+        fits.sort_by(|a, b| name.off(a.duration).total_cmp(&name.off(b.duration)));
+        self.words_of(fits).await
+    }
+
+    /// Searches for a song as it may be filed.
+    pub async fn find_as(&self, name: &Name) -> anyhow::Result<Option<Lyrics>> {
+        let artist = name.song.artist.as_deref().unwrap_or_default();
+        let first = artist.split([',', ';', '&']).next().unwrap_or("").trim();
+        let words = format!("{first} {}", name.song.title);
+        let records = self.search(words.trim()).await?;
+        Ok(self.among(&records, name).await)
     }
 }
 

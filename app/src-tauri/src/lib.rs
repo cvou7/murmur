@@ -8,6 +8,7 @@ mod media;
 mod open;
 mod picture;
 mod shell_log;
+mod startup;
 mod update;
 
 use tauri::{Manager, RunEvent};
@@ -38,6 +39,16 @@ fn carry_over_view_state() {
 
 pub fn run() {
     carry_over_view_state();
+    let minimized = startup::start_minimized(std::env::args_os());
+    let mut context = tauri::generate_context!();
+    if minimized {
+        // Made hidden and unfocused, so it goes to the taskbar without first
+        // covering what the user is doing.
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+            window.focus = false;
+        }
+    }
     tauri::Builder::default()
         // The save dialog for exporting playlists; the backend writes the file.
         .plugin(tauri_plugin_dialog::init())
@@ -48,11 +59,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(backend::Backend::default())
         .manage(media::Media::default())
-        .setup(|app| {
+        .setup(move |app| {
             shell_log::watch_main_loop(app.handle().clone());
             media::setup(app);
             if let Some(w) = app.get_webview_window("main") {
                 drop::setup(&w);
+                if minimized {
+                    let _ = w.show();
+                    let _ = w.minimize();
+                }
             }
             Ok(())
         })
@@ -66,9 +81,11 @@ pub fn run() {
             picture::save_image,
             update::app_info,
             update::update_check,
-            update::update_install
+            update::update_install,
+            startup::startup_state,
+            startup::set_startup
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while starting Murmur")
         .run(|app, event| {
             if let RunEvent::Exit = event {

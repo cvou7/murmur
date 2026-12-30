@@ -279,6 +279,20 @@ describe("lyrics in now playing", () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes("refresh=1"))).toBe(true));
   });
 
+  it("opens Look up lyrics from the panel, with lyrics or without", async () => {
+    extra["/api/lyrics/song/lookup"] = { results: [], failed: [] };
+    render(Shell, { view: new View(), modules: ["playback", "lyrics"] });
+    await fireEvent.click(await screen.findByRole("button", { name: /Source: LRCLIB/ }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Look up lyrics…" }));
+    expect(await screen.findByRole("dialog", { name: "Look up lyrics" })).toBeTruthy();
+    cleanup();
+
+    lyricsAnswer = { state: "none", lyrics: null, want_search: false };
+    render(Shell, { view: new View(), modules: ["playback", "lyrics"] });
+    await fireEvent.click(await screen.findByRole("button", { name: "Look up lyrics…" }));
+    expect(await screen.findByRole("dialog", { name: "Look up lyrics" })).toBeTruthy();
+  });
+
   it("searches YouTube Music for a song with no video and lets the backend check it", async () => {
     lyricsAnswer = { state: "none", lyrics: null, want_search: true };
     extra["/api/search?"] = {

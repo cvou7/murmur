@@ -23,11 +23,8 @@
   import VideoGlow from "./VideoGlow.svelte";
   import ImmersiveVideo, { type Step } from "./ImmersiveVideo.svelte";
   import RowMenu, { divider, type MenuEntry, type MenuItem } from "./RowMenu.svelte";
-  import { queueSong, songMenu, type MenuSong } from "../lib/songmenu";
+  import { useMenus } from "../lib/entitymenu.svelte";
   import { useLibrary } from "../lib/library.svelte";
-  import { useLater } from "../lib/later.svelte";
-  import { useRatings } from "../lib/ratings.svelte";
-  import { usePrivacy } from "../lib/privacy.svelte";
   import { get } from "../lib/api";
   import { useVideos, type SongVideo, type VideoClock } from "../lib/videos.svelte";
   import PickVideo from "./PickVideo.svelte";
@@ -46,6 +43,7 @@
     onTitle,
     mini = false,
     onRelease,
+    onLocate,
     queueOpen = false,
     onCloseQueue,
     onIdle,
@@ -61,6 +59,8 @@
      *  sidebar and player bar still around it. The window doesn't change. */
     mini?: boolean;
     onRelease?: (k: ArtistKey, title: string | null) => void;
+    /** "Locate playing song": back to the list it plays from. */
+    onLocate?: () => void;
     /** The player bar's queue button: Up next opens in a small panel above it. */
     queueOpen?: boolean;
     onCloseQueue?: () => void;
@@ -270,41 +270,31 @@
   // Leaving full screen is going back to the song too.
   onDestroy(() => backToSong());
 
-  // The usual song menu, for the song on screen (the ⋯ among the corner buttons,
-  // or a right-click on the cover or title).
-  const library = useLibrary();
-  const later = useLater();
-  const ratings = useRatings();
-  const privacy = usePrivacy();
+  // The playing song's menu, the same as the player bar's (the ⋯ among the
+  // corner buttons, or a right-click on the cover or title).
+  const menus = useMenus();
   let menu = $state<{ x: number; y: number; title?: string; items: MenuEntry[] } | null>(null);
 
   async function openMenu(x: number, y: number) {
     const item = cur;
-    if (!item) return;
-    const song = await queueSong(item, library);
-    const artist = item.pages?.artist ?? (item.kind === "track" ? artistPages?.firstPage({ id: item.track_id }) : null);
-    const release = item.pages?.release;
-    const stopAfter = player.view?.stop_after ?? false;
-    const items = songMenu([song], {
-      player,
-      library,
-      playlists,
-      later,
-      ratings,
-      privacy,
-      artist: onArtist && artist ? () => open(artist, item.artist) : null,
-      album:
-        onRelease && release
-          ? () => {
-              onClose();
-              onRelease(release, null);
-            }
-          : null,
-      end: [
-        // With a video, these are in the Video button's menu.
-        ...(videos && named && !videoId ? [pickEntry() as MenuItem, { label: "Look again for a video", run: lookAgain }] : []),
-        { label: "Stop after this song", on: stopAfter, run: () => void player.setStopAfter(!stopAfter) },
-      ],
+    if (!item || !menus) return;
+    const items = await menus.playingItems(item, {
+      artist: onArtist ? open : undefined,
+      album: onRelease
+        ? (k) => {
+            onClose();
+            onRelease(k, null);
+          }
+        : undefined,
+      locate: onLocate
+        ? () => {
+            // Beside the rest of the app, the list is already in view.
+            if (!mini) onClose();
+            onLocate();
+          }
+        : undefined,
+      // With a video, these are in the Video button's menu.
+      end: videos && named && !videoId ? [pickEntry() as MenuItem, { label: "Look again for a video", run: lookAgain }] : [],
     });
     menu = { x, y, items };
   }
@@ -337,7 +327,7 @@
   let quiet = $state(false);
   let timer = 0;
   let pointer = "";
-  const idle = $derived(idleFade && quiet && !effectsOpen && !queueOpen && !menu && !picking && ((player.playing && !player.view?.error) || videoPlaying));
+  const idle = $derived(idleFade && quiet && !effectsOpen && !queueOpen && !menu && !menus?.open && !picking && ((player.playing && !player.view?.error) || videoPlaying));
   $effect(() => onIdle?.(idle));
 
   function wake() {

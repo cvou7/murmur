@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import Shell from "../components/Shell.svelte";
-import { factsText, reasonText, type Copy } from "../lib/duplicates.svelte";
+import { factsText, mergedText, reasonText, type Copy } from "../lib/duplicates.svelte";
 import { View } from "../lib/view.svelte";
 
 class FakeEventSource {
@@ -102,8 +102,8 @@ describe("find duplicates", () => {
     const v = new View();
     v.go("settings");
     render(Shell, { view: v, modules: ["library"] });
-    await screen.findByText("Missing files…");
-    expect(screen.queryByText("Find duplicates…")).toBeNull();
+    await screen.findByText("Clean up library…");
+    expect(screen.queryByText(/Merge duplicates/)).toBeNull();
   });
 
   it("opens from Settings, with or without the library module", async () => {
@@ -112,9 +112,9 @@ describe("find duplicates", () => {
       v.go("settings");
       render(Shell, { view: v, modules });
       await fireEvent.click(await screen.findByRole("button", { name: "Library" }));
-      await fireEvent.click(await screen.findByRole("button", { name: "Find duplicates…" }));
+      await fireEvent.click(await screen.findByRole("button", { name: "Clean up library…" }));
       expect(v.screen).toBe("resolve");
-      expect((await screen.findByRole("tab", { name: "Duplicates 3" })).getAttribute("aria-selected")).toBe("true");
+      expect((await screen.findByRole("tab", { name: /^Duplicates \d/ })).getAttribute("aria-selected")).toBe("true");
       cleanup();
     }
   });
@@ -131,6 +131,41 @@ describe("find duplicates", () => {
     await waitFor(() => expect(sent("/merge")).toEqual([{ groups: [{ keep: 2, merge: [1] }] }]));
     await fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(sent("/merge/undo/41").length).toBe(1));
+  });
+
+  it("sends the other file to the Recycle Bin only with the switch on, and asks first", async () => {
+    groups = [
+      { certainty: "sure", reason: { why: "same_names" }, keep: 1, songs: [copy(1, "Moon", {}, true), copy(2, "Moon", {}, true)] },
+      { certainty: "sure", reason: { why: "same_names" }, keep: 3, songs: [copy(3, "Sun"), copy(4, "Sun", {}, true)] },
+      groups[2],
+    ];
+    await open();
+    const box = screen.getByRole("checkbox", { name: "Also send the other files to the Recycle Bin" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(group("Moon").getByText("The other file stays on your computer.")).toBeTruthy();
+    await fireEvent.click(box);
+    expect(group("Moon").getByText("The other file goes to the Recycle Bin.")).toBeTruthy();
+    // The kept copy only streams: its file is the only one, so it stays.
+    expect(group("Sun").getByText(/file stays on your computer/)).toBeTruthy();
+
+    await fireEvent.click(group("Moon").getByRole("button", { name: "Merge" }));
+    expect(sent("/merge")).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(sent("/merge")).toEqual([]);
+    await fireEvent.click(group("Moon").getByRole("button", { name: "Merge" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Merge and delete" }));
+    await waitFor(() => expect(sent("/merge")).toEqual([{ groups: [{ keep: 1, merge: [2] }], recycle: true }]));
+  });
+
+  it("greys the Recycle Bin switch out, and says why, when no merge would leave a file", async () => {
+    await open();
+    expect((screen.getByRole("checkbox", { name: /Recycle Bin/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/no spare file on your computer/)).toBeTruthy();
+  });
+
+  it("says how many files went and how many stayed", () => {
+    expect(mergedText(1, {})).toBe("Merged into one song");
+    expect(mergedText(3, { recycled: 2, stayed: [{}] })).toBe("Merged copies of 3 songs; 2 files went to the Recycle Bin; 1 file couldn't go there and stayed");
   });
 
   it("asks before merging all, and leaves the maybes out", async () => {

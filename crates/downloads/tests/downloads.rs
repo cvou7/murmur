@@ -219,6 +219,14 @@ async fn a_song_whose_file_was_deleted_downloads_again_with_fresh_names() {
     let gone = tracks::get(&db.conn(), id).unwrap().unwrap();
     assert!(gone.file_missing);
 
+    // Auto-organize dealt with the old file.
+    db.conn()
+        .execute_batch(&format!(
+            "CREATE TABLE organize_seen (track_id INTEGER PRIMARY KEY);
+             INSERT INTO organize_seen VALUES ({id});"
+        ))
+        .unwrap();
+
     // Not "already downloaded": it's queued and fills in the same song.
     let again = queued(
         d.submit("https://www.youtube.com/watch?v=AAAAAAAAAAA")
@@ -235,6 +243,11 @@ async fn a_song_whose_file_was_deleted_downloads_again_with_fresh_names() {
         .file_path
         .as_deref()
         .is_some_and(|f| Path::new(f).is_file()));
+    let seen: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM organize_seen", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(seen, 0, "the new file is organized like any new download");
     // The site's names, not the old ones; the old ones are the job's "before".
     assert_ne!(t.title, "Old title");
     assert_eq!(t.artist.as_deref(), Some("Artist"));

@@ -591,37 +591,8 @@ async fn reveal_track(State(app): State<App>, Path(id): Path<i64>) -> Response {
             "this song's file isn't on this computer",
         );
     };
-    match reveal(&path) {
+    match murmur_core::files::reveal(&path) {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
-}
-
-fn reveal(path: &str) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Explorer wants backslashes, and answers with exit code 1 even when it worked.
-        let p = path.replace('/', "\\");
-        std::process::Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{p}\""))
-            .spawn()?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .args(["-R", path])
-            .spawn()?;
-        Ok(())
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let dir = std::path::Path::new(path)
-            .parent()
-            .map(|d| d.to_path_buf())
-            .unwrap_or_default();
-        std::process::Command::new("xdg-open").arg(dir).spawn()?;
-        Ok(())
     }
 }

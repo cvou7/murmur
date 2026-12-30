@@ -1,7 +1,7 @@
 <script lang="ts">
   // One song's copies: pick the one to keep, then Merge. A "maybe" has a
   // dashed frame and says what doesn't add up.
-  import { factsText, lengthText, reasonText, type Copy, type Group } from "../lib/duplicates.svelte";
+  import { factsText, filesToBin, lengthText, reasonText, type Copy, type Group } from "../lib/duplicates.svelte";
   import type { Player } from "../lib/player.svelte";
   import { formatRating, type Ratings } from "../lib/ratings.svelte";
   import { hasFile } from "../lib/track";
@@ -11,6 +11,7 @@
   let {
     group,
     keep,
+    recycle,
     busy,
     player,
     ratings,
@@ -22,6 +23,8 @@
     group: Group;
     /** The copy picked to stay. */
     keep: number;
+    /** Merging also sends the other files to the Recycle Bin. */
+    recycle: boolean;
     busy: boolean;
     player: Player | null;
     ratings: Ratings | null;
@@ -40,6 +43,8 @@
     const files = others.filter((s) => hasFile(s.track)).length;
     if (!files) return null;
     if (kept && !hasFile(kept.track)) return "The copy you picked only streams. The other's file stays on your computer, but Murmur won't play it.";
+    const going = recycle ? filesToBin(group, keep) : 0;
+    if (going) return going === 1 ? "The other file goes to the Recycle Bin." : `${going} other files go to the Recycle Bin.`;
     return files === 1 ? "The other file stays on your computer." : "The other files stay on your computer.";
   });
 

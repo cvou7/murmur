@@ -9,7 +9,7 @@ const AGAIN_MS = 4000;
 
 class TrackYears {
   byId = $state<Record<string, string>>({});
-  #loading = false;
+  #loading: Promise<void> | null = null;
   #seenVersion = -1;
 
   of(id: number): string | null {
@@ -18,21 +18,29 @@ class TrackYears {
 
   /** Reads the years once per library version (a song added or changed). */
   want(version: number) {
-    if (version === this.#seenVersion || this.#loading) return;
-    this.#seenVersion = version;
-    void this.#load(6);
+    void this.ready(version);
   }
 
-  async #load(tries: number) {
-    this.#loading = true;
+  /** `want`, resolving when the read under way, if any, has answered. */
+  ready(version: number): Promise<void> {
+    if (this.#loading) return this.#loading;
+    if (version === this.#seenVersion) return Promise.resolve();
+    this.#seenVersion = version;
+    return this.#load(6);
+  }
+
+  #load(tries: number): Promise<void> {
+    this.#loading = this.#read(tries).finally(() => (this.#loading = null));
+    return this.#loading;
+  }
+
+  async #read(tries: number) {
     try {
       const r = await get<{ years: Record<string, string>; reading: boolean }>("/api/tracks/years");
       this.byId = r.years ?? {};
       if (r.reading && tries > 1) setTimeout(() => void this.#load(tries - 1), AGAIN_MS);
     } catch {
       // No years shown; asked again when the library changes.
-    } finally {
-      this.#loading = false;
     }
   }
 }

@@ -34,6 +34,9 @@ const TRIES: usize = 3;
 /// A real radio is about 50 rows. Only one well short of that can be taken
 /// for an unrelated answer.
 const UNRELATED_UNDER: usize = 30;
+/// The same for [`random_songs`], which have been 15 to 23 rows. Real radios
+/// of 28 with nothing else by the artist exist.
+const RANDOM_UNDER: usize = 25;
 /// Videos of one list whose song is searched for, at most.
 const LOOKUPS: usize = 12;
 
@@ -221,24 +224,39 @@ fn prefer_songs(mut rows: Vec<(Kind, RelatedSong)>) -> Vec<RelatedSong> {
     rows.into_iter().map(|r| r.1).collect()
 }
 
-/// Now and then (seen from a cloud server) YouTube Music answers a
-/// radio with a handful of strangers' uploads that have nothing to do with the
-/// song. All of these must hold, so a small artist's radio, which is mostly
-/// uploads, is never taken for one: it's short, it has no catalog song and no
-/// music video, and nothing in it names the artist asked about.
+/// A handful of strangers' uploads that have nothing to do with the song
+/// (seen from a cloud server). All of these must hold, so a small
+/// artist's radio, which is mostly uploads, is never taken for one: it's short,
+/// it has no catalog song and no music video, and nothing in it names the
+/// artist asked about.
 fn unrelated(artist: &str, rows: &[(Kind, RelatedSong)]) -> bool {
     let wanted = artist_keys(artist);
     !wanted.is_empty()
         && !rows.is_empty()
         && rows.len() < UNRELATED_UNDER
-        && rows.iter().all(|(kind, song)| {
-            let theirs = artist_keys(song.artist.as_deref().unwrap_or(""));
-            let title = compact(&song.title);
-            *kind == Kind::Upload
-                && !wanted
-                    .iter()
-                    .any(|w| theirs.contains(w) || (w.len() > 2 && title.contains(w.as_str())))
-        })
+        && rows
+            .iter()
+            .all(|(kind, song)| *kind == Kind::Upload && !names(&wanted, song))
+}
+
+/// Whether a song is by one of these artists, or says so in its title.
+fn names(wanted: &[String], song: &RelatedSong) -> bool {
+    let theirs = artist_keys(song.artist.as_deref().unwrap_or(""));
+    let title = compact(&song.title);
+    wanted
+        .iter()
+        .any(|w| theirs.contains(w) || (w.len() > 2 && title.contains(w.as_str())))
+}
+
+/// A short list of anyone's songs, catalog ones too, which YouTube Music sends
+/// now and then, and for some uploads every time. A radio holds the song it was
+/// made from and more by its artist; this has at most the song itself.
+/// `others` is the answer without that song, `has_seed` whether it was there.
+fn random_songs(artist: &str, others: &[(Kind, RelatedSong)], has_seed: bool) -> bool {
+    let wanted = artist_keys(artist);
+    !others.is_empty()
+        && others.len() + usize::from(has_seed) < RANDOM_UNDER
+        && (!has_seed || (!wanted.is_empty() && !others.iter().any(|(_, s)| names(&wanted, s))))
 }
 
 /// The result that is the seed's song: the same title and a shared artist,
@@ -356,8 +374,10 @@ impl Search {
                     .find(|(_, s)| s.url.ends_with(video_id))
                     .and_then(|(_, s)| s.artist.clone())
             });
+            let all = rows.len();
             rows.retain(|(_, s)| !s.url.ends_with(video_id));
-            let bad = unrelated(by.as_deref().unwrap_or(""), &rows);
+            let by = by.as_deref().unwrap_or("");
+            let bad = unrelated(by, &rows) || random_songs(by, &rows, rows.len() < all);
             (!bad).then_some(rows)
         };
         let mut best = others(self.radio_once(video_id).await?);

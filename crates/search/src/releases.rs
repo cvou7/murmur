@@ -17,6 +17,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use murmur_core::names;
 use murmur_core::source_url::{self, Site as LinkSite};
 use murmur_core::tracks::{self, FoundRelease};
 use serde_json::{json, Value};
@@ -192,6 +193,56 @@ fn title_key(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+/// Keeps a just looked up song's place from its release's track list.
+fn place(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    link: &str,
+    r: &Release,
+) -> rusqlite::Result<()> {
+    let title: String = conn.query_row(
+        "SELECT title FROM tracks WHERE id = ?1",
+        [track_id],
+        |row| row.get(0),
+    )?;
+    place_titled(conn, track_id, link, &title, r)
+}
+
+fn place_titled(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    link: &str,
+    title: &str,
+    r: &Release,
+) -> rusqlite::Result<()> {
+    tracks::set_release_place(conn, track_id, number_on(r, link, title), r.track_count)
+}
+
+/// The song's number on a release: the listing with its link, else the only
+/// one with its title (an album may list a song's music video instead).
+fn number_on(r: &Release, link: &str, title: &str) -> Option<u32> {
+    // A YouTube song has two addresses (music and not) with one video ID.
+    let key = |l: &str| {
+        let c = source_url::clean(l).ok()?;
+        Some(c.source_id.unwrap_or(c.url))
+    };
+    if let Some(mine) = key(link) {
+        if let Some(t) = r
+            .tracks
+            .iter()
+            .find(|t| key(&t.url).as_ref() == Some(&mine))
+        {
+            return t.track_number;
+        }
+    }
+    let mine = names::fold(title);
+    let mut same = r.tracks.iter().filter(|t| names::fold(&t.title) == mine);
+    match (same.next(), same.next()) {
+        (Some(t), None) if !mine.is_empty() => t.track_number,
+        _ => None,
+    }
 }
 
 impl Search {
@@ -485,8 +536,18 @@ impl Search {
                                 }
                             }
                         }
+                        // Read before the release is saved, so both
+                        // are there together.
+                        let list = match &facts.release {
+                            Some(f) => self.track_list(&f.site, &f.release_id).await.ok(),
+                            None => None,
+                        };
                         let conn = self.inner.db.conn();
                         let saved = tracks::set_release(&conn, id, facts.release.as_ref())
+                            .and_then(|_| match &list {
+                                Some(r) => place(&conn, id, &link, r),
+                                None => Ok(()),
+                            })
                             .and_then(|_| match facts.released.as_deref() {
                                 Some(d) => tracks::fill_released(&conn, id, d).map(|_| ()),
                                 None => Ok(()),
@@ -507,6 +568,67 @@ impl Search {
         }
     }
 
+    /// A release's track list: the copy at hand, else the site's page. It
+    /// isn't kept on disk, which is for pages the user opened.
+    async fn track_list(&self, site: &str, release_id: &str) -> Result<Release, SearchError> {
+        let site = match site {
+            "youtube" => Site::Youtube,
+            "soundcloud" => Site::Soundcloud,
+            other => return Err(SearchError::Failed(format!("unknown site {other}"))),
+        };
+        let key = format!("{site:?}:{release_id}");
+        if let Some(r) = self.caches().releases.get(&key) {
+            return Ok(r);
+        }
+        if let Some((kept, _)) = crate::saved::get(&self.inner.db, &key) {
+            return Ok(kept.release);
+        }
+        Ok(self.read_release(site, release_id).await?.0)
+    }
+
+    /// Reads the track lists of releases whose songs have no number yet
+    /// (looked up before numbers were kept, or the list didn't load then),
+    /// one release at a time. Returns how many songs were filled in.
+    pub async fn look_up_places(
+        &self,
+        failed: &mut HashMap<String, Instant>,
+        gap: Duration,
+    ) -> usize {
+        failed.retain(|_, at| at.elapsed() < FAILED_WAIT);
+        let waiting = match tracks::releases_to_place(&self.inner.db.conn()) {
+            Ok(w) => w,
+            Err(e) => {
+                tracing::warn!("couldn't list songs to number: {e}");
+                return 0;
+            }
+        };
+        let mut filled = 0;
+        for songs in waiting.chunk_by(|a, b| a.site == b.site && a.release_id == b.release_id) {
+            let release = &songs[0].release_id;
+            if failed.contains_key(release) {
+                continue;
+            }
+            match self.track_list(&songs[0].site, release).await {
+                Ok(r) => {
+                    let conn = self.inner.db.conn();
+                    for s in songs {
+                        let link = s.link.as_deref().unwrap_or("");
+                        match place_titled(&conn, s.track_id, link, &s.title, &r) {
+                            Ok(()) => filled += 1,
+                            Err(e) => tracing::warn!("couldn't keep a song's number: {e}"),
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(release, "track list not read: {e}");
+                    failed.insert(release.clone(), Instant::now());
+                }
+            }
+            tokio::time::sleep(gap).await;
+        }
+        filled
+    }
+
     /// Looks library songs' releases up in the background, slowly.
     pub(crate) fn spawn_release_lookups(&self) {
         let me = self.clone();
@@ -514,10 +636,15 @@ impl Search {
             // Let the app start first.
             tokio::time::sleep(Duration::from_secs(30)).await;
             let mut failed = HashMap::new();
+            let mut unread = HashMap::new();
             loop {
                 let n = me.look_up_releases(&mut failed, GAP).await;
                 if n > 0 {
                     tracing::info!("looked up the release of {n} library songs");
+                }
+                let n = me.look_up_places(&mut unread, GAP).await;
+                if n > 0 {
+                    tracing::info!("read {n} library songs' places on their releases");
                 }
                 tokio::time::sleep(EVERY).await;
             }

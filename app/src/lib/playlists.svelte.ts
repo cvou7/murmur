@@ -8,7 +8,7 @@ import { getContext, setContext } from "svelte";
 import { del, get, getBlob, patch, post, putBytes } from "./api";
 import { preparePicture } from "./picture";
 import type { Library, SongToAdd } from "./library.svelte";
-import type { Already, MenuItem } from "../components/RowMenu.svelte";
+import { divider, type MenuItem, type Tick } from "../components/RowMenu.svelte";
 import type { Undo } from "./undo.svelte";
 import type {
   Added,
@@ -170,9 +170,19 @@ export class Playlists {
     this.version++;
   }
 
-  async create(name?: string): Promise<PlaylistSummary | null> {
+  /** Makes an empty playlist, at the top level or inside `folder`. */
+  async create(name?: string, folder: number | null = null): Promise<PlaylistSummary | null> {
     try {
-      const p = await post<PlaylistSummary>("/api/playlists", { name: name ?? nextName(this.list) });
+      let p = await post<PlaylistSummary>("/api/playlists", { name: name ?? nextName(this.list) });
+      if (folder != null) {
+        try {
+          p = await post<PlaylistSummary>(`/api/playlists/${p.id}/folder`, { folder_id: folder });
+        } catch (e) {
+          // Not left at the top level, where it wasn't asked for.
+          await del(`/api/playlists/${p.id}`).catch(() => undefined);
+          throw e;
+        }
+      }
       await this.load();
       this.version++;
       return p;
@@ -812,7 +822,7 @@ export class Playlists {
       this.library.say(e);
     }
     // Whatever did go can be undone, even if a later playlist failed.
-    if (!done.length) return;
+    if (!done.length) return done;
     const songs = new Set(done.flatMap((d) => d.items.map((i) => i.track_id))).size;
     const what = songs === 1 ? "1 song" : `${songs} songs`;
     const where = done.length === 1 ? done[0].name : `${done.length} playlists`;
@@ -826,6 +836,7 @@ export class Playlists {
     else this.library.notice = text;
     await this.load();
     this.version++;
+    return done;
   }
 
   /** Moves a selection together into the gap before the entry at `slot`. */
@@ -881,18 +892,21 @@ export class Playlists {
     );
   }
 
-  /** The songs a playlist or folder plays, in its own order, each that can play. */
-  async playable(what: { playlist: number } | { folder: number }): Promise<number[]> {
-    return (await this.playableTracks(what)).map((t) => t.id);
+  /** The songs a playlist or folder plays, in its own order, each that can play
+   * (a folder's songs once each). */
+  async playableTracks(what: { playlist: number } | { folder: number }): Promise<Track[]> {
+    return (await this.playableEntries(what)).map((e) => e.track);
   }
 
-  /** The same songs as `playable`, whole (a folder's songs once each). */
-  async playableTracks(what: { playlist: number } | { folder: number }): Promise<Track[]> {
-    const tracks =
+  /** The same songs, each with when it joined the list, which "Date added" sorts by. */
+  async playableEntries(what: { playlist: number } | { folder: number }): Promise<{ track: Track; added: string }[]> {
+    const entries =
       "folder" in what
-        ? await this.folderTracks(what.folder)
-        : (await get<{ entries: { track: Track }[] }>(`/api/playlists/${what.playlist}`)).entries.map((e) => e.track);
-    return tracks.filter((t) => (hasFile(t) || t.source_url != null) && !this.library.isGone(t));
+        ? (await this.folderTracks(what.folder)).map((t) => ({ track: t, added: t.added_at }))
+        : (await get<{ entries: { track: Track; added_at: string }[] }>(`/api/playlists/${what.playlist}`)).entries.map(
+            (e) => ({ track: e.track, added: e.added_at }),
+          );
+    return entries.filter(({ track: t }) => (hasFile(t) || t.source_url != null) && !this.library.isGone(t));
   }
 
   async move(id: number, entryId: number, to: number, before?: number[]) {
@@ -916,50 +930,148 @@ export class Playlists {
   }
 
   /**
-   * Which of these songs each playlist already has, for "Add to playlist".
-   * `ids` holds one per song, null for one that isn't in the library (and so
-   * is in no playlist). Asked only once a list is on screen.
+   * A checkbox for every playlist, for "Add to playlist": ticked when it has
+   * the songs, a dash when it has only some. Clicking adds them (the missing
+   * ones), or takes them out of a ticked one, and leaves the menu open.
+   *
+   * `songs` holds one library id per song, null for one that isn't in the
+   * library yet (and so is in no playlist). `add` puts those into the library
+   * and the playlist, and answers with their ids. With no `songs` there's
+   * nothing to tick from, so the items just add.
    */
-  holding(ids: readonly (number | null | undefined)[]): (playlistId: number) => Already | null {
-    const known = [...new Set(ids.filter((id): id is number => id != null))];
-    const total = known.length + ids.filter((id) => id == null).length;
+  checklist(add: (p: PlaylistRef) => Promise<unknown>, songs: readonly (number | null | undefined)[] = []): MenuItem[] {
+    const items = this.list.map((p) => ({ p, item: { label: p.name, icon: "playlist" as const } }));
+    if (!songs.length) return items.map(({ p, item }) => ({ ...item, run: () => void add(p) }));
+
+    let ids = [...new Set(songs.filter((id): id is number => id != null))];
+    let missing = songs.filter((id) => id == null).length;
     let counts = $state.raw<Map<number, number> | null>(null);
-    let asked = false;
-    const ask = async () => {
+    /** Boxes clicked whose change isn't done yet: shown as they will be. */
+    let pending = $state.raw<ReadonlyMap<number, boolean>>(new Map());
+    /** Where songs unticked here were, so ticking again puts them back there. */
+    const taken = new Map<number, RestoreItem[]>();
+    let asked: number | null = null;
+    let latest = 0;
+    /** One change at a time, in the order clicked. */
+    let queue = Promise.resolve();
+    const waiting = new Map<number, number>();
+
+    /** The newest question: an older answer is out of date. */
+    let newest = Promise.resolve();
+    const ask = (): Promise<void> => (newest = read(++latest));
+    /** Waits until the newest answer is in, whoever asked for it. */
+    const settled = async () => {
+      let waited;
+      do await (waited = newest);
+      while (waited !== newest);
+    };
+    const read = async (mine: number) => {
       const found = new Map<number, number>();
       try {
         // In parts: the songs go in the address.
-        for (let i = 0; i < known.length; i += 500) {
-          const m = await this.membership(known.slice(i, i + 500));
+        for (let i = 0; i < ids.length; i += 500) {
+          const m = await this.membership(ids.slice(i, i + 500));
           for (const lists of Object.values(m)) for (const p of lists) found.set(p.id, (found.get(p.id) ?? 0) + 1);
         }
-        counts = found;
+        if (mine === latest) counts = found;
       } catch {
-        /* the list just has no marks */
+        /* the boxes stay as they were */
       }
     };
-    return (playlistId) => {
-      if (!asked && known.length) {
-        asked = true;
+
+    // Asked as the menu opens, so the ticks are there when the list shows.
+    if (ids.length) {
+      asked = this.version;
+      void ask();
+    }
+
+    const box = (id: number): Tick => {
+      // Asked again after the playlists change.
+      const version = this.version;
+      if (asked !== version && ids.length) {
+        asked = version;
         void ask();
       }
-      const n = counts?.get(playlistId) ?? 0;
-      if (!n) return null;
-      if (n < total) return { all: false, text: `${n} of ${total}` };
-      return { all: true, text: total === 1 ? "Already has this song" : "Already has these songs" };
+      const total = ids.length + missing;
+      const want = pending.get(id);
+      if (want !== undefined) return { state: want ? "on" : "off", text: null };
+      const n = counts?.get(id) ?? 0;
+      if (!n) return { state: "off", text: null };
+      if (n < total) return { state: "some", text: `${n} of ${total}` };
+      return { state: "on", text: null };
     };
+
+    const change = async (p: PlaylistRef, on: boolean) => {
+      if (!on) {
+        const [done] = await this.removeSongs([p], ids);
+        if (done) taken.set(p.id, done.items);
+        return;
+      }
+      const before = taken.get(p.id);
+      if (before) {
+        taken.delete(p.id);
+        await this.#putBack(p, before);
+      } else if (!missing) {
+        await this.addTracks(p, ids);
+      } else {
+        // Now they're in the library, they have ids like any other.
+        const now = await add(p);
+        if (Array.isArray(now) && now.length) {
+          ids = [...new Set(now as number[])];
+          missing = 0;
+          asked = null;
+        }
+      }
+    };
+
+    const toggle = (p: PlaylistRef) => {
+      // What the box showed decides, so a click never removes unseen.
+      const on = box(p.id).state !== "on";
+      pending = new Map(pending).set(p.id, on);
+      waiting.set(p.id, (waiting.get(p.id) ?? 0) + 1);
+      queue = queue
+        .then(() => change(p, on))
+        .catch((e) => this.library.say(e))
+        .then(async () => {
+          // Ask what's there now and wait for it, so a box never flicks back
+          // to how it was while the answer is on its way.
+          if (ids.length) {
+            asked = this.version;
+            void ask();
+            await settled();
+          }
+          const left = waiting.get(p.id)! - 1;
+          waiting.set(p.id, left);
+          if (!left) {
+            const next = new Map(pending);
+            next.delete(p.id);
+            pending = next;
+          }
+        });
+    };
+
+    return items.map(({ p, item }) => ({ ...item, stay: true, box: () => box(p.id), run: () => toggle(p) }));
   }
 
-  /** The "Add to playlist" menu entry: every playlist, then a new one.
-   *  `songs`: the library ids of what would be added, to mark who has them. */
+  /** Puts unticked songs back where they were; Undo takes them out again. */
+  async #putBack(p: PlaylistRef, items: RestoreItem[]) {
+    await post(`/api/playlists/${p.id}/entries/restore`, { items });
+    await this.load();
+    this.version++;
+    const songs = new Set(items.map((i) => i.track_id));
+    this.#undoable(addedMessage({ added: songs.size, already: 0 }, p.name), async () => {
+      const now = await get<Playlist>(`/api/playlists/${p.id}`);
+      const gone = now.entries.filter((e) => songs.has(e.track.id)).map((e) => e.entry_id);
+      if (gone.length) await post(`/api/playlists/${p.id}/entries/remove`, { entry_ids: gone });
+    });
+  }
+
+  /** The "Add to playlist" menu entry: a new one first, then every playlist.
+   *  `songs`: the library ids of what would be added, to tick who has them. */
   addMenu(add: (p: PlaylistRef) => Promise<unknown>, songs: readonly (number | null | undefined)[] = []): MenuItem {
-    const holds = this.holding(songs);
     return {
       label: "Add to playlist",
-      items: [
-        { label: "New playlist", run: () => this.addToNew(add) },
-        ...this.list.map((p) => ({ label: p.name, icon: "playlist" as const, already: () => holds(p.id), run: () => add(p) })),
-      ],
+      items: [{ label: "New playlist", run: () => this.addToNew(add) }, divider, ...this.checklist(add, songs)],
     };
   }
 

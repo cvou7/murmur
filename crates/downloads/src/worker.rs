@@ -275,6 +275,7 @@ async fn process(d: &Downloads, job: Job) -> Result<Job, String> {
         None => tracks::insert_or_get(&conn, &new).map(|(t, _)| t),
     }
     .map_err(db_err)?;
+    tracks::file_downloaded(&conn, track.id).map_err(db_err)?;
     if changes.is_some() {
         jobs::set_names(&conn, job.id, changes.as_ref()).map_err(db_err)?;
     }

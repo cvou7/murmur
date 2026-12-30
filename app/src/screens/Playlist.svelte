@@ -32,12 +32,16 @@
   import { exportMurmur, unavailableNote } from "../lib/murmurplaylist";
   import { totalLength } from "../lib/pages";
   import { resultStatus, siteOf, sourceMark } from "../lib/search";
-  import { matches, query, sortBy, sourceName, type Sort } from "../lib/find";
+  import { songFits } from "../lib/libraryfind";
+  import { useSongCredits } from "../lib/songcredits.svelte";
+  import { query, sortBy, sourceName, type Sort } from "../lib/find";
   import type { ColumnId } from "../lib/columns";
   import { NARROW_LIST } from "../lib/virtual";
   import { formatDate } from "../lib/dates";
   import type { Playlist, Track } from "../lib/types";
   import type { View } from "../lib/view.svelte";
+  import CreditsLeft from "../components/CreditsLeft.svelte";
+  import FoundBy from "../components/FoundBy.svelte";
   import LibraryArtists from "../components/LibraryArtists.svelte";
   import LibraryAlbum from "../components/LibraryAlbum.svelte";
   import LibraryTitle from "../components/LibraryTitle.svelte";
@@ -178,6 +182,8 @@
   let findText = $state("");
   const sortKey = $derived(`playlist:${id}`);
   const sort = $derived(id != null ? view.sortOf(sortKey) : null);
+  // Null when the song credits module is off: no search by producer then.
+  const songCredits = useSongCredits();
   const q = $derived(query(findText));
   /** The playlist in the order shown: its own, or sorted by a column. */
   /** Plays and Rating are columns only when their modules are on. */
@@ -227,7 +233,7 @@
   );
   /** What's shown: the order above, narrowed by the search. */
   const shown = $derived(
-    q ? ordered.filter((e) => matches(q, [e.track.title, e.track.artist, e.track.album])) : ordered,
+    q ? ordered.filter((e) => songFits(q, e.track, songCredits?.names)) : ordered,
   );
   const drawn = windowed(() => shown.length, () => list);
   // "Locate playing song": its row may not be in the page yet.
@@ -735,7 +741,7 @@
                 {:else if library.isGone(t)}
                   <span class="a" title={library.goneNote(t)}>{t.artist ? `${t.artist} · ` : ""}Removed</span>
                 {:else}
-                  <span class="a" title={t.artist ?? ""}><LibraryArtists track={t} {view} /></span>
+                  <span class="a" title={t.artist ?? ""}><LibraryArtists track={t} {view} /><FoundBy track={t} text={findText} /></span>
                 {/if}
               </span>
               {#if col("album")}<span style:order={view.rank("playlist", "album")} class="dim" title={t.album ?? ""}><LibraryAlbum track={t} {view} /></span>{/if}
@@ -766,6 +772,7 @@
             </li>
           {/each}
         </ol>
+        {#if q}<CreditsLeft {view} text={findText} none={!shown.length} />{/if}
       {/if}
       <!-- Set only with the discovery module on. -->
       {#if library.startMix && entries.length && !view.recommendedOff}

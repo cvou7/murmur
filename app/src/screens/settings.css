@@ -17,7 +17,9 @@
   font-weight: var(--font-weight-heavy);
   line-height: var(--line-height-tight);
 }
-.settings section + section {
+/* `~`, not `+`: an open menu or dialog can sit between two sections, and the
+   one after it mustn't move up. */
+.settings section ~ section {
   margin-top: var(--space-6);
 }
 /* A heading that only repeats its section's name. */

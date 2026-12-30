@@ -1,10 +1,11 @@
 <script lang="ts">
-  // Library check: songs whose file is missing. Only listed:
-  // nothing is removed or deleted from here. A missing file that comes back
-  // (or moves) is picked up by the next scan.
+  // Clean up's Missing & leftover tab: songs whose file is missing, and files with no song
+  // (Leftovers). Missing files are only listed: one that comes back, or
+  // moves, is picked up by the next scan.
   import Said from "../components/Said.svelte";
   import { onMount } from "svelte";
   import { get } from "../lib/api";
+  import Leftovers from "../components/Leftovers.svelte";
   import Loading from "../components/Loading.svelte";
 
   interface FileSong {
@@ -29,12 +30,7 @@
   });
 </script>
 
-<div class="scroll" data-scroll>
 <section class="check">
-  <header>
-    <h1>Library check</h1>
-    <p class="lede">This is only a list. Nothing is removed or deleted from here.</p>
-  </header>
   {#if error}
     <p class="error" role="alert"><Said text={error} /></p>
   {:else if !report}
@@ -58,26 +54,13 @@
         </ul>
       {/if}
     </div>
+    <div class="group"><Leftovers /></div>
   {/if}
 </section>
-</div>
 
 <style>
-  /* The content area doesn't scroll itself: each screen does. */
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
   .check {
-    padding: var(--space-6);
     max-width: var(--about-width);
-  }
-  h1 {
-    margin: 0;
-    font-size: var(--font-size-xxl);
-    font-weight: var(--font-weight-heavy);
-    line-height: var(--line-height-tight);
   }
   h2 {
     margin: 0;
@@ -89,7 +72,7 @@
     color: var(--color-text-tertiary);
     font-size: var(--font-size-sm);
   }
-  .group {
+  .group + .group {
     margin-top: var(--space-7);
   }
   .count {

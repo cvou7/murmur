@@ -3,7 +3,8 @@
 //!
 //! It's the one deliberate exception to "the library folders are read-only"
 //! , so: it runs only when the user presses it, after a preview
-//! of every move; a file is never replaced (moves go through
+//! of every move, or by itself for new downloads and songs the user edits
+//! once they've turned that on; a file is never replaced (moves go through
 //! [`murmur_core::files::move_file`], which refuses a taken name and never
 //! copies); songs that need review or would clash stay where they are; and
 //! every run is kept, with each move and folder, so it can be undone, even
@@ -25,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 use murmur_core::files::{self, path_key};
 use murmur_core::module::{BoxFuture, ModuleHealth};
+use murmur_core::song_edits::{self, ArtistPick, Waiting};
 use murmur_core::{names, privacy, settings, tags, tracks, Module};
 use serde::{Deserialize, Serialize};
 
@@ -34,13 +36,22 @@ use pattern::{Fields, Pattern};
 pub const NAME: &str = "organize";
 const PATTERN_KEY: &str = "organize.pattern";
 const REMOVE_EMPTY_KEY: &str = "organize.remove_empty";
-/// Organize new downloads on their own (off until the user turns it on).
+/// Organize new downloads and edited songs on their own (off until the user
+/// turns it on). Named for the downloads, which were all it did at first.
 const AUTO_KEY: &str = "organize.auto_downloads";
-/// How often new downloads are looked for.
-const AUTO_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+/// How often new downloads and edited songs are looked for.
+const AUTO_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 /// A download is left alone this long after its file last changed, so its
 /// name cleanup and artist check have finished with it.
 const AUTO_SETTLE_SECS: u64 = 120;
+/// An edited song moves this long after its last change, so several edits, or
+/// an Undo right away, move it once or not at all. A song whose file couldn't
+/// be moved waits twice as long each time.
+const EDIT_SETTLE_MS: i64 = 10_000;
+/// Tries before a file that can't be moved is left and listed (over an hour).
+const EDIT_TRIES: i64 = 9;
+/// What History calls runs that followed the user's edits.
+const EDITS_LABEL: &str = "Edited songs";
 
 /// What a run covers.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -151,10 +162,20 @@ impl Organizer {
         let pattern = Pattern::parse(pattern)?;
         let roots = self.roots();
         let songs = self.songs_in(scope, &roots)?;
-        let review = needs_review(&self.lib.db().conn());
+        let (review, picks, whole) = {
+            let conn = self.lib.db().conn();
+            let picks = song_edits::picks(&conn).map_err(|e| e.to_string())?;
+            (needs_review(&conn), picks, whole_names(&conn))
+        };
         let mut items: Vec<Item> = songs
             .into_iter()
-            .map(|s| place(s, &roots, &pattern, &review))
+            .map(|s| {
+                let who = Who {
+                    pick: picks.get(&s.id),
+                    whole: &whole,
+                };
+                place(s, &roots, &pattern, &review, who)
+            })
             .collect();
         flag_clashes(&mut items);
         let to_move = items.iter().filter(|i| i.status == Status::Move).count();
@@ -307,9 +328,9 @@ impl Organizer {
             .unwrap_or(false)
     }
 
-    /// Turns organizing new downloads on or off, with the layout to use.
-    /// Turning it on counts every download already there as seen: only
-    /// songs downloaded from now on move on their own.
+    /// Turns organizing on its own on or off, with the layout to use.
+    /// Turning it on counts every download already there as seen and forgets
+    /// earlier edits: only songs downloaded or edited from now on move.
     pub fn set_auto(&self, on: bool, pattern_text: Option<&str>) -> Result<(), String> {
         if let Some(p) = pattern_text {
             Pattern::parse(p)?;
@@ -321,11 +342,12 @@ impl Organizer {
         }
         if on && !was_on {
             store::mark_downloads_seen(&conn).map_err(|e| e.to_string())?;
+            song_edits::forget_waiting(&conn).map_err(|e| e.to_string())?;
         }
         settings::set(&conn, AUTO_KEY, &on).map_err(|e| e.to_string())
     }
 
-    /// Looks for new downloads every half minute while Murmur runs.
+    /// Looks for new downloads and edited songs while Murmur runs.
     pub fn start_auto(&self) {
         let me = self.clone();
         std::thread::spawn(move || loop {
@@ -333,6 +355,9 @@ impl Organizer {
             if me.auto() {
                 if let Err(e) = me.organize_new_downloads() {
                     tracing::warn!("new downloads not organized: {e}");
+                }
+                if let Err(e) = me.organize_edited(song_edits::now_ms()) {
+                    tracing::warn!("edited songs not organized: {e}");
                 }
             }
         });
@@ -376,6 +401,184 @@ impl Organizer {
         };
         store::mark_seen(&self.lib.db().conn(), &ready).map_err(|e| e.to_string())?;
         Ok(run)
+    }
+
+    /// Moves the songs whose details the user changed to where those say, and
+    /// puts a file back when the change that moved it was undone. `now` is in
+    /// milliseconds since 1970. Returns the run, if anything moved or a song
+    /// that should have stayed where it was.
+    pub fn organize_edited(&self, now: i64) -> Result<Option<store::Run>, String> {
+        let db = |e: rusqlite::Error| e.to_string();
+        let (ready, new) = {
+            let conn = self.lib.db().conn();
+            let waiting = song_edits::waiting(&conn).map_err(db)?;
+            if waiting.is_empty() {
+                return Ok(None);
+            }
+            // The user may still be busy with these: one run for all of them.
+            let first: Vec<&Waiting> = waiting.iter().filter(|w| w.tries == 0).collect();
+            let quiet = first.iter().all(|w| now - w.at >= EDIT_SETTLE_MS)
+                || first.iter().any(|w| now - w.at >= 30 * EDIT_SETTLE_MS);
+            let ready: Vec<Waiting> = waiting
+                .iter()
+                .filter(|w| quiet || w.tries > 0)
+                .filter(|w| now - w.at >= EDIT_SETTLE_MS << w.tries.min(EDIT_TRIES))
+                .cloned()
+                .collect();
+            (ready, store::unseen_downloads(&conn).map_err(db)?)
+        };
+        let mut ready: Vec<Waiting> = ready
+            .into_iter()
+            .filter(|w| !new.contains(&w.track_id))
+            .collect();
+        if ready.is_empty() {
+            return Ok(None);
+        }
+
+        // Changes that were undone first: their files go back.
+        let mut stuck: HashSet<i64> = HashSet::new();
+        for w in ready.iter().filter(|w| w.undone > 0) {
+            match self.follow_undo(w)? {
+                Back::Done => song_edits::dealt_with(&self.lib.db().conn(), w).map_err(db)?,
+                Back::Busy => return Ok(None),
+                Back::Failed(why) => {
+                    tracing::warn!(track = w.track_id, "file not put back yet: {why}");
+                    let conn = self.lib.db().conn();
+                    if w.tries + 1 < EDIT_TRIES {
+                        song_edits::try_again(&conn, w).map_err(db)?;
+                    } else {
+                        song_edits::dealt_with(&conn, w).map_err(db)?;
+                    }
+                }
+                Back::Place => continue,
+            }
+            stuck.insert(w.track_id);
+        }
+        ready.retain(|w| !stuck.contains(&w.track_id));
+        if ready.is_empty() {
+            return Ok(None);
+        }
+
+        let pattern_text = self.saved_pattern();
+        let ids = ready.iter().map(|w| w.track_id).collect();
+        let plan = self.preview(&Scope::Songs { ids }, &pattern_text)?;
+        let last_try: HashMap<i64, bool> = ready
+            .iter()
+            .map(|w| (w.track_id, w.tries + 1 >= EDIT_TRIES))
+            .collect();
+        let mut moves = Vec::new();
+        let mut left = Vec::new();
+        for i in plan.items {
+            if i.status == Status::Move {
+                moves.push(i);
+            } else if i.root.is_some() {
+                // A song outside the library folders is none of organize's
+                // business, so only the others are worth a line in History.
+                left.push(store::Problem {
+                    title: i.title,
+                    path: i.from,
+                    reason: i.reason.unwrap_or_default(),
+                });
+            }
+        }
+        let mut again: HashSet<i64> = HashSet::new();
+        let mut run = None;
+        if !moves.is_empty() || !left.is_empty() {
+            let from: HashMap<String, i64> =
+                moves.iter().map(|i| (i.from.clone(), i.track_id)).collect();
+            let remove_empty = self.saved_remove_empty();
+            let r = match self.apply(
+                EDITS_LABEL,
+                &pattern_text,
+                moves,
+                left.clone(),
+                remove_empty,
+            ) {
+                Ok(r) => r,
+                // A scan is running: try again next time.
+                Err(RunError::Busy) => return Ok(None),
+                Err(RunError::Bad(m) | RunError::Failed(m)) => return Err(m),
+                Err(RunError::NotFound) => return Ok(None),
+            };
+            // A file in use now is tried again later, then listed as left.
+            for f in &r.failed {
+                match from.get(&f.path) {
+                    Some(id) if !last_try[id] => {
+                        again.insert(*id);
+                    }
+                    _ => left.push(f.clone()),
+                }
+            }
+            let conn = self.lib.db().conn();
+            if r.moved == 0 && left.is_empty() {
+                store::forget_run(&conn, r.id).map_err(db)?;
+            } else {
+                store::set_left(&conn, r.id, &left).map_err(db)?;
+                // They're either tried again or listed as left.
+                store::finish_run(
+                    &conn,
+                    r.id,
+                    r.moved as usize,
+                    &[],
+                    r.folders_removed as usize,
+                )
+                .map_err(db)?;
+                run = store::run(&conn, r.id).map_err(db)?;
+            }
+        }
+        let conn = self.lib.db().conn();
+        for w in &ready {
+            if again.contains(&w.track_id) {
+                song_edits::try_again(&conn, w).map_err(db)?;
+            } else {
+                song_edits::dealt_with(&conn, w).map_err(db)?;
+            }
+        }
+        Ok(run)
+    }
+
+    /// The user undid changes that had moved the song's file: it goes back to
+    /// where it was, even if that isn't where the layout would put it. A song
+    /// no edit moved stays.
+    fn follow_undo(&self, w: &Waiting) -> Result<Back, String> {
+        let db = |e: rusqlite::Error| e.to_string();
+        let pattern_text = self.saved_pattern();
+        let ids = vec![w.track_id];
+        let mut went_back = false;
+        for _ in 0..w.undone {
+            let plan = self.preview(&Scope::Songs { ids: ids.clone() }, &pattern_text)?;
+            if plan.in_place > 0 {
+                return Ok(Back::Done);
+            }
+            let Some(_busy) = self.lib.hold() else {
+                return Ok(Back::Busy);
+            };
+            let mut conn = self.lib.db().conn();
+            let Some((run_id, m)) =
+                store::latest_move(&conn, w.track_id, EDITS_LABEL).map_err(db)?
+            else {
+                break;
+            };
+            remake_folders(&conn, run_id)?;
+            if let Err(why) = undo_one(&mut conn, &m) {
+                return Ok(Back::Failed(why));
+            }
+            went_back = true;
+            remove_made_folders(&conn, run_id)?;
+            let (some_left, back) = store::still_moved(&conn, run_id).map_err(db)?;
+            if !some_left {
+                store::finish_undo(&conn, run_id, back, &[]).map_err(db)?;
+            }
+        }
+        // A changed file that moved some other way since goes where its
+        // details say.
+        let moved_before = !went_back
+            && store::edit_moved(&self.lib.db().conn(), w.track_id, EDITS_LABEL).map_err(db)?;
+        Ok(if moved_before {
+            Back::Place
+        } else {
+            Back::Done
+        })
     }
 
     fn move_one(&self, run_id: i64, item: &Item, to: &str) -> Result<(), String> {
@@ -468,17 +671,7 @@ impl Organizer {
             }
             Err(e) => return Err(RunError::Failed(e.to_string())),
         }
-        let folders = store::folders(&conn, run_id).map_err(|e| RunError::Failed(e.to_string()))?;
-        // Folders the run removed come back first (outermost first), so files
-        // can go back into them.
-        let mut removed: Vec<&store::Folder> =
-            folders.iter().filter(|f| f.kind == "removed").collect();
-        removed.sort_by_key(|f| f.path.len());
-        for f in removed {
-            if let Err(e) = files::make_folder(&fsp(&f.path)) {
-                tracing::warn!(folder = %f.path, "folder not made again: {e}");
-            }
-        }
+        remake_folders(&conn, run_id).map_err(RunError::Failed)?;
         let moves = store::moves(&conn, run_id).map_err(|e| RunError::Failed(e.to_string()))?;
         let mut back = 0usize;
         let mut left: Vec<store::Problem> = Vec::new();
@@ -495,12 +688,7 @@ impl Organizer {
                 }
             }
         }
-        // Folders the run made go again once empty, innermost first.
-        let mut made: Vec<&store::Folder> = folders.iter().filter(|f| f.kind == "made").collect();
-        made.sort_by_key(|f| std::cmp::Reverse(f.path.len()));
-        for f in made {
-            files::remove_empty_folder(&fsp(&f.path));
-        }
+        remove_made_folders(&conn, run_id).map_err(RunError::Failed)?;
         store::finish_undo(&conn, run_id, back, &left)
             .map_err(|e| RunError::Failed(e.to_string()))?;
         tracing::info!(run = run_id, back, left = left.len(), "organize run undone");
@@ -509,6 +697,41 @@ impl Organizer {
             .flatten()
             .ok_or(RunError::NotFound)
     }
+}
+
+/// What following an Undo came to.
+enum Back {
+    Done,
+    /// A scan or a run is going on.
+    Busy,
+    Failed(String),
+    /// Its file goes where the layout says, like any edited song's.
+    Place,
+}
+
+/// Folders a run removed come back (outermost first), so files can go back
+/// into them.
+fn remake_folders(conn: &rusqlite::Connection, run_id: i64) -> Result<(), String> {
+    let folders = store::folders(conn, run_id).map_err(|e| e.to_string())?;
+    let mut removed: Vec<&store::Folder> = folders.iter().filter(|f| f.kind == "removed").collect();
+    removed.sort_by_key(|f| f.path.len());
+    for f in removed {
+        if let Err(e) = files::make_folder(&fsp(&f.path)) {
+            tracing::warn!(folder = %f.path, "folder not made again: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Folders a run made go again once empty, innermost first.
+fn remove_made_folders(conn: &rusqlite::Connection, run_id: i64) -> Result<(), String> {
+    let folders = store::folders(conn, run_id).map_err(|e| e.to_string())?;
+    let mut made: Vec<&store::Folder> = folders.iter().filter(|f| f.kind == "made").collect();
+    made.sort_by_key(|f| std::cmp::Reverse(f.path.len()));
+    for f in made {
+        files::remove_empty_folder(&fsp(&f.path));
+    }
+    Ok(())
 }
 
 fn undo_one(conn: &mut rusqlite::Connection, m: &store::Move) -> Result<(), String> {
@@ -640,6 +863,7 @@ struct Song {
     album: Option<String>,
     path: String,
     missing: bool,
+    known: Known,
 }
 
 fn songs(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Song>> {
@@ -648,15 +872,25 @@ fn songs(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Song>> {
         [],
         |r| r.get(0),
     )?;
+    // A release counts only while the song is still on the album of its name.
+    let on = "LEFT JOIN track_releases r ON r.track_id = t.id
+              AND lower(trim(r.title)) = lower(trim(t.album))";
     let sql = if has_files {
-        "SELECT t.id, t.title, t.artist, t.album, t.file_path, COALESCE(f.missing, 0)
-         FROM tracks t LEFT JOIN library_files f ON f.track_id = t.id
-         WHERE t.file_path IS NOT NULL AND t.hidden = 0"
+        format!(
+            "SELECT t.id, t.title, t.artist, t.album, t.file_path, COALESCE(f.missing, 0),
+                    r.track_number, r.track_count
+             FROM tracks t LEFT JOIN library_files f ON f.track_id = t.id {on}
+             WHERE t.file_path IS NOT NULL AND t.hidden = 0"
+        )
     } else {
-        "SELECT id, title, artist, album, file_path, 0 FROM tracks
-         WHERE file_path IS NOT NULL AND hidden = 0"
+        format!(
+            "SELECT t.id, t.title, t.artist, t.album, t.file_path, 0,
+                    r.track_number, r.track_count
+             FROM tracks t {on}
+             WHERE t.file_path IS NOT NULL AND t.hidden = 0"
+        )
     };
-    let mut st = conn.prepare(sql)?;
+    let mut st = conn.prepare(&sql)?;
     let rows = st.query_map([], |r| {
         Ok(Song {
             id: r.get(0)?,
@@ -665,9 +899,37 @@ fn songs(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Song>> {
             album: r.get(3)?,
             path: r.get(4)?,
             missing: r.get::<_, i64>(5)? != 0,
+            known: Known {
+                number: r.get(6)?,
+                several: r.get::<_, Option<i64>>(7)?.is_some_and(|n| n > 1),
+            },
         })
     })?;
-    rows.collect()
+    let mut songs: Vec<Song> = rows.collect::<rusqlite::Result<_>>()?;
+    mark_album_mates(&mut songs);
+    Ok(songs)
+}
+
+/// An album two differently titled songs by one artist are on has several
+/// songs. Copies of one song don't count.
+fn mark_album_mates(songs: &mut [Song]) {
+    let key = |s: &Song| {
+        let album = names::fold(s.album.as_deref()?);
+        let artist = s.artist.as_deref()?.split(names::ARTIST_JOIN).next()?;
+        let artist = names::fold(artist);
+        (!album.is_empty() && !artist.is_empty()).then_some((album, artist))
+    };
+    let mut titles: HashMap<(String, String), HashSet<String>> = HashMap::new();
+    for s in songs.iter() {
+        if let Some(k) = key(s) {
+            titles.entry(k).or_default().insert(names::fold(&s.title));
+        }
+    }
+    for s in songs.iter_mut() {
+        if key(s).is_some_and(|k| titles[&k].len() > 1) {
+            s.known.several = true;
+        }
+    }
 }
 
 /// Songs whose artists wait for the user in Credits (when that module is on).
@@ -706,26 +968,27 @@ pub fn fields_for(
     artist: Option<&str>,
     album: Option<&str>,
     info: &tags::FileInfo,
+    who: Who,
+    known: Known,
 ) -> Option<Fields> {
-    let artist = info
-        .album_artist
-        .clone()
-        .or_else(|| info.artists.first().cloned())
-        .or_else(|| artist.map(str::to_string))
-        .map(|a| a.trim().to_string())
-        .filter(|a| !a.is_empty())?;
+    let artist = folder_artist(artist, info, who)?;
+    // Several songs, by the release's track list, the file's own numbers or
+    // another of your songs on it. Not knowing counts as one.
+    let several = known.several
+        || info.track_total.is_some_and(|n| n > 1)
+        || info.track.is_some_and(|n| n > 1);
     let album = album
         .map(str::to_string)
         .or_else(|| info.album.clone())
         .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty())
         // A one-song release (the album is the song's own title) is a single.
-        .filter(|a| names::fold(a) != names::fold(title));
+        .filter(|a| several || names::fold(a) != names::fold(title));
     Some(Fields {
         artist,
         album,
         year: info.year,
-        track: info.track,
+        track: info.track.or(known.number),
         disc: info
             .disc
             .filter(|d| *d > 1 || info.disc_total.is_some_and(|t| t > 1)),
@@ -733,7 +996,101 @@ pub fn fields_for(
     })
 }
 
-fn place(s: Song, roots: &[String], pattern: &Pattern, review: &HashSet<i64>) -> Item {
+/// What Murmur knows about a song's release besides the file's tags.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Known {
+    /// It has more than one song.
+    pub several: bool,
+    /// The song's number on it.
+    pub number: Option<u32>,
+}
+
+/// Names with a comma in them that MusicBrainz confirmed as one artist's
+/// ("Tyler, The Creator"), as `names::compact` keys (when the artist pages
+/// are on, which look them up).
+fn whole_names(conn: &rusqlite::Connection) -> HashSet<String> {
+    let has: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'artist_lookups')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if !has {
+        return HashSet::new();
+    }
+    conn.prepare(
+        "SELECT substr(key, 7) FROM artist_lookups WHERE key LIKE 'local:%' AND mbid IS NOT NULL",
+    )
+    .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect())
+    .unwrap_or_default()
+}
+
+/// What's known about a song's artists besides its artist line.
+#[derive(Clone, Copy)]
+pub struct Who<'a> {
+    /// Artists the user gave it.
+    pub pick: Option<&'a ArtistPick>,
+    /// Names that hold a comma.
+    pub whole: &'a HashSet<String>,
+}
+
+/// Whose folder a song goes in: the first artist Murmur shows for it.
+///
+/// The file's album artist stands above that, so an album whose songs have
+/// different artists stays in one folder. It stops counting once the user
+/// gave the song another artist, since it's still about the old one, unless
+/// the new line names it too or it only says "Various Artists".
+fn folder_artist(
+    line: Option<&str>,
+    info: &tags::FileInfo,
+    Who { pick, whole }: Who,
+) -> Option<String> {
+    let tidy = |s: &str| Some(names::tidy(s)).filter(|s| !s.is_empty());
+    let album_artist = info.album_artist.as_deref().and_then(tidy);
+    let in_file = info.artists.first().and_then(|a| tidy(a));
+    let Some(line) = line.and_then(tidy) else {
+        return album_artist.or(in_file);
+    };
+    let parts: Vec<&str> = line.split(names::ARTIST_JOIN).collect();
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    // The artist's name can hold the separator ("Tyler, The Creator").
+    let at = |name: &str, from: usize| {
+        (from + 1..=parts.len())
+            .map(|to| parts[from..to].join(names::ARTIST_JOIN))
+            .find(|n| same(n, name))
+    };
+    let from_file = in_file.as_deref().and_then(|a| at(a, 0));
+    // Typed as one line, so split at every comma, even in a name MusicBrainz
+    // says is one artist's.
+    let confirmed = (2..=parts.len())
+        .rev()
+        .map(|to| parts[..to].join(names::ARTIST_JOIN))
+        .find(|n| whole.contains(&names::compact(n)));
+    let own = confirmed
+        .or_else(|| pick.and_then(|p| tidy(&p.first)))
+        .or_else(|| from_file.clone())
+        .unwrap_or_else(|| parts[0].to_string());
+    let Some(album_artist) = album_artist else {
+        return Some(own);
+    };
+    let named = (0..parts.len()).any(|i| at(&album_artist, i).is_some());
+    let various = ["various artists", "various", "va", "v.a."]
+        .contains(&album_artist.to_lowercase().as_str());
+    // With no pick on record (a song changed before Murmur kept them), the
+    // file still naming someone else says the artist was changed here.
+    let changed = match pick {
+        Some(p) => p.over == album_artist,
+        None => from_file.is_none(),
+    };
+    Some(if changed && !named && !various {
+        own
+    } else {
+        album_artist
+    })
+}
+
+fn place(s: Song, roots: &[String], pattern: &Pattern, review: &HashSet<i64>, who: Who) -> Item {
     let path = &fsp(&s.path);
     if s.missing || !path.is_file() {
         return left(&s, None, "The file is missing.");
@@ -746,15 +1103,19 @@ fn place(s: Song, roots: &[String], pattern: &Pattern, review: &HashSet<i64>) ->
     else {
         return left(&s, None, "It isn't in one of the library folders.");
     };
-    if review.contains(&s.id) {
-        return left(
-            &s,
-            Some(root),
-            "Its artists need review in Resolve metadata first.",
-        );
+    // Artists the user gave the song themselves need no review.
+    if review.contains(&s.id) && who.pick.is_none() {
+        return left(&s, Some(root), "Its artists need review in Clean up first.");
     }
     let info = tags::read(path).unwrap_or_default();
-    let Some(fields) = fields_for(&s.title, s.artist.as_deref(), s.album.as_deref(), &info) else {
+    let Some(fields) = fields_for(
+        &s.title,
+        s.artist.as_deref(),
+        s.album.as_deref(),
+        &info,
+        who,
+        s.known,
+    ) else {
         return left(&s, Some(root), "It has no artist.");
     };
     let parts = pattern.render(&fields);
@@ -849,6 +1210,14 @@ impl Module for Organizer {
 mod tests {
     use super::*;
 
+    fn nobody() -> Who<'static> {
+        static NONE: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(HashSet::new);
+        Who {
+            pick: None,
+            whole: &NONE,
+        }
+    }
+
     #[test]
     fn fields_prefer_the_album_artist_then_the_first_artist() {
         let mut info = tags::FileInfo {
@@ -861,13 +1230,23 @@ mod tests {
             Some("Tyler, The Creator, Kali Uchis"),
             Some("Flower Boy"),
             &info,
+            nobody(),
+            Known::default(),
         )
         .unwrap();
         assert_eq!(f.artist, "Tyler, The Creator");
         info.album_artist = Some("Various Artists".into());
-        let f = fields_for("x", None, Some("Comp"), &info).unwrap();
+        let f = fields_for("x", None, Some("Comp"), &info, nobody(), Known::default()).unwrap();
         assert_eq!(f.artist, "Various Artists");
-        assert!(fields_for("x", None, None, &tags::FileInfo::default()).is_none());
+        assert!(fields_for(
+            "x",
+            None,
+            None,
+            &tags::FileInfo::default(),
+            nobody(),
+            Known::default()
+        )
+        .is_none());
     }
 
     #[test]
@@ -881,9 +1260,43 @@ mod tests {
             Some("Lucy Bedroque"),
             Some("I Am Impossible"),
             &info,
+            nobody(),
+            Known::default(),
         )
         .unwrap();
         assert_eq!(f.album, None);
+    }
+
+    #[test]
+    fn a_release_with_several_songs_keeps_its_folder() {
+        let fields = |info: &tags::FileInfo, known| {
+            fields_for(
+                "Mantras",
+                Some("diegointhedark"),
+                Some("mantras"),
+                info,
+                nobody(),
+                known,
+            )
+            .unwrap()
+        };
+        let bare = tags::FileInfo::default();
+        assert_eq!(fields(&bare, Known::default()).album, None);
+        let listed = Known {
+            several: true,
+            number: Some(2),
+        };
+        let f = fields(&bare, listed);
+        assert_eq!(f.album.as_deref(), Some("mantras"));
+        assert_eq!(f.track, Some(2));
+        let tagged = tags::FileInfo {
+            track: Some(1),
+            track_total: Some(3),
+            ..Default::default()
+        };
+        let f = fields(&tagged, listed);
+        assert!(f.album.is_some());
+        assert_eq!(f.track, Some(1), "the file's number comes first");
     }
 
     #[test]

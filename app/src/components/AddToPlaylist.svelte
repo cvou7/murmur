@@ -15,13 +15,14 @@
   // A stream's title arrives a moment after it starts; it can't be added without one.
   const ready = $derived(item.kind === "track" || !!item.title);
 
-  const addTo = (p: PlaylistRef) => (playlists ? addQueueItem(playlists, item, p) : Promise.resolve());
-
   function open(e: MouseEvent) {
     if (!playlists) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     // The menu shows its playlists straight away; it keeps itself on screen.
-    const items = playlists.addMenu(addTo, queueIds(item)).items ?? [];
+    // It stays open, so it keeps to this song if the next one starts.
+    const song = item;
+    const lists = playlists;
+    const items = lists.addMenu((p) => addQueueItem(lists, song, p), queueIds(song)).items ?? [];
     menu = { x: r.left, y: r.top, items };
   }
 </script>

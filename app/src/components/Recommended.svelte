@@ -26,7 +26,7 @@
   import RowMenu, { divider, type MenuEntry } from "./RowMenu.svelte";
   import WhyTag from "./WhyTag.svelte";
 
-  let { playlist, trackIds, view }: { playlist: { id: number; name: string }; trackIds: number[]; view: View } = $props();
+  let { playlist, trackIds, view }: { playlist: { id: number; name: string; created_at: string }; trackIds: number[]; view: View } = $props();
   const player = usePlayer();
   const artistPages = useArtists();
   const library = useLibrary();
@@ -43,11 +43,11 @@
     error: string | null;
   }
 
-  // The playlist as it was when this was opened: adding one of these mustn't
-  // swap the rest of the list from under the pointer.
-  const ids = untrack(() => [...trackIds]);
-  let round = 0;
-  let skip: string[] = [];
+  /** Shown until "Show more". */
+  const FIRST = 10;
+  let all = $state(false);
+  // Set once the list has been asked for, so a changed playlist asks again.
+  let looking = false;
   let answer = $state<Answer | null>(null);
   let problem = $state<string | null>(null);
   let added = $state<string[]>([]);
@@ -61,14 +61,23 @@
   let stopped = false;
   let asked = 0;
 
-  async function load() {
+  // The backend keeps the list; only Refresh asks it for another.
+  async function load(another = false) {
     clearTimeout(timer);
+    looking = true;
     const mine = ++asked;
     try {
-      const got = await post<Answer>("/api/discovery/recommend", { track_ids: ids, round, skip });
+      const got = await post<Answer>("/api/discovery/recommend", {
+        playlist: { id: playlist.id, created_at: playlist.created_at },
+        track_ids: [...trackIds],
+        refresh: another,
+      });
       if (stopped || mine !== asked) return;
       answer = got;
       problem = null;
+      // The list already has a spare where each of these was.
+      added = [];
+      unwanted = [];
       if (got.refreshing) timer = setTimeout(() => void load(), 1500);
     } catch (e) {
       if (!stopped && mine === asked) problem = e instanceof Error ? e.message : String(e);
@@ -89,30 +98,43 @@
   }
   /** Folded away or gone: nothing more is asked, and no answer is waited on. */
   function stop() {
+    looking = false;
     asked++;
     clearTimeout(timer);
     watcher?.disconnect();
   }
+  // Only folding or unfolding starts over, not every look at `view`.
+  const folded = $derived(view.recommendedFolded);
   $effect(() => {
-    if (view.recommendedFolded) return;
+    if (folded) return void (looking = false);
     untrack(start);
     return stop;
+  });
+  // A song added or removed: the same list, less what's in the playlist now.
+  // The backend swaps only that one.
+  const inIt = $derived([...trackIds].sort((a, b) => a - b).join());
+  let asIn = untrack(() => inIt);
+  $effect(() => {
+    const now = inIt;
+    untrack(() => {
+      if (now !== asIn && looking) void load();
+      asIn = now;
+    });
   });
   onDestroy(() => (stopped = true));
 
   function refresh() {
-    skip = [...skip, ...(answer?.songs.map((s) => s.url) ?? [])].slice(-100);
-    round += 1;
     answer = null;
     out = null;
-    void load();
+    void load(true);
   }
 
   let menu = $state<{ x: number; y: number; items: MenuEntry[] } | null>(null);
   /** The song just turned down, for Undo. */
   let out = $state<Song | null>(null);
 
-  const shown = $derived(answer?.songs.filter((s) => !added.includes(s.url) && s.url !== out?.url && !unwanted.includes(s.url)) ?? []);
+  const offered = $derived(answer?.songs.filter((s) => !added.includes(s.url) && !unwanted.includes(s.url)) ?? []);
+  const shown = $derived(all ? offered : offered.slice(0, FIRST));
   const lookUp = (name: string, url: string) => void openByName(view, library, artistPages, name, url);
   const spec = (s: Song): ItemSpec => (s.track_id != null ? { track_id: s.track_id } : songSpec(s));
 
@@ -123,8 +145,8 @@
     out = on ? s : null;
     try {
       await tell(on);
-      // A look that ran meanwhile left it out of the list.
-      if (!on) void load();
+      // A spare takes its place, or it takes its own back.
+      void load();
     } catch (e) {
       unwanted = on ? unwanted.filter((u) => u !== s.url) : [...unwanted, s.url];
       out = on ? null : s;
@@ -161,6 +183,7 @@
       const id = s.track_id ?? (await library.add(asResult(s)))?.id;
       if (id == null) throw new Error(`${s.title} couldn't be added.`);
       await playlists.addTracks(playlist, [id]);
+      void load();
     } catch (e) {
       added = added.filter((u) => u !== s.url);
       library.say(e);
@@ -203,6 +226,9 @@
       </li>
     {/each}
   </ul>
+  {#if offered.length > FIRST}
+    <button class="pill more" onclick={() => (all = !all)}>{all ? "Show less" : "Show more"}</button>
+  {/if}
   {#if answer && !answer.refreshing && !shown.length && !answer.error}
     <p class="quiet">Nothing more to suggest right now. Refresh to look again.</p>
   {/if}
@@ -321,6 +347,9 @@
     border-radius: var(--radius-pill);
     background: transparent;
     white-space: nowrap;
+  }
+  .more {
+    margin-top: var(--space-3);
   }
   .pill:hover {
     background: var(--color-surface-raised);

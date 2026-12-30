@@ -98,10 +98,10 @@ pub struct Status {
 }
 
 /// What a song had before the run.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Had {
-    found: Option<Found>,
-    others: Vec<Found>,
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Had {
+    pub(crate) found: Option<Found>,
+    pub(crate) others: Vec<Found>,
     possible: Vec<Possible>,
     tried: Vec<String>,
 }
@@ -161,7 +161,8 @@ impl Lyrics {
                     COALESCE(SUM(state = 'waiting'), 0), COALESCE(SUM(state = 'synced'), 0),
                     COALESCE(SUM(state = 'plain'), 0), COALESCE(SUM(state = 'same'), 0),
                     COALESCE(SUM(state = 'kept'), 0), COALESCE(SUM(state = 'failed'), 0),
-                    COALESCE(SUM(dropped AND state NOT IN ('waiting', 'kept') AND after = 'null'), 0),
+                    COALESCE(SUM(dropped AND state NOT IN ('waiting', 'kept') AND after = 'null'
+                                 AND json_extract(before, '$.found') IS NOT NULL), 0),
                     (SELECT COUNT(*) FROM lyrics_files_off),
                     COALESCE(SUM(after IS NOT NULL OR dropped), 0) > 0
              FROM lyrics_finds",
@@ -205,7 +206,11 @@ impl Lyrics {
             let Ok(song) = self.of_track(id) else {
                 continue;
             };
-            let had = self.had(&song.key);
+            let mut had = self.had(&song.key);
+            // Not looked at yet: the file's own lyrics are what it has.
+            if had.is_none() {
+                had = self.unread_file(&song)?;
+            }
             self.db.conn().execute(
                 "INSERT OR IGNORE INTO lyrics_files_off (track_id) VALUES (?1)",
                 [id],
@@ -226,6 +231,24 @@ impl Lyrics {
         }
         self.bulk.wake.notify_one();
         self.bulk_status()
+    }
+
+    /// Reads and keeps the lyrics of a file nothing has looked at, so what
+    /// the song loses is known.
+    fn unread_file(&self, song: &Song) -> Result<Option<Had>, LookupError> {
+        if file_off(&self.db.conn(), song.track_id.unwrap_or_default()) {
+            return Ok(None);
+        }
+        let Some((lyrics, from)) = song.file.as_deref().and_then(crate::local::read) else {
+            return Ok(None);
+        };
+        let found = Found {
+            lyrics,
+            source: from.source().to_string(),
+            note: None,
+        };
+        store::put(&self.db.conn(), &song.entry(Some(found), &["file"]))?;
+        Ok(self.had(&song.key))
     }
 
     /// Takes the file's versions out of what's kept for a song. A site's
@@ -325,7 +348,7 @@ impl Lyrics {
         })
     }
 
-    fn had(&self, key: &str) -> Option<Had> {
+    pub(crate) fn had(&self, key: &str) -> Option<Had> {
         self.cached(key).map(|e| Had {
             found: e.found,
             others: e.others.unwrap_or_default(),
@@ -334,7 +357,7 @@ impl Lyrics {
         })
     }
 
-    fn put_back(&self, song: &Song, had: Option<Had>) -> Result<(), LookupError> {
+    pub(crate) fn put_back(&self, song: &Song, had: Option<Had>) -> Result<(), LookupError> {
         store::forget(&self.db.conn(), &song.key)?;
         if let Some(h) = had {
             let mut e = song.entry(h.found, &[]);

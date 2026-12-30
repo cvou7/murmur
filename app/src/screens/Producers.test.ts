@@ -21,6 +21,8 @@ const track = (id: number, title: string, artist: string) => ({
 });
 const TRACKS = [track(1, "song one", "lucy"), track(2, "song two", "lucy"), track(3, "own beat", "m8i")];
 
+const GYM = { id: 3, name: "Gym", description: null, folder_id: null, track_count: 3, downloaded_count: 3, duration: 540, covers: [], created_at: "", updated_at: "" };
+
 class FakeEventSource {
   static CLOSED = 2;
   readyState = 1;
@@ -78,6 +80,8 @@ beforeEach(() => {
       else if (url.endsWith("/api/autoplaylists") && method === "POST") body = { id: 5, ...sent, count: 2, tracks: [], covers: [], duration: 0 };
       else if (url.endsWith("/api/autoplaylists")) body = { auto_playlists: [] };
       else if (url.includes("/api/playback/plays/counts")) body = { counts: {} };
+      else if (url.endsWith("/api/playlists")) body = { playlists: [GYM], folders: [{ id: 4, name: "Rap", parent_id: null, track_count: 3, covers: [], created_at: "", updated_at: "" }] };
+      else if (url.endsWith("/api/playlists/3")) body = { ...GYM, entries: TRACKS.map((t, i) => ({ entry_id: 10 + i, added_at: "2026-12-01T00:00:00Z", track: t })) };
       else if (url.includes("/api/search")) body = { results: [], tracks: [], more: false };
       return new Response(JSON.stringify(body), { status: 200 });
     }),
@@ -187,6 +191,60 @@ describe("adding a producer", () => {
 });
 
 describe("finding producers", () => {
+  async function searchIn(v: View, where: string, text: string) {
+    render(Shell, { view: v, modules: [...ON, "playlists"] });
+    await screen.findByText("song one");
+    await fireEvent.click(screen.getByRole("button", { name: `Search in ${where}` }));
+    await fireEvent.input(screen.getByRole("textbox", { name: `Search in ${where}` }), { target: { value: text } });
+  }
+
+  it("finds a playlist's songs by who produced them", async () => {
+    const v = new View();
+    v.openPlaylist({ id: 3, name: "Gym" });
+    await searchIn(v, "Gym", "m8i");
+    const list = screen.getByRole("list", { name: "Gym songs" });
+    // Their own song says so by its artist.
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
+    expect(within(list).getAllByText(/prod. m8i/)).toHaveLength(2);
+    expect(await screen.findByText(/2 of your 3 songs haven't had their credits looked up/)).toBeTruthy();
+    // Nothing about producers when the search isn't one.
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search in Gym" }), { target: { value: "song one" } });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.queryByText(/prod. m8i/)).toBeNull();
+    expect(screen.queryByText(/credits looked up/)).toBeNull();
+    // A name nobody known has may just not be looked up.
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search in Gym" }), { target: { value: "sorrow" } });
+    expect(await screen.findByText(/credits looked up/)).toBeTruthy();
+  });
+
+  it("finds songs in Songs by who produced them", async () => {
+    const v = new View();
+    v.go("songs");
+    await searchIn(v, "Songs", "m8i");
+    expect(await screen.findByText(/3 of 3 songs/)).toBeTruthy();
+    expect(await screen.findByText(/credits looked up/)).toBeTruthy();
+  });
+
+  it("shows the songs of the producer whose name is typed, and what's not looked up", async () => {
+    const v = new View();
+    render(Shell, { view: v, modules: ON });
+    v.go("search");
+    v.query = "m8i";
+    const songs = await screen.findByLabelText("Produced by m8i");
+    expect(within(songs).getByText("song one")).toBeTruthy();
+    expect(within(songs).queryByText("own beat")).toBeNull();
+    expect(screen.getByText(/2 of your 3 songs haven't had their credits looked up/)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("tab", { name: /Library/ }));
+    // Two they made, and their own.
+    const mine = await screen.findByLabelText("Library results");
+    expect(within(mine).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(mine).getAllByText(/prod. m8i/)).toHaveLength(2);
+    const go = vi.spyOn(v, "go").mockImplementation(() => {});
+    await fireEvent.click(screen.getByRole("button", { name: "Look up every song in Settings" }));
+    expect(go).toHaveBeenCalledWith("settings");
+    expect(v.settingsSection).toBe("lyrics");
+  });
+
   it("shows them under Library in search", async () => {
     const v = new View();
     render(Shell, { view: v, modules: ON });

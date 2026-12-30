@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Library pill on the Search screen: songs already in the library that
-  // match the search. Nothing is asked of YouTube Music or SoundCloud, so it
+  // match the search, by title, artist, album or producer. Nothing is asked of YouTube Music or SoundCloud, so it
   // works offline and when a site refuses to answer (a VPN's bot check).
   import Said from "./Said.svelte";
   import { hasFile } from "../lib/track";
@@ -13,11 +13,14 @@
   import LibraryArtists from "./LibraryArtists.svelte";
   import LibraryAlbum from "./LibraryAlbum.svelte";
   import LibraryTitle from "./LibraryTitle.svelte";
+  import FoundBy from "./FoundBy.svelte";
+  import CreditsLeft from "./CreditsLeft.svelte";
   import RowMenu, { type MenuEntry } from "./RowMenu.svelte";
   import { ApiError, get } from "../lib/api";
   import { usePlayer, formatTime } from "../lib/player.svelte";
   import { useLibrary } from "../lib/library.svelte";
   import { useArtists } from "../lib/artists.svelte";
+  import { useSongCredits } from "../lib/songcredits.svelte";
   import { useRatings } from "../lib/ratings.svelte";
   import { usePrivacy } from "../lib/privacy.svelte";
   import { useBattles } from "../lib/battle.svelte";
@@ -36,12 +39,15 @@
     query,
     view,
     inLyrics = false,
+    producers = false,
     onCount,
-  }: { query: string; view: View; inLyrics?: boolean; onCount?: (n: number | null) => void } = $props();
+  }: { query: string; view: View; inLyrics?: boolean; /** Producers match the search. */ producers?: boolean; onCount?: (n: number | null) => void } = $props();
 
   const player = usePlayer();
   const library = useLibrary();
   const artists = useArtists();
+  // Null when the song credits module is off: nothing is found by producer then.
+  const credits = useSongCredits();
   const ratings = useRatings();
   const privacy = usePrivacy();
   const battles = useBattles();
@@ -81,7 +87,7 @@
     }
   });
 
-  const result = $derived(findInLibrary(tracks, query));
+  const result = $derived(findInLibrary(tracks, query, credits?.names));
   const shown = $derived(result.found);
   $effect(() => onCount?.(loaded && !error ? result.total : null));
 
@@ -152,6 +158,7 @@
   <p class="quiet">
     {inLyrics ? `No titles, artists or albums of yours match “${query}”.` : `Nothing in your library for “${query}”.`}
   </p>
+  <CreditsLeft {view} />
 {:else}
   <div class="head row" aria-hidden="true">
     <span></span>
@@ -193,7 +200,7 @@
         {:else}
           <Cover trackId={t.id} size="xs" />
         {/if}
-        <span class="title" title={t.title}><LibraryTitle track={t} {view} /></span>
+        <span class="title" title={t.title}><LibraryTitle track={t} {view} /><FoundBy track={t} text={query} below /></span>
         <span class="dim" title={t.artist ?? ""}><LibraryArtists track={t} {view} /></span>
         <span class="dim" title={t.album ?? ""}><LibraryAlbum track={t} {view} /></span>
         <span class="dim tabular right">{t.duration != null ? formatTime(t.duration) : ""}</span>
@@ -216,6 +223,7 @@
   {#if result.total > LIBRARY_LIMIT}
     <p class="quiet more-note">Showing the first {LIBRARY_LIMIT} of {result.total.toLocaleString()}. Type more to narrow it down.</p>
   {/if}
+  {#if producers}<CreditsLeft {view} />{/if}
 {/if}
 
 <svelte:window onkeydown={(e) => selectionKeys(e, selection, order)} />

@@ -10,6 +10,10 @@
 //! is shown. A NetEase result that's close but not exact is offered as a
 //! possible match, used only when the user picks it.
 //!
+//! When nothing timed is found, the song is looked up under its other names
+//! too ([`search_name`]): without what an uploader added to the title, and as
+//! it was released.
+//!
 //! The user can add their own lyrics to any song, streaming ones too
 //! ([`own`]): those win over everything else, and no lookup changes them.
 //!
@@ -19,15 +23,19 @@
 
 pub mod autotime;
 pub mod bulk;
+pub mod deezer;
 pub mod language;
 pub mod local;
+pub mod lookup;
 pub mod lrc;
 pub mod lrclib;
 pub mod netease;
+mod other_names;
 pub mod own;
 pub mod romanize;
 mod routes;
 pub mod search;
+pub mod search_name;
 pub mod share;
 pub mod store;
 pub mod translate;
@@ -56,6 +64,8 @@ const TRANSLATE_INTO_KEY: &str = "lyrics.translate_into";
 const ALL_SITES: &str = "all_sites";
 /// A kept entry looked up since "instrumental" stopped beating words.
 const WORDS_FIRST: &str = "words_first";
+/// Marks a lookup that also tried the song's other names ([`search_name`]).
+const OTHER_NAMES: &str = "other_names";
 /// "Nothing found" is looked up again after this many days when a song plays.
 pub const RETRY_DAYS: f64 = 7.0;
 /// The background lookup asks again for songs with nothing, or only lyrics
@@ -98,6 +108,8 @@ pub struct Lyrics {
     pub(crate) lrclib: lrclib::Client,
     pub(crate) ytm: ytm::Client,
     pub(crate) netease: netease::Client,
+    /// For the name a song was released under; tests go without.
+    pub(crate) deezer: Option<deezer::Client>,
     /// Timing lyrics automatically, when asked.
     pub(crate) autotime: autotime::AutoTiming,
     /// The translation models on this PC.
@@ -108,6 +120,8 @@ pub struct Lyrics {
     index: Arc<Mutex<search::Index>>,
     /// "Find new lyrics" over many songs.
     pub(crate) bulk: Arc<bulk::Worker>,
+    /// What "Look up lyrics…" picks replaced, for Undo.
+    picks: Arc<Mutex<Vec<lookup::Replaced>>>,
     /// Wakes the background lookup (setting turned on, library changed).
     wake: Arc<Notify>,
     /// Pause between background lookups.
@@ -331,6 +345,8 @@ struct Looked {
     /// Sites that didn't answer, and whether none of them did.
     failures: usize,
     unreached: bool,
+    /// YouTube Music's catalog was searched for the song.
+    searched: bool,
 }
 
 /// Which version to show: word-timed (karaoke) lyrics first (
@@ -397,7 +413,8 @@ impl Lyrics {
                 autotime::catalog(),
             ),
             Some(ctx.tools.clone()),
-        ));
+        ))
+        .with_deezer(deezer::DEFAULT_BASE);
         l.spawn_background();
         l.spawn_bulk();
         Ok(l)
@@ -417,11 +434,13 @@ impl Lyrics {
             lrclib: lrclib::Client::new(lrclib_base),
             ytm: ytm::Client::new(ytm_base),
             netease: netease::Client::new(netease_base),
+            deezer: None,
             models: translate::Models::new(None, translate::DEFAULT_BASE),
             translating: Default::default(),
             autotime: autotime::AutoTiming::none(),
             index: Arc::default(),
             bulk: Arc::default(),
+            picks: Arc::default(),
             wake: Arc::new(Notify::new()),
             gap,
         })
@@ -430,6 +449,12 @@ impl Lyrics {
     /// Where translation models are kept and downloaded from.
     pub fn with_models(mut self, models: translate::Models) -> Lyrics {
         self.models = models;
+        self
+    }
+
+    /// Where the names of releases are looked up, besides YouTube Music.
+    pub fn with_deezer(mut self, base: &str) -> Lyrics {
+        self.deezer = Some(deezer::Client::new(base));
         self
     }
 
@@ -791,8 +816,14 @@ impl Lyrics {
     /// Looks everything up: file, YouTube Music for its video, LRCLIB,
     /// NetEase. Every site is asked, so the user can switch between their
     /// versions; the best one is shown (see [`best_of`]). With nothing found,
-    /// NetEase's close results come along to offer.
-    async fn look_up(&self, song: &Song, by_hand: bool) -> Result<Looked, LookupError> {
+    /// NetEase's close results come along to offer. With nothing timed, the
+    /// song's `other_names` are tried too.
+    async fn look_up(
+        &self,
+        song: &Song,
+        by_hand: bool,
+        other_names: bool,
+    ) -> Result<Looked, LookupError> {
         let mut all: Vec<Found> = Vec::new();
         if let Some(f) = self.file_lyrics(song).await {
             // The file's own synced lyrics win over anything online.
@@ -820,13 +851,16 @@ impl Lyrics {
                 }
             }
         }
+        let mut seen = other_names::Seen::default();
         match self.lrclib.find(&song.lrclib()).await {
-            Ok(Some(l)) => all.push(Found {
-                lyrics: l,
-                source: "lrclib".into(),
-                note: None,
-            }),
-            Ok(None) => {}
+            Ok((found, records)) => {
+                seen.lrclib = records;
+                all.extend(found.map(|l| Found {
+                    lyrics: l,
+                    source: "lrclib".into(),
+                    note: None,
+                }));
+            }
             Err(e) => {
                 failures += 1;
                 tracing::info!(error = %e, "LRCLIB lyrics failed");
@@ -843,6 +877,7 @@ impl Lyrics {
                     });
                 }
                 possible = out.possible;
+                seen.netease = out.records;
             }
             Err(e) => {
                 failures += 1;
@@ -856,6 +891,22 @@ impl Lyrics {
                 "couldn't reach the lyrics sites; try again in a bit".into(),
             ));
         }
+        let unreached = failures == asked;
+        let mut searched = false;
+        let timed = |f: &Found| f.lyrics.synced.is_some() || f.lyrics.instrumental;
+        if other_names && !all.iter().any(timed) {
+            let more = self.by_other_names(song, seen).await;
+            failures += more.failures;
+            searched = more.searched;
+            // Words that are surely this song's give way only to timed ones.
+            let had = !all.is_empty();
+            for f in more.found {
+                if !had || timed(&f) {
+                    all.retain(|x| x.source != f.source);
+                    all.push(f);
+                }
+            }
+        }
         let best = best_of(&all).map(|i| all.remove(i));
         // Close matches are still worth offering beside "instrumental".
         if best.as_ref().is_some_and(|f| !f.lyrics.instrumental) {
@@ -866,7 +917,8 @@ impl Lyrics {
             others: all,
             possible,
             failures,
-            unreached: failures == asked,
+            unreached,
+            searched,
         })
     }
 
@@ -874,16 +926,22 @@ impl Lyrics {
     /// `refresh` is the user's "Look again": every site is asked, and what's
     /// kept stays when they can't be reached.
     pub async fn lyrics(&self, r: &SongRef, refresh: bool) -> Result<Answer, LookupError> {
-        self.find(r, refresh, false).await
+        self.find(r, refresh, false, true).await
     }
 
     /// The same, but lyrics that aren't synced and weren't checked for a
     /// while are asked for again, in case a site has them synced now.
     pub async fn check_again(&self, r: &SongRef) -> Result<Answer, LookupError> {
-        self.find(r, false, true).await
+        self.find(r, false, true, true).await
     }
 
-    async fn find(&self, r: &SongRef, refresh: bool, again: bool) -> Result<Answer, LookupError> {
+    async fn find(
+        &self,
+        r: &SongRef,
+        refresh: bool,
+        again: bool,
+        other_names: bool,
+    ) -> Result<Answer, LookupError> {
         let song = self.resolve(r)?;
         let own = self.own(&song);
         // Their own lyrics show: no site needs asking.
@@ -921,7 +979,12 @@ impl Lyrics {
                 }
                 // "Nothing" from before every site was asked isn't trusted:
                 // they get asked once.
-                None => e.tried("online") && e.tried(ALL_SITES) && e.age_days < RETRY_DAYS,
+                None => {
+                    e.tried("online")
+                        && e.tried(ALL_SITES)
+                        && (e.tried(OTHER_NAMES) || !other_names)
+                        && e.age_days < RETRY_DAYS
+                }
             };
             if fresh && !refresh && !checking {
                 return Ok(self.answer(&song, Some(e)));
@@ -934,7 +997,12 @@ impl Lyrics {
             possible,
             failures,
             unreached,
-        } = match self.look_up(&song, refresh).await {
+            searched,
+        } = match self
+            // A version they picked never gives way to one by another name.
+            .look_up(&song, refresh, other_names && picked.is_none())
+            .await
+        {
             Ok(x) => x,
             // Asked to look again: say it didn't work. Nothing changed.
             Err(err) if refresh || checking => return Err(err),
@@ -994,6 +1062,12 @@ impl Lyrics {
         }
         if song.file.is_some() {
             tried.push("file");
+        }
+        if other_names {
+            tried.push(OTHER_NAMES);
+        }
+        if searched {
+            tried.push("ytm_search");
         }
         let mut e = song.entry(found, &tried);
         e.possible = Some(possible);
@@ -1178,7 +1252,8 @@ impl Lyrics {
                     artist: s.artist.clone(),
                     duration: s.duration,
                 };
-                match self.lyrics(&r, false).await {
+                // The names alone here: ten songs at once are enough to ask.
+                match self.find(&r, false, false, false).await {
                     Ok(a) => (i, a.lyrics),
                     Err(e) => {
                         tracing::info!(error = %e, "lyrics for an online lyric search failed");

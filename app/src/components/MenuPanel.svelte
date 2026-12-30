@@ -1,8 +1,8 @@
 <script lang="ts">
   // One level of a menu (RowMenu): its items, and the list one of them has
   // open beside it.
-  import { onMount, tick } from "svelte";
-  import { isDivider, tidy, type MenuEntry, type MenuItem } from "./RowMenu.svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { checklists, isDivider, tidy, type MenuEntry, type MenuItem } from "./RowMenu.svelte";
   import MenuPanel from "./MenuPanel.svelte";
   import Icon from "./Icon.svelte";
   import { menuIcon } from "../lib/menuicons";
@@ -46,6 +46,14 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const shown = $derived(tidy(items));
+
+  // While boxes are being ticked, the "Added to…" note waits (Shell).
+  const boxes = $derived(shown.some((e) => !isDivider(e) && e.box));
+  $effect(() => {
+    if (!boxes) return;
+    untrack(() => checklists.open++);
+    return () => void checklists.open--;
+  });
   /** Only choices from a set (a check mark on one): the compact look. */
   const choices = $derived(shown.length > 0 && shown.every((e) => isDivider(e) || e.row || e.checked !== undefined));
 
@@ -54,19 +62,21 @@
   }
 
   async function place() {
+    // Read now: a menu closed before it's placed has no point to read any more.
+    const where = at;
     await tick();
     if (!panel) return;
     const r = panel.getBoundingClientRect();
     const w = window.innerWidth;
     const h = window.innerHeight;
-    if ("width" in at) {
+    if ("width" in where) {
       // Beside the item: to the right, or to the left when there's no room.
-      const rightSide = at.right - 2;
-      left = rightSide + r.width <= w ? rightSide : Math.max(0, at.left - r.width + 2);
-      top = Math.max(0, Math.min(at.top - 6, h - r.height));
+      const rightSide = where.right - 2;
+      left = rightSide + r.width <= w ? rightSide : Math.max(0, where.left - r.width + 2);
+      top = Math.max(0, Math.min(where.top - 6, h - r.height));
     } else {
-      left = Math.max(0, Math.min(at.x, w - r.width));
-      top = Math.max(0, Math.min(at.y, h - r.height));
+      left = Math.max(0, Math.min(where.x, w - r.width));
+      top = Math.max(0, Math.min(where.y, h - r.height));
     }
     placed = true;
   }
@@ -224,9 +234,10 @@
           {/each}
         </div>
       {:else}
+        {@const tick = entry.box?.()}
         <button
-          role={entry.on !== undefined ? "menuitemcheckbox" : entry.checked !== undefined ? "menuitemradio" : "menuitem"}
-          aria-checked={entry.on ?? entry.checked}
+          role={tick || entry.on !== undefined ? "menuitemcheckbox" : entry.checked !== undefined ? "menuitemradio" : "menuitem"}
+          aria-checked={tick ? (tick.state === "some" ? "mixed" : tick.state === "on") : (entry.on ?? entry.checked)}
           data-i={i}
           title={entry.hint}
           class:has-sub={entry.items}
@@ -235,7 +246,7 @@
           aria-expanded={entry.items ? open?.item === entry : undefined}
           onclick={(e) => pick(entry, e)}
           onpointerenter={(e) => hover(entry, e.currentTarget)}
-          >{#if entry.checked !== undefined && !choices}<span class="mark" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{:else if entry.checked !== undefined}{:else}{@const icon = entry.icon ?? menuIcon(entry.label)}{#if icon}<span class="mark" aria-hidden="true"><Icon name={icon} size="sm" /></span>{/if}{/if}<span class="label">{entry.label}</span>{#if entry.already}{@const has = entry.already()}{#if has}<span class="already" class:all={has.all} title={has.text}>{#if has.all}<span role="img" aria-label={has.text}><Icon name="check" size="sm" /></span>{:else}{has.text}{/if}</span>{/if}{/if}{#if choices}<span class="mark tick" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{/if}{#if entry.items}<span class="chev"><Icon name="forward" size="sm" /></span>{/if}{#if entry.on !== undefined}<span
+          >{#if tick}<span class="box {tick.state}" aria-hidden="true">{#if tick.state === "on"}<Icon name="check" size="sm" />{/if}</span>{:else if entry.checked !== undefined && !choices}<span class="mark" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{:else if entry.checked !== undefined}{:else}{@const icon = entry.icon ?? menuIcon(entry.label)}{#if icon}<span class="mark" aria-hidden="true"><Icon name={icon} size="sm" /></span>{/if}{/if}<span class="label">{entry.label}</span>{#if tick?.text}<span class="part" aria-hidden="true">{tick.text}</span>{/if}{#if choices}<span class="mark tick" aria-hidden="true">{#if entry.checked}<Icon name="check" size="sm" />{/if}</span>{/if}{#if entry.items}<span class="chev"><Icon name="forward" size="sm" /></span>{/if}{#if entry.on !== undefined}<span
               class="switch"
               class:on={entry.on}
               aria-hidden="true"><span class="knob"></span></span
@@ -340,15 +351,39 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* "Already in here", at the end of a playlist in "Add to playlist". */
-  .already {
-    display: inline-flex;
+  /* "1 of 3", at the end of a playlist that has part of a selection. */
+  .part {
     flex: none;
     font-size: var(--font-size-sm);
     color: var(--color-text-tertiary);
   }
-  .already.all {
-    color: var(--color-text-secondary);
+  /* A playlist's checkbox, in the icon's room. */
+  .box :global(.icon) {
+    /* Inside the border, so the tick sits in the middle. */
+    width: 100%;
+    height: 100%;
+  }
+  .box {
+    display: grid;
+    flex: none;
+    place-items: center;
+    box-sizing: border-box;
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+    border: var(--border-width) solid var(--color-text-tertiary);
+    border-radius: var(--radius-sm);
+  }
+  .box.on,
+  .box.some {
+    background: var(--color-primary-bg);
+    border-color: var(--color-primary-bg);
+    color: var(--color-primary-text);
+  }
+  .box.some::after {
+    content: "";
+    width: 50%;
+    height: var(--space-1);
+    background: var(--color-primary-text);
   }
   .chev {
     display: inline-flex;

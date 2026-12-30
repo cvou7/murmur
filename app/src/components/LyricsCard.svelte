@@ -195,7 +195,8 @@
         label: `${siteName(x.source, x.note)}${x.note && x.source !== "yours" ? ` (${x.note.replace(/^Source:\s*/i, "")})` : ""}, ${kindLabel[x.kind]}`,
         checked: x.current,
         run: () => void pickSource(x.source),
-      })), divider, { label: "Look again", hint: "Ask the lyrics sites again", run: () => void lookAgain() }]),
+      })), divider, { label: "Look again", hint: "Ask the lyrics sites again", run: () => void lookAgain() },
+      { label: "Look up lyrics…", hint: "Read what each site has and pick one", run: () => (lyrics.lookingUp = item) }]),
     };
   }
   async function pickSource(source: string) {
@@ -556,6 +557,13 @@
   {/if}
 {/snippet}
 
+<!-- By hand: every site's version to read and pick, under names that can be typed. -->
+{#snippet lookup()}
+  {#if !big && item.title}
+    <button class="link" onclick={() => (lyrics.lookingUp = item)}>Look up lyrics…</button>
+  {/if}
+{/snippet}
+
 {#snippet genius()}
   {@const g = geniusSearch(item)}
   {#if g && !big}
@@ -568,7 +576,7 @@
     <h3>{#if onFold}<FoldHead title="Lyrics" open={!folded} onToggle={(open) => onFold(!open)} />{:else}Lyrics{/if}</h3>
     {#if !folded}
     {#if found && !found.instrumental && sourceLabel(found) && !big}
-      <button class="source pick" title={sources.length > 1 ? "Lyrics from another site" : "Look again"} aria-haspopup="menu" onclick={openSources}>
+      <button class="source pick" title={sources.length > 1 ? "Lyrics from another site" : "Look again or look up"} aria-haspopup="menu" onclick={openSources}>
         <span class="from">{sourceLabel(found)}</span><span class="caret"><Icon name="chevron" size="sm" /></span>
       </button>
     {:else if found && sourceLabel(found)}<span class="source">{sourceLabel(found)}</span>{/if}
@@ -577,10 +585,14 @@
   </div>
   {#if !folded}
   {#if helps.length && !big}
-    <div class="helps">
-      {#each helps as h (h.label)}
-        <button class="help" class:on={h.on} class:needs={h.needs} class:busy={h.busy} aria-pressed={h.on} disabled={switching} onclick={() => void h.toggle()}>{h.label}{#if h.percent}, {h.percent}%{/if}{#if h.busy} <Loading label="Translating the lyrics" />{/if}</button>
-      {/each}
+    <div class="helps-slot" class:open={helps.some((h) => h.needs || h.busy)}>
+      <div class="helps-clip">
+        <div class="helps">
+          {#each helps as h (h.label)}
+            <button class="help" class:on={h.on} class:needs={h.needs} class:busy={h.busy} aria-pressed={h.on} disabled={switching} onclick={() => void h.toggle()}>{h.label}{#if h.percent}, {h.percent}%{/if}{#if h.busy} <Loading label="Translating the lyrics" />{/if}</button>
+          {/each}
+        </div>
+      </div>
     </div>
   {/if}
   {#if offer?.on && offer.source === "machine" && machine.error && !machine.needs}
@@ -608,12 +620,14 @@
     <p class="quiet"><Said text={st.message} /></p>
     <span class="links">
       <button class="link" onclick={() => ask(item, true)}>Try again</button>
+      {@render lookup()}
       {@render edit("Add your own")}
     </span>
   {:else if found?.instrumental}
     <p class="quiet">Instrumental</p>
     <span class="links">
       <button class="link" onclick={() => ask(item, true)}>Look again</button>
+      {@render lookup()}
       {@render edit("Edit")}
     </span>
   {:else if lines}
@@ -688,6 +702,7 @@
     {#if chooseError}<p class="quiet">{chooseError}</p>{/if}
     <span class="links">
       <button class="link" disabled={choosing !== null} onclick={() => choose(null)}>None of these</button>
+      {@render lookup()}
       {@render edit("Add your own")}
       {@render genius()}
     </span>
@@ -695,6 +710,7 @@
     <p class="quiet">No lyrics found for this song.</p>
     <span class="links">
       <button class="link" onclick={() => ask(item, true)}>Look again</button>
+      {@render lookup()}
       {@render edit("Add your own")}
       {@render genius()}
     </span>
@@ -711,7 +727,7 @@
     margin-bottom: var(--space-5);
   }
   .folded .head {
-    margin-bottom: 0;
+    padding-bottom: 0;
   }
   .card.folded {
     padding-bottom: var(--space-4);
@@ -805,7 +821,7 @@
     grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
     align-items: center;
     gap: var(--space-3);
-    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
   }
   /* The source and Edit stay out of the way of the words until the mouse is
      over the lyrics, the keyboard reaches them, or the source menu is open.
@@ -830,7 +846,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
   }
   .model {
     margin-bottom: var(--space-3);
@@ -872,19 +888,38 @@
   .help.busy :global(.dots) {
     padding: 0;
   }
-  /* The switches stay out of the way until the mouse is where they are (their
-     row, or the "Lyrics" heading) or the keyboard reaches them; reading the
-     words doesn't bring them up. They keep their place, so nothing moves.
-     Always there without a mouse, while a download is wanted and while
-     translating. */
+  /* The switches take no room until the mouse is where they are (their row,
+     or the "Lyrics" heading) or the keyboard reaches them; reading the words
+     doesn't bring them up. Their row then opens smoothly, and the lyrics
+     below keep their scroll position. Always there without a mouse, while a
+     download is wanted and while translating. */
   @media (hover: hover) {
+    .helps-slot {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows var(--duration-normal) var(--ease);
+    }
+    .helps-slot.open,
+    .helps-slot:hover,
+    .helps-slot:has(:focus-visible),
+    .head:hover + .helps-slot,
+    .head:has(:focus-visible) + .helps-slot {
+      grid-template-rows: 1fr;
+    }
+    .helps-clip {
+      min-height: 0;
+      overflow: clip;
+      /* Room for a switch's focus ring. */
+      overflow-clip-margin: var(--space-1);
+    }
     .help:not(.needs, .busy) {
       opacity: 0;
       transition: opacity var(--duration-fast) var(--ease);
     }
-    .head:hover ~ .helps .help,
-    .helps:hover .help,
-    .helps:has(:focus-visible) .help {
+    .head:hover + .helps-slot .help,
+    .helps-slot:hover .help,
+    .helps-slot:has(:focus-visible) .help,
+    .head:has(:focus-visible) + .helps-slot .help {
       opacity: 1;
     }
   }
@@ -1071,7 +1106,8 @@
   }
   .links {
     display: flex;
-    gap: var(--space-4);
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
   }
   .possible {
     list-style: none;

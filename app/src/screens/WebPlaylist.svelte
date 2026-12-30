@@ -189,6 +189,7 @@
       if (a) t.library = { track_id: a.id, downloaded: hasFile(a) };
     });
     adding = false;
+    return added.flatMap((a) => (a ? [a.id] : []));
   }
 
   /** Saved in the library as the site has it, or null. */

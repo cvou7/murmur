@@ -114,6 +114,7 @@ beforeEach(() => {
       const method = init?.method ?? "GET";
       calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       let body: unknown = { tracks: [], total: 0 };
+      if (url.includes("/api/tracks/lookup")) return new Response("{}", { status: 404 });
       if (url.includes("/api/playback/state") && playerState) {
         body = playerState;
       } else if (url.includes("/api/playback/waveform")) {
@@ -330,10 +331,13 @@ describe("the player links to the song's pages", () => {
     await fireEvent.click(await within(bar).findByRole("button", { name: "More for the playing song" }));
     const menu = await screen.findByRole("menu");
     expect([...menu.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual([
+      "Play next",
+      "Add to queue",
+      "Add to library",
       "Download",
-      "Locate playing song",
       "Go to artist",
       "Go to album",
+      "Locate playing song",
       "Copy link",
       "Open on YouTube",
       "Stop after this song",
@@ -350,7 +354,7 @@ describe("the player links to the song's pages", () => {
     await fireEvent.click(await within(bar).findByRole("button", { name: "More for the playing song" }));
     await fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/[^/]*youtube\.com\//));
-    expect(await within(bar).findByText("Link copied")).toBeTruthy();
+    expect(await screen.findByText("Link copied")).toBeTruthy();
   });
 
   it("shows plain names when search is off", async () => {

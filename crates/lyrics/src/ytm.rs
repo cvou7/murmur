@@ -11,6 +11,7 @@
 
 use std::time::Duration;
 
+use murmur_core::names;
 use serde_json::{json, Value};
 
 use crate::lrc::{Line, Lyrics};
@@ -26,6 +27,8 @@ const APP_ID: &str = "21";
 const APP_VERSION: &str = "7.21.50";
 const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+/// The search filter for catalog songs, not videos.
+const SONGS: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ==";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A YouTube video ID: 11 characters of letters, digits, `-` and `_`.
@@ -139,6 +142,82 @@ pub fn parse_plain(v: &Value) -> Option<(Lyrics, Option<String>)> {
     Some((lyrics, note))
 }
 
+/// A song in a music site's catalog.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Release {
+    /// Its YouTube video, for one from YouTube Music.
+    pub video_id: Option<String>,
+    pub title: String,
+    /// Several as "a, b".
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration: Option<f64>,
+}
+
+/// "2:41" in seconds.
+fn length(s: &str) -> Option<f64> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    parts.iter().try_fold(0.0, |t, p| {
+        Some(t * 60.0 + f64::from(p.parse::<u32>().ok()?))
+    })
+}
+
+/// The songs in a search answer. One whose artists are cut short ("2 more")
+/// keeps the ones named.
+pub fn parse_releases(v: &Value) -> Vec<Release> {
+    let runs = |row: &Value, column: usize| -> Vec<Value> {
+        row.pointer(&format!(
+            "/flexColumns/{column}/musicResponsiveListItemFlexColumnRenderer/text/runs"
+        ))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    };
+    let text = |r: &Value| r["text"].as_str().unwrap_or("").to_string();
+    let page = |r: &Value| {
+        r.pointer("/navigationEndpoint/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut rows = Vec::new();
+    find_all(v, "musicResponsiveListItemRenderer", &mut rows);
+    rows.into_iter()
+        .filter_map(|row| {
+            let video_id = row.pointer("/playlistItemData/videoId")?.as_str()?;
+            let title = names::tidy(&runs(row, 0).iter().map(text).collect::<String>());
+            let line = runs(row, 1);
+            let of = |kind: &str| -> Vec<String> {
+                line.iter()
+                    .filter(|r| page(r).ends_with(kind))
+                    .map(|r| names::tidy(&text(r)))
+                    .filter(|t| !t.is_empty())
+                    .collect()
+            };
+            let mut artists = of("_ARTIST");
+            if artists.is_empty() {
+                // An artist with no page of their own is plain words, first in line.
+                artists = line
+                    .split(|r| text(r).trim() == "•")
+                    .map(|part| names::tidy(&part.iter().map(text).collect::<String>()))
+                    .find(|t| !matches!(t.as_str(), "Song" | "Video" | "") && length(t).is_none())
+                    .into_iter()
+                    .collect();
+            }
+            (is_video_id(video_id) && !title.is_empty() && !artists.is_empty()).then(|| Release {
+                video_id: Some(video_id.to_string()),
+                title,
+                artist: artists.join(names::ARTIST_JOIN),
+                album: of("_ALBUM").into_iter().next(),
+                duration: line.iter().find_map(|r| length(text(r).trim())),
+            })
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
@@ -176,6 +255,12 @@ impl Client {
             anyhow::bail!("YouTube Music answered {}", res.status());
         }
         Ok(res.json().await?)
+    }
+
+    /// The catalog's songs for some words.
+    pub async fn search(&self, words: &str) -> anyhow::Result<Vec<Release>> {
+        let body = json!({ "context": context(false), "query": words, "params": SONGS });
+        Ok(parse_releases(&self.post("search", false, body).await?))
     }
 
     /// The video's lyrics, synced when YouTube Music has them, with the
@@ -228,6 +313,36 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_catalog_songs() {
+        let run = |t: &str, page: Option<&str>| match page {
+            Some(p) => {
+                json!({"text": t, "navigationEndpoint": {"browseEndpoint": {"browseEndpointContextSupportedConfigs":
+                {"browseEndpointContextMusicConfig": {"pageType": p}}}}})
+            }
+            None => json!({"text": t}),
+        };
+        let column = |runs: Vec<Value>| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+        let row = |id: &str, title: &str, line: Vec<Value>| {
+            json!({"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": id},
+                "flexColumns": [column(vec![run(title, None)]), column(line)]}})
+        };
+        let v = json!({"contents": [
+            row("abcdefghijk", "Pinterest", vec![
+                run("A", Some("MUSIC_PAGE_TYPE_ARTIST")), run(" & ", None), run("B", Some("MUSIC_PAGE_TYPE_ARTIST")),
+                run(" • ", None), run("Tape", Some("MUSIC_PAGE_TYPE_ALBUM")), run(" • ", None), run("1:43", None),
+            ]),
+            row("bbbbbbbbbbb", "Pageless", vec![run("C", None), run(" • ", None), run("2:00", None)]),
+            row("bad id", "Nope", vec![run("D", None)]),
+        ]});
+        let found = parse_releases(&v);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].artist, "A, B");
+        assert_eq!(found[0].album.as_deref(), Some("Tape"));
+        assert_eq!(found[0].duration, Some(103.0));
+        assert_eq!(found[1].artist, "C");
+    }
 
     #[test]
     fn finds_the_lyrics_page() {

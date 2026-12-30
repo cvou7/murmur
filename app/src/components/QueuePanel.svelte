@@ -103,7 +103,7 @@
 
   {#if cur && !compact}
     <h3>Now playing</h3>
-    <div class="row current" role="group" oncontextmenu={(e) => cur && void menus?.song(e, cur)}>
+    <div class="row current" role="group" oncontextmenu={(e) => cur && void menus?.playing(e, cur)}>
       <Cover src={itemCover(cur)} size="xs" />
       <span class="text">
         <span class="t">{#if cur.title}{cur.title}{:else}<Loading label="Loading the song" />{/if}</span>

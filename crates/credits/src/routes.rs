@@ -21,6 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use murmur_core::http::error;
+use murmur_core::song_edits;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -83,12 +84,13 @@ fn set_choice(c: &Credits, track_id: i64, choice: usize) -> Result<(), Response>
             })
             .map_err(internal)?;
     if check.before.is_none() {
-        check.before = line;
+        check.before = line.clone();
     }
     let before_file = check::set_artists(&c.db, track_id, &pick.artists).map_err(internal)?;
     if check.before_file.is_none() {
         check.before_file = before_file;
     }
+    check::note_pick(&c.db, track_id, line.as_deref(), &pick.artists).map_err(internal)?;
     check.state = "accepted".into();
     check.chosen = Some(pick.artists);
     store::save(&c.db.conn(), &check).map_err(internal)
@@ -182,6 +184,19 @@ async fn undo(State(c): State<Credits>, Path(track_id): Path<i64>) -> Response {
             check.before_file.as_deref(),
         )
         .map_err(internal)?;
+        // Artists Murmur filled in by itself were never noted as the user's.
+        let note = if check.auto {
+            song_edits::edited
+        } else {
+            song_edits::undone
+        };
+        let picked = check
+            .chosen
+            .as_ref()
+            .map(|a| a.join(murmur_core::names::ARTIST_JOIN));
+        if picked != check.before {
+            note(&c.db.conn(), track_id).map_err(internal)?;
+        }
         check.state = "dismissed".into();
         check.auto = false;
         check.chosen = None;

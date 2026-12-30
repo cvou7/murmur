@@ -60,9 +60,34 @@ impl video::Site for Site {
     }
 }
 
+/// A Recycle Bin in a map, that refuses files named "stuck".
+#[derive(Default)]
+struct TestBin(std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<u8>>>);
+
+impl files::Bin for TestBin {
+    fn recycle(&self, p: &Path) -> Result<(), String> {
+        if p.file_name().is_some_and(|n| n == "stuck.opus") {
+            return Err("it's in use".into());
+        }
+        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+        std::fs::remove_file(p).map_err(|e| e.to_string())?;
+        self.0.lock().unwrap().insert(p.into(), bytes);
+        Ok(())
+    }
+    fn put_back(&self, p: &Path) -> Result<bool, String> {
+        match self.0.lock().unwrap().remove(p) {
+            Some(b) => std::fs::write(p, b)
+                .map(|()| true)
+                .map_err(|e| e.to_string()),
+            None => Ok(false),
+        }
+    }
+}
+
 struct Api {
     r: axum::Router,
     db: Arc<Database>,
+    bin: Arc<TestBin>,
 }
 
 impl Api {
@@ -86,6 +111,7 @@ impl Api {
             ffmpeg: Some("/not/here/ffmpeg".into()),
             ..Default::default()
         };
+        let bin = Arc::new(TestBin::default());
         let playback = murmur_playback::Playback::start_with(db.clone(), none)
             .await
             .unwrap();
@@ -94,15 +120,19 @@ impl Api {
             Arc::new(murmur_playlists::Playlists::start(&ctx).unwrap()),
             Arc::new(murmur_ratings::Ratings::start(&ctx).unwrap()),
             Arc::new(murmur_later::Later::start(&ctx).unwrap()),
-            Arc::new(Duplicates::with_site(db.clone(), ctx.tools.clone(), Arc::new(Site)).unwrap()),
+            Arc::new(
+                Duplicates::with_site(db.clone(), ctx.tools.clone(), Arc::new(Site))
+                    .unwrap()
+                    .with_bin(bin.clone()),
+            ),
         ];
         let r = common::as_app(build_router(App {
             ctx,
             modules: Arc::new(modules),
-            bin: Arc::new(files::SystemBin),
+            bin: bin.clone(),
             key: common::key(),
         }));
-        Api { r, db }
+        Api { r, db, bin }
     }
 
     async fn call(&self, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
@@ -193,6 +223,7 @@ impl Api {
             "privacy_exclusions",
             "later_items",
             "left_out_files",
+            "left_out_reasons",
         ] {
             let mut st = conn.prepare(&format!("SELECT * FROM {t}")).unwrap();
             let n = st.column_count();
@@ -569,4 +600,103 @@ async fn a_copy_its_site_took_down_is_not_the_one_to_keep() {
     };
     murmur_core::track_sources::save(&a.db.conn(), gone, &known).unwrap();
     assert_eq!(keep(a.get("/duplicates").await), Some(there));
+}
+
+/// Makes a file and a song that plays it.
+fn with_file(a: &Api, dir: &Path, name: &str, id: &str) -> (i64, std::path::PathBuf) {
+    let p = dir.join(name);
+    std::fs::write(&p, name).unwrap();
+    (a.song(id, "Moon", p.to_str()), p)
+}
+
+#[tokio::test]
+async fn a_merge_can_send_the_other_files_to_the_bin_and_undo_brings_them_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Api::new().await;
+    let (keep, x) = with_file(&a, dir.path(), "a.opus", "aaaaaaaaaaa");
+    let (copy, y) = with_file(&a, dir.path(), "b.opus", "bbbbbbbbbbb");
+    let (third, stuck) = with_file(&a, dir.path(), "stuck.opus", "ccccccccccc");
+    let before = a.dump();
+    let done = a
+        .ok(
+            "POST",
+            "/duplicates/merge",
+            json!({ "groups": [{ "keep": keep, "merge": [copy, third] }], "recycle": true }),
+        )
+        .await;
+    assert_eq!(done["recycled"], 1);
+    // One that can't go stays, and the merge still stands.
+    assert_eq!(done["stayed"][0]["path"], stuck.to_str().unwrap());
+    assert!(x.exists() && !y.exists() && stuck.exists());
+    assert!(tracks::get(&a.db.conn(), third).unwrap().is_none());
+
+    let undone = a
+        .ok(
+            "POST",
+            &format!("/duplicates/merge/undo/{}", done["undo"]),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(undone["files_missing"], 0);
+    assert_eq!(std::fs::read(&y).unwrap(), b"b.opus");
+    assert_eq!(a.dump(), before);
+}
+
+#[tokio::test]
+async fn undo_says_when_a_file_was_emptied_from_the_bin() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Api::new().await;
+    let (keep, _) = with_file(&a, dir.path(), "a.opus", "aaaaaaaaaaa");
+    let (copy, _) = with_file(&a, dir.path(), "b.opus", "bbbbbbbbbbb");
+    let body = json!({ "groups": [{ "keep": keep, "merge": [copy] }], "recycle": true });
+    let done = a.ok("POST", "/duplicates/merge", body).await;
+    a.bin.0.lock().unwrap().clear();
+    let undone = a
+        .ok(
+            "POST",
+            &format!("/duplicates/merge/undo/{}", done["undo"]),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(undone["files_missing"], 1);
+    assert!(tracks::get(&a.db.conn(), copy).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn the_only_file_and_a_shared_file_never_go_to_the_bin() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Api::new().await;
+    // The kept copy only streams, so the other's file is the only one.
+    let streams = a.song("aaaaaaaaaaa", "Moon", None);
+    let (only, x) = with_file(&a, dir.path(), "only.opus", "bbbbbbbbbbb");
+    // Two songs on one file.
+    let (one, y) = with_file(&a, dir.path(), "shared.opus", "ccccccccccc");
+    let two = a.song("ddddddddddd", "Moon", y.to_str());
+    let done = a
+        .ok(
+            "POST",
+            "/duplicates/merge",
+            json!({ "recycle": true, "groups": [
+                { "keep": streams, "merge": [only] }, { "keep": one, "merge": [two] }] }),
+        )
+        .await;
+    assert_eq!(done["recycled"], 0);
+    assert!(x.exists() && y.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_reached_through_a_linked_folder_is_still_the_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = Api::new().await;
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("link")).unwrap();
+    let (keep, x) = with_file(&a, &real, "a.opus", "aaaaaaaaaaa");
+    let same = dir.path().join("link/a.opus");
+    let copy = a.song("bbbbbbbbbbb", "Moon", same.to_str());
+    let body = json!({ "groups": [{ "keep": keep, "merge": [copy] }], "recycle": true });
+    let done = a.ok("POST", "/duplicates/merge", body).await;
+    assert_eq!(done["recycled"], 0);
+    assert!(x.exists());
 }

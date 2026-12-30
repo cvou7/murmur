@@ -85,7 +85,7 @@ pub struct Run {
     pub undone_at: Option<String>,
     pub moved_back: i64,
     pub undo_left: Vec<Problem>,
-    /// Songs the run left where they were (organizing new downloads).
+    /// Songs the run left where they were (organizing on its own).
     pub left_in_place: Vec<Problem>,
 }
 
@@ -210,20 +210,39 @@ pub fn mark_seen(conn: &Connection, ids: &[i64]) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Downloads organizing hasn't dealt with yet: they move once, as new
+/// downloads, with whatever their details are by then.
+pub fn unseen_downloads(conn: &Connection) -> rusqlite::Result<std::collections::HashSet<i64>> {
+    let mut st = conn.prepare(
+        "SELECT t.id FROM tracks t LEFT JOIN organize_seen s ON s.track_id = t.id
+         WHERE t.raw_metadata IS NOT NULL AND t.file_path IS NOT NULL AND t.hidden = 0
+           AND s.track_id IS NULL",
+    )?;
+    let rows = st.query_map([], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// A download whose release is still being looked up (it names the folder
+/// and the number) is given this long before it moves without it.
+const RELEASE_WAIT_SECS: u64 = 600;
+
 /// Downloads not seen yet whose file hasn't changed for `settle_secs`
 /// (their names and artists are done), oldest first.
 pub fn new_downloads(conn: &Connection, settle_secs: u64) -> rusqlite::Result<Vec<i64>> {
     let mut st = conn.prepare(
-        "SELECT t.id, t.file_path FROM tracks t
+        "SELECT t.id, t.file_path,
+                t.source_url IS NOT NULL AND r.track_id IS NULL
+         FROM tracks t
          LEFT JOIN organize_seen s ON s.track_id = t.id
+         LEFT JOIN track_releases r ON r.track_id = t.id
          WHERE t.raw_metadata IS NOT NULL AND t.file_path IS NOT NULL AND t.hidden = 0
            AND s.track_id IS NULL
          ORDER BY t.id LIMIT 500",
     )?;
-    let rows: Vec<(i64, String)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let rows: Vec<(i64, String, bool)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let settled = |p: &str| {
+    let settled = |p: &str, wait: u64| {
         let p = if cfg!(windows) {
             p.to_string()
         } else {
@@ -233,13 +252,20 @@ pub fn new_downloads(conn: &Connection, settle_secs: u64) -> rusqlite::Result<Ve
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age.as_secs() >= settle_secs)
+            .is_some_and(|age| age.as_secs() >= wait)
     };
     let pending_credits: std::collections::HashSet<i64> = credits_pending(conn);
     Ok(rows
         .into_iter()
-        .filter(|(id, p)| settled(p) && !pending_credits.contains(id))
-        .map(|(id, _)| id)
+        .filter(|(id, p, unknown)| {
+            let wait = if *unknown {
+                settle_secs.max(RELEASE_WAIT_SECS)
+            } else {
+                settle_secs
+            };
+            settled(p, wait) && !pending_credits.contains(id)
+        })
+        .map(|(id, ..)| id)
         .collect())
 }
 
@@ -317,6 +343,65 @@ pub fn close_unfinished(conn: &Connection) -> rusqlite::Result<()> {
              moved = (SELECT COUNT(*) FROM organize_moves m WHERE m.run_id = organize_runs.id AND m.state = 'done')
          WHERE finished_at IS NULL",
         [],
+    )?;
+    Ok(())
+}
+
+/// The move that put the song's file where it is now, when a run called
+/// `scope` made it.
+pub fn latest_move(
+    conn: &Connection,
+    track_id: i64,
+    scope: &str,
+) -> rusqlite::Result<Option<(i64, Move)>> {
+    let found: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT m.id, m.run_id FROM organize_moves m
+             JOIN organize_runs r ON r.id = m.run_id
+             JOIN tracks t ON t.id = m.track_id AND t.file_path = m.to_path
+             WHERE m.track_id = ?1 AND r.scope = ?2 AND r.undone_at IS NULL AND m.state = 'done'
+               AND m.id = (SELECT max(id) FROM organize_moves
+                            WHERE track_id = ?1 AND state = 'done')",
+            params![track_id, scope],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, run_id)) = found else {
+        return Ok(None);
+    };
+    Ok(moves(conn, run_id)?
+        .into_iter()
+        .find(|m| m.id == id)
+        .map(|m| (run_id, m)))
+}
+
+/// Whether a run called `scope` ever moved the song and wasn't undone.
+pub fn edit_moved(conn: &Connection, track_id: i64, scope: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM organize_moves m JOIN organize_runs r ON r.id = m.run_id
+          WHERE m.track_id = ?1 AND r.scope = ?2 AND r.undone_at IS NULL AND m.state = 'done')",
+        params![track_id, scope],
+        |r| r.get(0),
+    )
+}
+
+/// Whether some of the run's files are still where it moved them, and how
+/// many went back.
+pub fn still_moved(conn: &Connection, run_id: i64) -> rusqlite::Result<(bool, usize)> {
+    conn.query_row(
+        "SELECT COALESCE(SUM(state = 'done'), 0), COALESCE(SUM(state = 'undone'), 0)
+           FROM organize_moves WHERE run_id = ?1",
+        [run_id],
+        |r| Ok((r.get::<_, i64>(0)? > 0, r.get::<_, i64>(1)? as usize)),
+    )
+}
+
+/// Forgets a run that moved nothing.
+pub fn forget_run(conn: &Connection, run_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM organize_runs WHERE id = ?1
+            AND NOT EXISTS (SELECT 1 FROM organize_moves WHERE run_id = ?1)",
+        [run_id],
     )?;
     Ok(())
 }

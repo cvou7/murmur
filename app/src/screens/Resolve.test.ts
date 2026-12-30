@@ -133,7 +133,7 @@ async function topIcon(name: RegExp) {
   return within(await screen.findByRole("navigation", { name: "Views" })).queryByRole("button", { name });
 }
 
-describe("Resolve metadata", () => {
+describe("Clean up", () => {
   it("offers another copy from a removed song's menu, and only there", async () => {
     tracks = [track(1, "gone song", { source_gone: true }), track(2, "other")];
     render(Shell, { view: new View(), modules: ["metadata"] });
@@ -152,7 +152,7 @@ describe("Resolve metadata", () => {
     render(Shell, { view: new View(), modules: [] });
     const row = (await screen.findByText("gone song")).closest(".row")!;
     expect(row.classList.contains("gone")).toBe(false);
-    expect(screen.queryByRole("button", { name: /Resolve metadata/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Clean up/ })).toBeNull();
     expect(calls.some((c) => c.url.includes("/resolve"))).toBe(false);
   });
 
@@ -161,7 +161,7 @@ describe("Resolve metadata", () => {
     page.items = [troubled(1, "pain")];
     render(Shell, { view: new View(), modules: ["metadata"] });
     const entry = await waitFor(async () => {
-      const item = await topIcon(/Resolve metadata/);
+      const item = await topIcon(/Clean up/);
       expect(item).toBeTruthy();
       return item!;
     });
@@ -274,7 +274,7 @@ describe("Resolve metadata", () => {
     open();
     expect(await screen.findByText("ready")).toBeTruthy();
     expect(screen.queryByText("no luck")).toBeNull();
-    await fireEvent.click(screen.getByRole("tab", { name: "Missing info 3" }));
+    await fireEvent.click(screen.getByRole("tab", { name: /^Not searched yet/ }));
     expect(screen.queryByText("no luck")).toBeNull();
     expect(screen.getByText("unasked")).toBeTruthy();
     await fireEvent.click(screen.getByRole("tab", { name: "No match 1" }));
@@ -343,9 +343,9 @@ describe("Resolve metadata", () => {
     expect(await screen.findByText(/^No song is in your library twice/)).toBeTruthy();
     cleanup();
     open(["duplicates"]);
-    expect(await screen.findByRole("heading", { name: "Find duplicates" })).toBeTruthy();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Duplicates", "Music videos"]);
-    expect(screen.queryByRole("button", { name: /Resolve metadata/ })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Clean up" })).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Duplicates", "Same song", "Music videos"]);
+    expect(screen.queryByRole("button", { name: /Clean up/ })).toBeNull();
   });
 });
 

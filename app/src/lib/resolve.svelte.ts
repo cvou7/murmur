@@ -1,4 +1,4 @@
-// The Resolve metadata page: what's wrong with the songs'
+// The song details part of Clean up: what's wrong with the songs'
 // details, the fixes the backend's `metadata` module found when asked, and
 // the user's yes or no to each. The module owns all of it; this keeps a copy
 // while the page is open, and only two counts for the library panel otherwise.

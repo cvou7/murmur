@@ -36,7 +36,7 @@ const item = (id: number, title: string, status: string, extra: object = {}) => 
   from: `${ROOT}\\rap\\${title}.mp3`,
   to: status === "move" ? `${ROOT}\\Otuka\\Mirror Lake\\${title}.mp3` : null,
   status,
-  reason: status === "left" ? "Its artists need review in Resolve metadata first." : null,
+  reason: status === "left" ? "Its artists need review in Clean up first." : null,
   ...extra,
 });
 
@@ -76,13 +76,13 @@ beforeEach(() => {
           presets: [{ pattern: "{artist}/{album}/{track} {title}", label: "Artist / Album / 01 Title" }],
           pattern: "{artist}/{album}/{track} {title}",
           remove_empty: true,
-          auto_downloads: false,
+          auto: false,
           folders: [ROOT],
           runs,
         };
       else if (url.includes("/api/organize/example")) body = { album: "Otuka\\Mirror Lake\\03 Glass.mp3", single: "Otuka\\Singles\\Paper Moon.mp3" };
       else if (url.endsWith("/api/organize/preview")) body = PLAN;
-      else if (url.endsWith("/api/organize/settings")) body = { auto_downloads: (sent as { auto_downloads: boolean }).auto_downloads };
+      else if (url.endsWith("/api/organize/settings")) body = { auto: (sent as { auto: boolean }).auto };
       else if (url.endsWith("/api/organize/run")) {
         const run = { id: 1, started_at: "2026-12-11T02:00:00Z", finished_at: "2026-12-11T02:00:01Z", pattern: "", scope: "Whole library", moved: 1, failed: [], folders_removed: 1, undone_at: null, moved_back: 0, undo_left: [] };
         runs = [run];
@@ -103,18 +103,18 @@ describe("organize files", () => {
     const v = new View();
     v.go("settings");
     render(Shell, { view: v, modules: ["library"] });
-    await screen.findByText("Missing files…");
-    expect(screen.queryByText("Organize files…")).toBeNull();
+    await screen.findByText("Clean up library…");
+    expect(screen.queryByText("Organize files automatically")).toBeNull();
   });
 
   it("previews, lets songs be left out, and moves only the rest", async () => {
     const v = new View();
-    v.go("organize");
+    v.openOrganize(null);
     render(Shell, { view: v, modules: ["library", "organize"] });
     expect(await screen.findByText("Otuka\\Mirror Lake\\03 Glass.mp3")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Organize now" }));
     expect(await screen.findByText((_, el) => el?.tagName === "P" && /2 to move · 5 already in place · 1 stay where they are/.test(el.textContent ?? ""))).toBeTruthy();
-    expect(screen.getByText("Its artists need review in Resolve metadata first.")).toBeTruthy();
+    expect(screen.getByText("Its artists need review in Clean up first.")).toBeTruthy();
     // Leave Paper out.
     const paper = screen.getByText("Paper").closest("li")!;
     await fireEvent.click(within(paper).getByRole("checkbox"));
@@ -125,18 +125,18 @@ describe("organize files", () => {
       expect(run?.body).toEqual({ scope: { kind: "library" }, pattern: "{artist}/{album}/{track} {title}", only: [7], remove_empty: true });
     });
     expect(await screen.findByText(/Moved 1 file and removed 1 empty folder/)).toBeTruthy();
-    expect(await screen.findByText("History")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "History" })).toBeTruthy();
   });
 
   it("turns organizing new downloads on with the layout on screen", async () => {
     const v = new View();
-    v.go("organize");
+    v.openOrganize(null);
     render(Shell, { view: v, modules: ["library", "organize"] });
-    const sw = await screen.findByRole("checkbox", { name: /Organize new downloads automatically/ });
+    const sw = await screen.findByRole("checkbox", { name: /Organize files automatically/ });
     await fireEvent.click(sw);
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith("/api/organize/settings"))?.body).toEqual({
-        auto_downloads: true,
+        auto: true,
         pattern: "{artist}/{album}/{track} {title}",
       }),
     );
@@ -147,7 +147,7 @@ describe("organize files", () => {
     v.openOrganize([7]);
     render(Shell, { view: v, modules: ["library", "organize"] });
     expect(await screen.findByText("1 selected song")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Organize now" }));
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith("/api/organize/preview"))?.body).toEqual({
         scope: { kind: "songs", ids: [7] },

@@ -5,7 +5,7 @@ use std::path::Path;
 use murmur_core::files;
 use murmur_core::names::{ARTIST_JOIN, FILE_ARTIST_JOIN};
 use murmur_core::tagedit::{self, Changes, Field};
-use murmur_core::{tracks, Database};
+use murmur_core::{song_edits, tracks, Database};
 use rusqlite::Connection;
 
 use crate::store::{self, Edit, Shown};
@@ -30,6 +30,54 @@ fn app_artists(v: &str) -> String {
     v.split(FILE_ARTIST_JOIN)
         .collect::<Vec<_>>()
         .join(ARTIST_JOIN)
+}
+
+/// The tags a file's folder or name can come from that the app doesn't show.
+fn for_folder(v: &tagedit::Values) -> [Option<&String>; 3] {
+    [Field::AlbumArtist, Field::Track, Field::Disc].map(|f| v.get(&f))
+}
+
+fn tags(t: &tracks::Track) -> tagedit::Values {
+    t.file_path
+        .as_deref()
+        .and_then(|p| tagedit::read(Path::new(p)).ok())
+        .unwrap_or_default()
+}
+
+/// Notes what the user changed, for auto-organize: only details a file's
+/// folder or name can come from.
+fn note(
+    conn: &Connection,
+    id: i64,
+    before: &Shown,
+    after: &Shown,
+    now: &tagedit::Values,
+    changes: &Changes,
+) -> rusqlite::Result<()> {
+    let changed = |f: Field| changes.get(&f).is_some_and(|v| now.get(&f) != v.as_ref());
+    if before != after
+        || [Field::AlbumArtist, Field::Track, Field::Disc]
+            .into_iter()
+            .any(changed)
+    {
+        song_edits::edited(conn, id)?;
+    }
+    let Some(line) = after.artist.as_deref() else {
+        return Ok(());
+    };
+    // The first artist as the editor lists them, else as the file does.
+    let listed = match changes.get(&Field::Artist) {
+        Some(v) => v.as_ref(),
+        None => now.get(&Field::Artist).filter(|v| app_artists(v) == line),
+    };
+    let first = listed.and_then(|v| v.split(FILE_ARTIST_JOIN).next());
+    if changed(Field::AlbumArtist) {
+        song_edits::chose_album_artist(conn, id, line, first.unwrap_or(line))?;
+    } else if after.artist != before.artist {
+        let over = now.get(&Field::AlbumArtist).map(String::as_str);
+        song_edits::pick_artists(conn, id, line, first.unwrap_or(line), over)?;
+    }
+    Ok(())
 }
 
 /// Writes the changes into the song's file, then into the app. The file goes
@@ -76,6 +124,7 @@ pub fn save(db: &Database, track_id: i64, changes: &Changes, batch: &str) -> Res
             tracks::file_changed_here(&tx, track_id, e.was, (e.size, e.modified_ns))?;
         }
         store::add(&tx, track_id, batch, &before, &after, edit.as_ref())?;
+        note(&tx, track_id, &before, &after, &now, changes)?;
         tx.commit()
     })();
     if let Err(e) = kept {
@@ -117,6 +166,7 @@ pub fn undo(db: &Database, e: &Edit) -> Result<(), String> {
             t.title
         ));
     }
+    let tags_before = tags(&t);
     let stamps = match (&e.file, t.file_path.as_deref()) {
         (Some(f), Some(p)) => Some((
             (f.size, f.modified_ns),
@@ -132,6 +182,9 @@ pub fn undo(db: &Database, e: &Edit) -> Result<(), String> {
             tracks::file_changed_here(&tx, e.track_id, was, now)?;
         }
         store::forget(&tx, e.id)?;
+        if e.before != e.after || for_folder(&tags_before) != for_folder(&tags(&t)) {
+            song_edits::undone(&tx, e.track_id)?;
+        }
         tx.commit()
     })()
     .map_err(|e| e.to_string())

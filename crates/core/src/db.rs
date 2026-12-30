@@ -54,6 +54,7 @@ impl Database {
         db.migrate("core", crate::tracks::MIGRATIONS)?;
         db.migrate("core.settings", crate::settings::MIGRATIONS)?;
         db.migrate("core.files", crate::files::MIGRATIONS)?;
+        db.migrate("core.left_out", crate::files::LEFT_OUT_MIGRATIONS)?;
         db.migrate("core.privacy", crate::privacy::MIGRATIONS)?;
         db.migrate("core.trash", crate::trash::MIGRATIONS)?;
         db.migrate("core.merge", crate::merge::MIGRATIONS)?;

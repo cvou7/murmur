@@ -100,7 +100,7 @@ fn is_music(p: &Path) -> bool {
 
 /// Every music file under `root`. Links to folders aren't followed, so a
 /// loop can't make the walk endless.
-fn walk(root: &Path, opts: &ScanOptions, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+pub(crate) fn walk(root: &Path, opts: &ScanOptions, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let excluded: Vec<String> = opts
         .exclude
         .iter()
@@ -297,7 +297,7 @@ pub fn swap_file(db: &Database, id: i64, path: &Path) -> Result<String, SwapErro
     murmur_core::files::take_back(&tx, &new)?;
     // Unless another song plays the old file: then scans still want it.
     if !others.iter().any(|p| path_key(p) == path_key(&old)) {
-        murmur_core::files::leave_out(&tx, &old)?;
+        murmur_core::files::leave_out(&tx, &old, murmur_core::files::LeftOut::Swapped(id))?;
     }
     tx.commit()?;
     Ok(old)

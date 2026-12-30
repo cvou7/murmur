@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.3.0
+
+### New
+- **Open at sign-in:** Settings > Startup can open Murmur when you sign in to Windows, minimized if you like. It doesn't start playing.
+- **Play from a cover:** point at a playlist or folder in your library and press the play button on its cover. It starts in the playlist's current sort, without opening it.
+- **Look up lyrics…:** in a song's menu or the lyrics in Now Playing, read what each lyrics site has and pick the one you want. Change the title or artist to search again, and **Undo** takes it back.
+- **Find songs by producer:** type a producer's name in search, or in the search box of a playlist, folder or Songs, to find what they produced. It shows "prod. …" when that's why a song is there.
+- **Organize files automatically:** the switch for new downloads now covers songs you edit too. Change a song's artist, album or title and its file moves to the matching folder, which is made if it doesn't exist. Undo the edit and the file goes back. It's off unless you turn it on; if you had it on for downloads, it stays on and covers edits as well.
+- **Delete the other file when merging duplicates:** a switch under **Duplicates** in **Clean up**, off by default, sends it to the Recycle Bin. Undo brings it back.
+- **Leftover files:** see music files on your computer that aren't in your library, and why. Delete them, add them back or leave them. It's under **Missing & leftover** in **Clean up**.
+
+### Better
+- **Add to playlist is a checklist:** every playlist has a box, ticked if the song is already in it. Click to add or take out; the menu stays open, so you can do several. Tick again, or press **Undo**, and the song goes back to its old spot. With several songs picked, a dash means only some are in that playlist, and clicking it adds the rest.
+- **Your library's top stays put:** the pages, the Playlists, Albums and Artists buttons, search and sort no longer scroll away with a long list. Only the list scrolls, in the side panel and in the expanded library.
+- **A simpler Library page:** everything that needs fixing is in one place, **Clean up**, with **Song details**, **Duplicates** and **Missing & leftover**. It takes over from Resolve metadata, Find duplicates and Library check. Organizing files is now done right in **Settings > Library**, and **Import…** is in your library's **+** menu.
+- **Lyrics for messy titles:** a song called "2010 justin bieber prod m8i" is now also looked up as "2010 Justin Bieber". Murmur leaves out producers, "free dl" and the like, reads reposts titled "Artist - Song", and tries the name a song was released under. Timed lyrics are used even if the upload is longer or shorter than the release; shift them in **Time it** if they're off. Your titles stay as they are, and remixes, slowed and sped up versions are left alone.
+- **Romaji and translation switches:** they take no room in the lyrics until you point at the **Lyrics** heading.
+- **One menu for the song playing:** right-click it in Now Playing, the queue or the player bar and you get the same menu, with everything a song has in a list plus **Locate playing song**, **Stop after this song** and **Sleep timer**. On the player bar it now opens from anywhere that isn't a button.
+- **Simpler song menu:** **Stop using file lyrics** is now only under **Settings > Lyrics**. **Use them again** and **Undo** are there too.
+- **Organize files:** the artist folder follows the artist you see in Murmur, even when you changed it with **Look up metadata**. Albums by several artists still stay together.
+- **Releases with several songs:** they get their own folder even when the release is named after one of its songs, so they no longer go to Singles. Album songs also get their track number from the album's own song list when the file has none. **Organize now** shows the changes first.
+- **Recommended songs** under a playlist stay the same, after a restart or changes to the playlist too, until you press **Refresh**. It shows 10 songs, with **Show more** for up to 20, and a song you add or turn down is replaced where it was.
+
+### Fixed
+- **Album pages in a narrow window:** the buttons move to a new line whole instead of being squeezed.
+- **Lyrics search results:** "now have no lyrics" no longer counts songs that never had any.
+- **Playing a sorted playlist:** double-clicking a playlist or folder in the library panel, or playing it from the command palette, now follows its sort, like the Play button.
+- **Recommendations:** for some songs YouTube Music answers with a few random ones. They're no longer offered as songs like it in Recommended songs, mixes or Autoplay.
+- **Songs downloaded again:** when a song's file was lost and you download it again, it's organized automatically like any new download.
+- **Dragging over folders:** the highlight in the library no longer flashes as you drag a playlist or folder past a folder's edge or arrow.
+
 ## 1.2.0
 
 ### New

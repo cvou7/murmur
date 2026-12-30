@@ -39,7 +39,7 @@ async fn status(State(o): State<Organizer>) -> Response {
         "presets": pattern::PRESETS,
         "pattern": o.saved_pattern(),
         "remove_empty": o.saved_remove_empty(),
-        "auto_downloads": o.auto(),
+        "auto": o.auto(),
         "folders": o.roots(),
         "runs": runs,
     }))
@@ -49,23 +49,21 @@ async fn status(State(o): State<Organizer>) -> Response {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsBody {
-    auto_downloads: bool,
-    /// The layout new downloads go into (the one on screen).
+    auto: bool,
+    /// The layout songs go into (the one on screen).
     pattern: Option<String>,
 }
 
-/// `PUT /api/organize/settings {auto_downloads, pattern}`: organize new
-/// downloads on their own, or stop.
+/// `PUT /api/organize/settings {auto, pattern}`: organize new
+/// downloads and edited songs on their own, or stop.
 async fn set_settings(State(o): State<Organizer>, b: Body<SettingsBody>) -> Response {
     let b = match body(b) {
         Ok(b) => b,
         Err(r) => return r,
     };
     let o2 = o.clone();
-    match tokio::task::spawn_blocking(move || o2.set_auto(b.auto_downloads, b.pattern.as_deref()))
-        .await
-    {
-        Ok(Ok(())) => Json(json!({ "auto_downloads": o.auto() })).into_response(),
+    match tokio::task::spawn_blocking(move || o2.set_auto(b.auto, b.pattern.as_deref())).await {
+        Ok(Ok(())) => Json(json!({ "auto": o.auto() })).into_response(),
         Ok(Err(m)) => error(StatusCode::BAD_REQUEST, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }

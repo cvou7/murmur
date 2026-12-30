@@ -31,6 +31,8 @@
   import type { AutoPlaylists } from "../lib/autoplaylists.svelte";
   import type { AutoPlaylist } from "../lib/autorules";
   import { autoPictureUrl } from "../lib/api";
+  import { usePlayer } from "../lib/player.svelte";
+  import CoverPlay from "./CoverPlay.svelte";
   import { openPage } from "../lib/open";
   import { useLayout } from "../lib/layout.svelte";
   import LayoutPiece from "./LayoutPiece.svelte";
@@ -94,14 +96,15 @@
     onToggleFolder?: (id: number, open: boolean) => void;
     /** Music files from the computer dropped on a playlist; absent when files can't be imported. */
     onFiles?: (files: File[], playlist: number) => void;
-    /** A double-click plays the playlist or folder; absent with playback off. */
-    onPlay?: (what: { playlist: number } | { folder: number }) => void;
+    /** Plays a playlist or folder (a double-click, or the button on a cover);
+     * absent with playback off. */
+    onPlay?: (what: { playlist: number } | { folder: number } | { auto: number }) => void;
     /** The saved site playlist showing, as `siteKey`. */
     activeSite?: string | null;
     /** Opens a saved site playlist's page; absent with search off (then
      * saved site playlists aren't shown at all). */
     onOpenSite?: (p: SitePlaylist) => void;
-    /** A double-click plays a saved site playlist. */
+    /** Plays a saved site playlist, the same ways. */
     onPlaySite?: (p: SitePlaylist) => void;
     /** Makes the user's own copy of a site playlist, in a folder or at the top. */
     onCopySite?: (p: SiteDetails, folder: number | null) => void;
@@ -125,6 +128,7 @@
   } = $props();
 
   const layout = useLayout();
+  const player = usePlayer();
   const allTabs = $derived<{ id: LibraryTab; label: string }[]>([
     ...(playlists || autos ? [{ id: "playlists" as const, label: "Playlists" }] : []),
     ...(browse
@@ -234,6 +238,23 @@
   /** Compact list: names with no picture. Compact grid: pictures with no name. */
   const pictured = $derived(style !== "compact-list");
   const named = $derived(!compact && style !== "compact-grid");
+
+  /** Covers have a play button, but not in the icon rail, where a click opens. */
+  const coverPlay = $derived(player != null && pictured && !compact);
+  /** Whether what's in the player was played from this list. */
+  function playedFrom(screen: "playlist" | "folder" | "autoplaylist" | "webplaylist", id: number | string, site?: string) {
+    const from = player?.view?.from as
+      | { screen?: string; playlist?: { id: number }; folder?: { id: number }; auto?: { id: number }; page?: { site: string; id: string } }
+      | undefined;
+    if (!player?.current || from?.screen !== screen) return false;
+    if (screen === "webplaylist") return from.page?.id === id && from.page.site === site;
+    return (screen === "autoplaylist" ? from.auto : from[screen])?.id === id;
+  }
+  /** Pauses or goes on with the list that's playing; starts any other. */
+  function pressPlay(here: boolean, start: () => void) {
+    if (here) void player?.toggle();
+    else start();
+  }
 
   let find = $state("");
   const needle = $derived(compact ? "" : find.trim().toLocaleLowerCase());
@@ -419,7 +440,7 @@
   const battles = useBattles();
 
   /** A playlist's or folder's right-click menu: Battle, and for a
-   * folder a new folder inside it and a move to another folder. */
+   * folder a new playlist or folder inside it and a move to another folder. */
   function rowMenu(e: MouseEvent, what: { playlist: number; name: string } | { folder: number; name: string }) {
     if (!playlists) return;
     const pl = playlists;
@@ -428,6 +449,17 @@
     if ("folder" in what) {
       const f = pl.folders.find((x) => x.id === what.folder);
       if (f) {
+        items.push({
+          label: "New playlist",
+          run: async () => {
+            const made = await pl.create(undefined, f.id);
+            if (made) {
+              onToggleFolder?.(f.id, true);
+              pl.naming = made.id;
+              onOpenPlaylist?.(made.id, made.name);
+            }
+          },
+        });
         items.push({
           label: "New folder",
           run: async () => {
@@ -521,7 +553,8 @@
 {#snippet playlistRow(p: PlaylistSummary, depth: number)}
   {@const isActive = active === "playlist" && activePlaylist === p.id}
   {@const c = playlistTile(p)}
-  <li>
+  {@const here = playedFrom("playlist", p.id)}
+  <li class="play-host">
     <button
       class:active={isActive}
       class:over={over === `p${p.id}`}
@@ -549,12 +582,26 @@
         </span>
       {/if}
     </button>
+    {#if coverPlay && onPlay && p.track_count > 0}
+      <CoverPlay
+        name={p.name}
+        playing={here && !!player?.view?.playing}
+        {grid}
+        {depth}
+        onClick={() => pressPlay(here, () => onPlay({ playlist: p.id }))}
+        onMenu={(e) => rowMenu(e, { playlist: p.id, name: p.name })}
+        onDragStart={(e) => panelDragStart(e, { playlist: p.id }, p.name)}
+        onDragEnd={panelDragEnd}
+        drop={`p${p.id}`}
+      />
+    {/if}
   </li>
 {/snippet}
 
 {#snippet autoRow(a: AutoPlaylist)}
   {@const isActive = active === "autoplaylist" && activeAuto === a.id}
-  <li>
+  {@const here = playedFrom("autoplaylist", a.id)}
+  <li class="play-host">
     <button
       class:active={isActive}
       aria-current={isActive ? "page" : undefined}
@@ -572,12 +619,22 @@
         </span>
       {/if}
     </button>
+    {#if coverPlay && onPlay && a.track_count}
+      <CoverPlay
+        name={a.name}
+        playing={here && !!player?.view?.playing}
+        {grid}
+        onClick={() => pressPlay(here, () => onPlay({ auto: a.id }))}
+        onMenu={(e) => autoMenu(e, a)}
+      />
+    {/if}
   </li>
 {/snippet}
 
 {#snippet siteRow(p: SitePlaylist, depth: number)}
   {@const isActive = activeSite === siteKey(p.site, p.site_id)}
-  <li>
+  {@const here = playedFrom("webplaylist", p.site_id, p.site)}
+  <li class="play-host">
     <button
       class:active={isActive}
       class:nested={depth > 0 && !compact}
@@ -608,6 +665,19 @@
         </span>
       {/if}
     </button>
+    {#if coverPlay && onPlaySite}
+      <CoverPlay
+        name={p.title}
+        playing={here && !!player?.view?.playing}
+        {grid}
+        {depth}
+        onClick={() => pressPlay(here, () => onPlaySite(p))}
+        onMenu={(e) => siteMenu(e, p)}
+        onDragStart={(e) => panelDragStart(e, { site: p.id }, p.title)}
+        onDragEnd={panelDragEnd}
+        drop={`s${p.id}`}
+      />
+    {/if}
   </li>
 {/snippet}
 
@@ -624,8 +694,10 @@
   {@const subfolders = playlists?.foldersIn(f.id) ?? []}
   {@const lists = listedIn(f.id)}
   {@const isActive = active === "folder" && activeFolder === f.id}
+  {@const here = playedFrom("folder", f.id)}
   <li>
-    <div class="folder-row">
+    <!-- The arrow is part of its folder: dropping on it files into it. -->
+    <div class="folder-row play-host" data-drop={`f${f.id}`}>
       <button
         class="folder"
         class:plain={!unfolds}
@@ -651,6 +723,19 @@
           </span>
         {/if}
       </button>
+      {#if coverPlay && onPlay}
+        <CoverPlay
+          name={f.name}
+          playing={here && !!player?.view?.playing}
+          {grid}
+          {depth}
+          onClick={() => pressPlay(here, () => onPlay({ folder: f.id }))}
+          onMenu={(e) => rowMenu(e, { folder: f.id, name: f.name })}
+          onDragStart={(e) => panelDragStart(e, { folder: f.id }, f.name)}
+          onDragEnd={panelDragEnd}
+          drop={`f${f.id}`}
+        />
+      {/if}
       {#if compact}<span class="caret" aria-hidden="true"><Icon name="forward" size="sm" /></span>{:else if unfolds}<button
         class="chevron"
         class:open
@@ -798,12 +883,13 @@
       {#if styles && !compact && !(nothing && !autoList.length)}
         <LibraryTools what="playlists" bind:find sortName={SORT_LABELS[sort]} onSort={sortMenu} />
       {/if}
+      <div class="scroll">
       {#if compact && nothing && !autoList.length}
         <!-- nothing to show in the rail -->
       {:else if nothing && !autoList.length}
         <p class="empty">Make a playlist with +, or from any song's menu.</p>
       {:else}
-        <ul class:grid class:tight={style === "compact-grid"} aria-label="Playlists">
+        <ul class="rows" class:grid class:tight={style === "compact-grid"} aria-label="Playlists">
           {#each found?.folders ?? topFolders as f (f.id)}
             {@render folderNode(f, 0)}
           {/each}
@@ -818,6 +904,7 @@
           <p class="empty">Nothing matches.</p>
         {/if}
       {/if}
+      </div>
     {:else if autos}
       <!-- Without the playlists module the auto playlists have a section of their own. -->
       <div class="section" role="group" aria-label="Auto playlists heading">
@@ -831,6 +918,7 @@
           <Icon name="plus" size="sm" />
         </button>
       </div>
+      <div class="scroll">
       {#if autoList.length}
         <ul aria-label="Auto playlists">
           {#each autoList as a (a.id)}
@@ -840,6 +928,7 @@
       {:else if !compact}
         <p class="empty">Make one with +: a playlist that fills itself from rules.</p>
       {/if}
+      </div>
     {/if}
     </div>
   {/if}
@@ -873,8 +962,15 @@
     /* Playlist rows a little smaller than the art size elsewhere. */
     --art-sm: var(--art-panel);
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    /* Only the rows scroll. The panel itself does when the window is too short
+       for its top part and a few rows. */
     overflow-y: auto;
     padding: var(--space-5) var(--space-3);
+  }
+  .panel > * {
+    flex-shrink: 0;
   }
   .head {
     display: flex;
@@ -909,6 +1005,30 @@
     color: var(--color-text-secondary);
   }
   .compact {
+    padding-inline: var(--space-2);
+  }
+  .panel.compact > .lists {
+    margin-inline: calc(var(--space-2) * -1);
+  }
+  .compact .lists > .section {
+    margin-inline: var(--space-2);
+  }
+  .compact .scroll {
+    padding-inline: var(--space-2);
+    /* A bar here would push the pictures off centre from what stays above. */
+    scrollbar-width: none;
+  }
+  .compact .browse {
+    --list-inset: var(--space-2);
+    padding-inline: var(--space-2);
+  }
+  .panel.listOnly > .lists {
+    margin-inline: calc(var(--space-2) * -1);
+  }
+  .listOnly .lists > .section {
+    margin-inline: var(--space-2);
+  }
+  .listOnly .scroll {
     padding-inline: var(--space-2);
   }
   .compact .head {
@@ -973,9 +1093,38 @@
   .tabs :global(.piece) {
     flex: 1 1 auto;
   }
-  /* Nothing of its own: the lists sit in the panel as if it weren't there. */
-  .lists {
-    display: contents;
+  /* The list's search and sort stay put; its rows take the rest and scroll,
+     out to the panel's edges so the scrollbar sits where the panel's did. */
+  .panel > .lists {
+    flex: 1 0 0;
+    min-height: calc(var(--row-height) * 3);
+    display: flex;
+    flex-direction: column;
+    margin: 0 calc(var(--space-3) * -1) calc(var(--space-5) * -1);
+  }
+  .lists > .section {
+    margin-inline: var(--space-3);
+  }
+  .lists > :global(.tools) {
+    padding-inline: calc(var(--space-3) * 2);
+  }
+  .scroll,
+  .browse {
+    --list-inset: var(--space-3);
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .browse {
+    padding-inline: var(--list-inset);
+  }
+  .scroll {
+    overflow-y: auto;
+    padding: 0 var(--space-3) var(--space-5);
+  }
+  .scroll > * {
+    flex-shrink: 0;
   }
   .section.over {
     background: var(--color-surface-active);
@@ -1053,6 +1202,16 @@
     font-size: var(--font-size-sm);
     color: var(--color-text-tertiary);
   }
+  /* Each row takes the drop over its half of the gap around it, so a drag
+     passing from row to row never falls between them and flashes. */
+  .rows li button:not(.chevron) {
+    position: relative;
+  }
+  .rows li button:not(.chevron)::after {
+    content: "";
+    position: absolute;
+    inset: calc(var(--space-1) / -2);
+  }
   /* A folder's contents sit one gap below it, like rows do below each other. */
   li > ul {
     margin-top: var(--space-1);
@@ -1092,8 +1251,14 @@
     background: var(--color-surface-active);
     color: var(--color-text);
   }
-  .folder-row {
+  .folder-row,
+  li.play-host {
     position: relative;
+  }
+  /* The row stays lit with the pointer on its cover's play button. */
+  .play-host:hover > button:not(.active, .over, .chevron) {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
   }
   .folder {
     padding-right: calc(var(--control-size) + var(--space-3));
