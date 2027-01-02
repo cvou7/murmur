@@ -67,6 +67,7 @@ async fn setup_with(more: &str) -> Setup {
         sound: Default::default(),
         catalog: Default::default(),
         artist_order: Default::default(),
+        shared_lists: Default::default(),
         parts: Default::default(),
     };
     let phones = murmur_subsonic::Subsonic::start(&ctx).unwrap();

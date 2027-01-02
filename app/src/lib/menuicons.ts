@@ -24,6 +24,7 @@ const RULES: readonly [RegExp, MenuIconName][] = [
   [/^Move to folder/, "folder"],
   [/^Top level/, "folder-out"],
   [/^(Show in folder|A folder)/, "folder-open"],
+  [/^(Share with friends|Join a shared playlist)/, "friends"],
   [/^Import playlist from link/, "link"],
   [/^Add a source/, "link"],
   [/^Add (an alias|a producer)/, "plus"],

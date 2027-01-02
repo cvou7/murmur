@@ -29,6 +29,8 @@ pub struct CoreContext {
     pub catalog: crate::catalog::CatalogSlot,
     /// The order of a list sorted by artist (the artists module says).
     pub artist_order: crate::artist_order::ArtistOrderSlot,
+    /// Playlists shared with friends (playlists provides, sharing asks).
+    pub shared_lists: crate::shared_lists::SharedListsSlot,
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

@@ -17,7 +17,7 @@ import type { Player } from "./player.svelte";
 import type { Playlists } from "./playlists.svelte";
 import type { Privacy } from "./privacy.svelte";
 import type { Ratings } from "./ratings.svelte";
-import { queueSong, songMenu, type SongRef } from "./songmenu";
+import { queueSong, songMenu, trackSong, type SongRef } from "./songmenu";
 import { get } from "./api";
 import type { Go } from "./goto";
 import type { ArtistKey, PlaylistRef, QueueItem, Release, Track } from "./types";
@@ -60,7 +60,7 @@ export function sitePage({ site, id }: ArtistKey): string | null {
 }
 
 export class EntityMenus {
-  open = $state<{ x: number; y: number; items: MenuEntry[] } | null>(null);
+  open = $state<{ x: number; y: number; items: MenuEntry[]; title?: string | null } | null>(null);
   #parts: MenuParts;
 
   constructor(parts: MenuParts) {
@@ -93,6 +93,25 @@ export class EntityMenus {
         end,
       }),
     );
+  }
+
+  /** One library song or a selection of them, with the list's own play and ending. */
+  async tracks(e: MouseEvent, ts: Track[], list: { play: () => void; end: MenuItem[]; title?: string | null }) {
+    const at = this.#at(e);
+    const { onArtist: _a, onRelease: _r, onPlaylist, onLocate: _l, libraryGo, artists: _, ...parts } = this.#parts;
+    const { library, playlists } = parts;
+    const one = ts.length === 1 ? ts[0] : null;
+    const items = songMenu(
+      ts.map((t) => trackSong(t, library)),
+      {
+        ...parts,
+        ...(one && libraryGo ? libraryGo(one) : {}),
+        inPlaylists: one && playlists && onPlaylist ? await playlists.inMenu(one.id, onPlaylist) : null,
+        play: list.play,
+        end: list.end,
+      },
+    );
+    if (items.length) this.open = { ...at, items, title: list.title };
   }
 
   /** Opens the Sound popup, set while its player bar button is hidden. */

@@ -76,9 +76,12 @@ jobs:
           app/node_modules/.bin/tauri signer sign --app-version "$version" installer/*-setup.exe
       - name: Write latest.json and the notes
         run: node app/scripts/latest-json.mjs installer
+      # Always the same name, so the newest one can be linked to.
+      - name: Pack the browser extension
+        run: git archive --format=zip --output=installer/murmur-browser-extension.zip HEAD:extension . ':(exclude)test' ':(exclude)package.json'
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION already has a release. Raise the version first."; exit 1; fi
-          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Murmur $VERSION" --notes-file installer/notes.md installer/*-setup.exe installer/latest.json
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Murmur $VERSION" --notes-file installer/notes.md installer/*-setup.exe installer/latest.json installer/murmur-browser-extension.zip

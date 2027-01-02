@@ -36,6 +36,7 @@ Signing during a build also reads the public key from `app/src-tauri/tauri.updat
 GitHub builds and signs it (`.github/workflows/release.yml`).
 
 1. Set the version (`app/src-tauri/tauri.conf.json`, `app/package.json`, the Cargo files), add its section to `CHANGELOG.md` (it becomes the release notes and the app's What's new screen; group it under `### New`, `### Better` and `### Fixed`, each line a short **bold name:** and then a few words), and get both into main.
+   When the browser extension changed, raise its own version in `extension/manifest.json` too. The release gets it as `murmur-browser-extension.zip`.
 2. On GitHub: Actions, Release, "Run workflow" on main. Approve the signing step when it asks.
 3. Releases: open the draft, look it over and press "Publish release". Installed copies are offered it from then on.
 

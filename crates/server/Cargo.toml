@@ -21,6 +21,7 @@ murmur-discovery = { path = "../discovery" }
 murmur-playback = { path = "../playback" }
 murmur-search = { path = "../search" }
 murmur-playlists = { path = "../playlists" }
+murmur-shared = { path = "../shared" }
 murmur-library = { path = "../library" }
 murmur-later = { path = "../later" }
 murmur-extension = { path = "../extension" }
@@ -58,6 +59,8 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+iroh = { workspace = true, features = ["test-utils"] }
+iroh-relay = { version = "1.7", default-features = false }
 lofty.workspace = true
 tempfile.workspace = true
 tower.workspace = true

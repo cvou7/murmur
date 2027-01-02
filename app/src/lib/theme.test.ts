@@ -50,7 +50,8 @@ describe("themes", () => {
                 failed.push(`${surface} #${r}${g}${b} ${JSON.stringify(tuning)}`);
             }
     expect(failed).toEqual([]);
-  });
+    // Thousands of looks: slow CI machines need more than the usual 5 seconds.
+  }, 30_000);
 
   it("show a main color as picked when text can read on it, and say when it had to move", () => {
     expect(look(choice({ theme: "custom", main: "#12343b" })).moved).toBeNull();

@@ -27,6 +27,7 @@
   import { usePrivacy } from "../lib/privacy.svelte";
   import { useBattles } from "../lib/battle.svelte";
   import { useLater } from "../lib/later.svelte";
+  import { deleteNote, endedNote, nameOf, useShared, withWhom } from "../lib/shared.svelte";
   import { usePlaylists } from "../lib/playlists.svelte";
   import { baseName, exportMessage, exportPlaylist } from "../lib/m3u";
   import { exportMurmur, unavailableNote } from "../lib/murmurplaylist";
@@ -92,6 +93,8 @@
   const artistPages = useArtists();
   // This screen exists only with the playlists module on.
   const playlists = usePlaylists()!;
+  // Null when the shared playlists module is off.
+  const shared = useShared();
 
   type Slot = { state: "loading" } | { state: "done"; data: Playlist } | { state: "error"; message: string };
   let slot = $state<Slot>({ state: "loading" });
@@ -155,6 +158,17 @@
     if (id != null && slot.state === "done") load(id, true);
   });
 
+  /** How it's shared with friends, if it is. */
+  const friends = $derived(shared?.of(id) ?? null);
+  const ended = $derived(shared?.ended(id) ?? null);
+  /** Shared by a friend to listen only: songs can't be added, moved or removed. */
+  const locked = $derived(id != null && playlists.locked.has(id));
+  /** Only the owner names a shared playlist. */
+  const nameNote = $derived.by(() => {
+    if (!friends || friends.mine) return null;
+    const owner = friends.people.find((x) => x.role == null);
+    return `Only ${owner ? nameOf(owner) : "the owner"} can change the name and description. The picture is just yours.`;
+  });
   const p = $derived(slot.state === "done" ? slot.data : null);
   /** The covers the header picture draws (lib/covergrid). */
   /** The picture the user chose, if there is one: it replaces the cover from the songs. */
@@ -253,7 +267,7 @@
   // Songs that left the playlist leave the selection.
   $effect(() => selection.keep(entries.map((e) => e.entry_id)));
   /** Rows move by dragging only in the playlist's own order, unfiltered. */
-  const reorderable = $derived(sort == null && q == null);
+  const reorderable = $derived(sort == null && q == null && !locked);
 
   function setSort(s: Sort | null) {
     if (id != null) view.setSort(sortKey, s);
@@ -279,7 +293,8 @@
   }
 
   /**
-   * Plays from that entry on, in the order shown (sorted, if it is). Play
+   * Plays what's shown from that entry on (sorted and narrowed by a search,
+   * if it is). Play
    * and Shuffle also set shuffle; a double-click leaves it.
    */
   function playHighlights() {
@@ -289,7 +304,7 @@
 
   function playFrom(entryId: number | null, shuffle?: boolean) {
     if (!player) return;
-    const list = ordered.filter((e) => playable(e.track) || (e.entry_id === entryId && e.track.source_url != null));
+    const list = shown.filter((e) => playable(e.track) || (e.entry_id === entryId && e.track.source_url != null));
     if (!list.length) return;
     if (shuffle !== undefined) player.setShuffle(shuffle);
     const start = shuffle
@@ -367,6 +382,7 @@
       items: [
         { label: "Edit details", icon: "edit" as const, run: () => (editing = true) },
         ...(p ? [playlists.folderMenu(p)] : []),
+        ...(p && shared ? [{ label: "Share with friends…", run: () => p && (shared.sharing = { id: p.id, name: p.name }) }] : []),
         ...(p && p.track_count > 0
           ? [
               { label: "Export as Murmur playlist…", icon: "export" as const, run: doExportMurmur },
@@ -392,7 +408,7 @@
    * where each was so Undo can put it back in the same place.
    */
   function removePicked(ids: number[]) {
-    if (!p) return;
+    if (!p || locked) return;
     const gone = new Set(ids);
     const restore = entries.flatMap((x, i) =>
       gone.has(x.entry_id) ? [{ track_id: x.track.id, position: i, added_at: x.added_at }] : [],
@@ -425,10 +441,7 @@
           : () => player?.playTracks(picked.filter((x) => playable(x.track)).map((x) => x.track.id)),
         // Only the playlist entries go: the songs stay in the library.
         end: [
-          {
-            label: "Remove from this playlist",
-            run: () => removePicked(ids),
-          },
+          ...(locked ? [] : [{ label: "Remove from this playlist", run: () => removePicked(ids) }]),
           // Songs can leave the library from here too; their files stay
           // unless the user turns on deleting them in the confirm.
           {
@@ -485,7 +498,7 @@
    * song is over it, like a playlist in the library panel. */
   const holding = $derived.by(() => {
     const d = dragging.current;
-    return p != null && d != null && !(d.kind === "tracks" && d.from?.playlist === p.id);
+    return p != null && !locked && d != null && !(d.kind === "tracks" && d.from?.playlist === p.id);
   });
   let adding = $state(false);
   /** The highlight is one rounded box behind the play row and the list. It is
@@ -617,6 +630,14 @@
       <p class="meta tabular">
         <span>{p.track_count.toLocaleString()} {p.track_count === 1 ? "song" : "songs"}</span>
         {#if length}<span>· {length}</span>{/if}
+        {#if friends && shared}
+          <span>·</span>
+          <button class="friends" onclick={() => (shared.sharing = { id: p.id, name: p.name })}>
+            <Icon name="friends" size="sm" />
+            {withWhom(friends) ? `Shared with ${withWhom(friends)}` : "Shared, nobody joined yet"}
+          </button>
+          {#if locked}<span>· You can only listen</span>{/if}
+        {/if}
       </p>
     {/if}
   </PageHead>
@@ -627,15 +648,21 @@
     {:else if slot.state === "error"}
       <p class="error" role="alert"><Said text={slot.message} /></p>
     {:else if p}
-      <MissingSongs playlist={p} {searchOn} />
+      {#if ended && shared}
+        <p class="ended" role="status">
+          <span>{endedNote(ended)}</span>
+          <button onclick={() => void shared.forget(ended).catch((e) => library.say(e))}>OK</button>
+        </p>
+      {/if}
+      {#if !locked}<MissingSongs playlist={p} {searchOn} />{/if}
       <div class="pinned">
         <StickyGlass />
       <div class="actions">
         {#if player && entries.length}
-          <button class="page-play" title="Play" aria-label={`Play ${name}`} onclick={() => playFrom(ordered[0]?.entry_id ?? null, false)}>
+          <button class="page-play" title="Play" aria-label={`Play ${name}`} disabled={!shown.length} onclick={() => playFrom(ordered[0]?.entry_id ?? null, false)}>
             <Icon name="play" filled />
           </button>
-          <button class="page-round" title="Shuffle" aria-label={`Shuffle ${name}`} onclick={() => playFrom(null, true)}>
+          <button class="page-round" title="Shuffle" aria-label={`Shuffle ${name}`} disabled={!shown.length} onclick={() => playFrom(null, true)}>
             <Icon name="shuffle" />
           </button>
         {/if}
@@ -775,7 +802,7 @@
         {#if q}<CreditsLeft {view} text={findText} none={!shown.length} />{/if}
       {/if}
       <!-- Set only with the discovery module on. -->
-      {#if library.startMix && entries.length && !view.recommendedOff}
+      {#if library.startMix && entries.length && !locked && !view.recommendedOff}
         {#key p.id}
           <Recommended playlist={p} trackIds={entries.map((e) => e.track.id)} {view} />
         {/key}
@@ -806,6 +833,7 @@
     onClear={() => void useSongsCover()}
     onSave={(n, d) => void saveDetails(n, d)}
     onClose={() => (editing = false)}
+    fixed={nameNote}
   />
 {/if}
 {#if menu}
@@ -814,7 +842,7 @@
 {#if confirming && p}
   <ConfirmDialog
     title={`Delete ${p.name}?`}
-    note="Only the playlist goes. Its songs stay in your library, and no files are deleted."
+    note={`Only the playlist goes. Its songs stay in your library, and no files are deleted.${friends ? ` ${deleteNote(friends)}` : ""}`}
     confirm="Delete playlist"
     onAnswer={answerDelete}
   />
@@ -842,6 +870,37 @@
 {/if}
 
 <style>
+  .friends {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  .friends:hover {
+    color: var(--color-text);
+    text-decoration: underline;
+  }
+  .ended {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    margin: 0 0 var(--space-4);
+    color: var(--color-text-secondary);
+  }
+  .ended button {
+    flex: none;
+    height: var(--button-height);
+    padding: 0 var(--space-5);
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-active);
+    color: var(--color-text);
+    font-weight: var(--font-weight-bold);
+  }
   .screen {
     flex: 1;
     min-height: 0;

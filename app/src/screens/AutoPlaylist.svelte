@@ -265,7 +265,7 @@
    * double-click leaves it. */
   function playFrom(trackId: number | null, shuffle?: boolean) {
     if (!player) return;
-    const list = ordered.filter((t) => playable(t) || (shuffle === undefined && t.id === trackId && t.source_url != null));
+    const list = shown.filter((t) => playable(t) || (shuffle === undefined && t.id === trackId && t.source_url != null));
     if (!list.length) return;
     if (shuffle !== undefined) player.setShuffle(shuffle);
     const start = shuffle
@@ -439,10 +439,10 @@
         <StickyGlass />
       <div class="actions">
         {#if player && songs.length > 0}
-          <button class="play" title="Play" aria-label={`Play ${name}`} onclick={() => playFrom(ordered[0]?.id ?? null, false)}>
+          <button class="play" title="Play" aria-label={`Play ${name}`} disabled={!shown.length} onclick={() => playFrom(shown[0]?.id ?? null, false)}>
             <Icon name="play" filled />
           </button>
-          <button class="round" title="Shuffle" aria-label={`Shuffle ${name}`} onclick={() => playFrom(null, true)}>
+          <button class="round" title="Shuffle" aria-label={`Shuffle ${name}`} disabled={!shown.length} onclick={() => playFrom(null, true)}>
             <Icon name="shuffle" />
           </button>
         {/if}

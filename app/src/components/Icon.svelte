@@ -83,7 +83,8 @@
     | "grip"
     | "eye"
     | "eye-off"
-    | "layout";
+    | "layout"
+    | "friends";
   let { name, size = "md", filled = false }: { name: Name; size?: "sm" | "md"; filled?: boolean } = $props();
 
   /** The crossed-out icons: another icon with a slash cut through it. */
@@ -135,6 +136,8 @@
     more: "M4.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M16.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
     plus: "M12 5v14M5 12h14",
     check: "M4.5 12.5l5 5L19.5 7",
+    // Two people: shared with friends.
+    friends: "M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 19.5a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18 13.6a6.5 6.5 0 0 1 3.5 5.9",
     artist: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20a7.5 7.5 0 0 1 15 0",
     external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
     // Sliders: search with more than words (Advanced search; Settings' old icon).

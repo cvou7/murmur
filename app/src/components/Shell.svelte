@@ -92,6 +92,9 @@
   import FindCopy from "./FindCopy.svelte";
   import { Metadata, provideMetadata } from "../lib/metadata.svelte";
   import EditLyrics from "./EditLyrics.svelte";
+  import SharePlaylist from "./SharePlaylist.svelte";
+  import JoinPlaylist from "./JoinPlaylist.svelte";
+  import { provideShared, Shared } from "../lib/shared.svelte";
   import ShareLyrics from "./ShareLyrics.svelte";
   import LookUpLyrics from "./LookUpLyrics.svelte";
   import TranslationDownload from "./TranslationDownload.svelte";
@@ -236,6 +239,9 @@
   // svelte-ignore state_referenced_locally
   const playlists = isOn(modules, "playlists") ? new Playlists(library, undo) : null;
   if (playlists) providePlaylists(playlists);
+  // svelte-ignore state_referenced_locally
+  const friendLists = playlists && isOn(modules, "shared") ? new Shared(library, playlists) : null;
+  if (friendLists) provideShared(friendLists);
   // svelte-ignore state_referenced_locally
   const autos = isOn(modules, "autoplaylists") ? new AutoPlaylists(library, undo) : null;
   if (autos) provideAutoPlaylists(autos);
@@ -407,6 +413,7 @@
     library.start();
     browserAdds?.start();
     void playlists?.load().then(() => setTimeout(() => void syncSites(), 5000));
+    friendLists?.start();
     autos?.load();
     later?.load();
     ratings?.load();
@@ -424,6 +431,7 @@
       layout.stop();
       library.stop();
       browserAdds?.stop();
+      friendLists?.stop();
       credits?.stop();
       resolve?.stop();
       discordPresence?.stop();
@@ -1534,6 +1542,14 @@
     <LookUpLyrics {lyrics} song={lyrics.lookingUp} />
   {/key}
 {/if}
+{#if friendLists?.sharing}
+  {#key friendLists.sharing.id}
+    <SharePlaylist shared={friendLists} playlist={friendLists.sharing} />
+  {/key}
+{/if}
+{#if friendLists?.joining}
+  <JoinPlaylist shared={friendLists} onOpen={(id, name) => view.openPlaylist({ id, name })} />
+{/if}
 {#if lyrics?.sharing}
   {#key lyrics.sharing}
     <ShareLyrics {lyrics} song={lyrics.sharing} />
@@ -1564,7 +1580,7 @@
   <BattleStart {battles} />
 {/if}
 {#if menus.open}
-  <RowMenu x={menus.open.x} y={menus.open.y} items={menus.open.items} onClose={() => (menus.open = null)} />
+  <RowMenu x={menus.open.x} y={menus.open.y} items={menus.open.items} title={menus.open.title} onClose={() => (menus.open = null)} />
 {/if}
 {#if player && player.view?.error && dismissedError !== player.view.error}
   <PlayerError

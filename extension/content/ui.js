@@ -19,7 +19,7 @@
     .more svg { width: 13px; height: 13px; }
     .mark { width: 15px; height: 15px; stroke: none; }
     .floating { position: fixed; right: 20px; bottom: 96px; z-index: 2147483000; box-shadow: 0 6px 24px rgba(0,0,0,.45); border-radius: 999px; }
-    .menu { position: fixed; z-index: 2147483001; min-width: 200px; max-width: 280px; max-height: 320px; overflow: auto; padding: 5px;
+    .menu { position: fixed; inset: auto; margin: 0; border: 0; min-width: 200px; max-width: 280px; max-height: 320px; overflow: auto; padding: 5px;
       border-radius: 10px; background: #141416; color: #e8e6e3; box-shadow: 0 0 0 1px #2e2e33, 0 10px 32px rgba(0,0,0,.5); }
     .menu button { width: 100%; height: 34px; padding: 0 10px; border-radius: 6px; font-weight: 500; }
     .menu button span { overflow: hidden; text-overflow: ellipsis; }
@@ -115,24 +115,35 @@
       menu = null;
       document.removeEventListener("pointerdown", away, true);
       document.removeEventListener("keydown", key, true);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
     }
     const away = (e) => e.target !== h && close();
     const key = (e) => e.key === "Escape" && close();
 
-    function open(rows) {
-      close();
-      menu = el("div", { class: "menu", role: "menu" }, ...rows);
-      root.append(menu);
+    /** Keeps the menu by its button. Something on the page may always be
+     * scrolling (a queue, a song's name), so that alone doesn't close it. */
+    function place() {
       const b = box.getBoundingClientRect();
       const m = menu.getBoundingClientRect();
       menu.style.left = `${Math.max(8, Math.min(b.left, innerWidth - m.width - 8))}px`;
       const below = b.bottom + 6 + m.height <= innerHeight - 8;
       menu.style.top = `${Math.max(8, below ? b.bottom + 6 : b.top - m.height - 6)}px`;
-      menu.querySelector("button")?.focus();
+    }
+
+    function open(rows) {
+      close();
+      // A popover is drawn over the whole window. Anywhere else, a player bar
+      // that is moved or clipped with CSS takes the menu along or cuts it off.
+      menu = el("div", { class: "menu", role: "menu", popover: "manual" }, ...rows);
+      root.append(menu);
+      menu.showPopover();
+      place();
+      menu.querySelector("button")?.focus({ preventScroll: true });
       document.addEventListener("pointerdown", away, true);
       document.addEventListener("keydown", key, true);
-      window.addEventListener("scroll", close, true);
+      window.addEventListener("scroll", place, true);
+      window.addEventListener("resize", place);
     }
 
     const row = (how, text, run) =>

@@ -35,6 +35,7 @@ impl Api {
             related: Default::default(),
             catalog: Default::default(),
             artist_order: Default::default(),
+            shared_lists: Default::default(),
             parts: Default::default(),
         };
         let none = PlaybackConfig {

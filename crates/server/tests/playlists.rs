@@ -27,6 +27,7 @@ fn app() -> (axum::Router, Arc<Database>) {
         related: Default::default(),
         catalog: Default::default(),
         artist_order: Default::default(),
+        shared_lists: Default::default(),
     };
     let playlists: Arc<dyn Module> = Arc::new(murmur_playlists::Playlists::start(&ctx).unwrap());
     let router = common::as_app(build_router(App {

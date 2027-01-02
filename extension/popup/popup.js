@@ -45,7 +45,7 @@ function connectScreen() {
         }
       },
     },
-    el("p", {}, "In Murmur, open Settings, find Browser extension and press Connect a browser. Then type the code here."),
+    el("p", {}, "In Murmur, open Settings > Devices and press Connect a browser. Then type the code here."),
     el("div", { className: "line" }, code, go),
     note,
     el("details", {}, el("summary", {}, "Murmur uses another port"), port),

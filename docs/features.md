@@ -34,6 +34,7 @@ What Murmur does, and where to find it.
 ## Playlists
 
 - Drag songs from any list onto a playlist, and playlists into folders. Folders can go inside folders.
+- **Shared playlists:** choose **Share with friends…** in a playlist's menu and send the invite code. A friend pastes it in **+ > Join a shared playlist…**. Everybody has a copy, changes arrive when two of you are online, and you choose who can edit.
 - **Auto playlists** fill themselves from rules, like "rated 8 or more" or "in no playlist". Press **+** in the library panel.
 - Each playlist's ⋯ menu can export it as M3U for other players, or as a Murmur playlist that also keeps links and pictures.
 
@@ -67,6 +68,10 @@ All of these are off until you turn them on under **Settings > Sharing**.
 - **ListenBrainz** is free. Paste the token from your ListenBrainz settings, and Murmur can send your plays and bring your history over.
 - **Last.fm** needs an API key, which Last.fm now only gives to paying members.
 - **Discord** can show what you're playing. Any song, playlist or folder can be left out.
+
+## From your browser
+
+A [browser extension](browser-extension.md) adds a Murmur button to YouTube, YouTube Music and SoundCloud. Connect it under **Settings > Devices**.
 
 ## Turning features off
 

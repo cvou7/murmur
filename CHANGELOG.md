@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+### New
+- **Shared playlists:** choose **Share with friends…** in a playlist's menu and send the invite code. Friends join from the library's **+** button, everybody keeps a copy, and you choose who can edit. Only song names and links are shared, never files.
+- **Browser extension:** a Murmur button on YouTube, YouTube Music and SoundCloud downloads a song, adds it to your library or a playlist, or saves a song, artist or album for later. Connect your browser once with a code from **Settings > Devices**. It can only add things, and websites can't reach Murmur. For Chrome, Edge, Brave and other Chromium browsers; **Settings > Devices** also shows how to get it.
+
+### Better
+- **Downloads:** pick several songs with Ctrl or Shift, then right-click or press **Delete** to remove them from your library, with or without their files. A removed song leaves the list, and **Undo** brings it back.
+
+### Fixed
+- **Playing from a search inside a list:** searching in a playlist, folder, auto playlist or Songs and playing a result now queues what the search shows, in that order, not the whole list. Play and Shuffle follow the search too.
+
 ## 1.3.0
 
 ### New

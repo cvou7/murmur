@@ -580,6 +580,54 @@ pub struct Imported {
     pub totals: Totals,
 }
 
+/// A hidden library row that only shows a song's name: no file, no link.
+fn keep_by_name(tx: &Connection, song: &Song) -> Result<i64> {
+    let (t, _) = tracks::insert_or_get(
+        tx,
+        &tracks::NewTrack {
+            source: tracks::UNAVAILABLE.into(),
+            title: text(Some(&song.title)).unwrap_or_else(|| "Untitled".into()),
+            artist: text(song.artist.as_deref()),
+            album: text(song.album.as_deref()),
+            duration: song.duration.filter(|d| d.is_finite() && *d > 0.0),
+            ..Default::default()
+        },
+    )?;
+    tracks::set_hidden(tx, &[t.id], true)?;
+    tx.execute(
+        "INSERT INTO playlist_unavailable (track_id, file_name) VALUES (?1, ?2)",
+        params![t.id, song.file_name.as_deref().and_then(base_name)],
+    )?;
+    Ok(t.id)
+}
+
+/// Songs a friend put in a shared playlist, found or added by the same rules
+/// as an import. Their library IDs, in the same order.
+pub(crate) fn bring_in(
+    conn: &Connection,
+    songs: &[murmur_core::shared_lists::SongRef],
+) -> Result<Vec<i64>> {
+    let lib = Library::load(conn)?;
+    songs
+        .iter()
+        .map(|s| {
+            let song = Song {
+                title: s.title.clone(),
+                artist: s.artist.clone(),
+                album: s.album.clone(),
+                duration: s.duration,
+                link: s.link.clone(),
+                ..Default::default()
+            };
+            Ok(match resolve(conn, &lib, &song)? {
+                Resolved::Existing(id) => id,
+                Resolved::New(new, _) => tracks::insert_or_get(conn, &new)?.0.id,
+                Resolved::Unavailable => keep_by_name(conn, &song)?,
+            })
+        })
+        .collect()
+}
+
 fn import_playlist(
     tx: &Connection,
     lib: &Library,
@@ -626,23 +674,7 @@ fn import_playlist(
             }
             Resolved::Unavailable => {
                 out.totals.unavailable += 1;
-                let (t, _) = tracks::insert_or_get(
-                    tx,
-                    &tracks::NewTrack {
-                        source: tracks::UNAVAILABLE.into(),
-                        title: text(Some(&song.title)).unwrap_or_else(|| "Untitled".into()),
-                        artist: text(song.artist.as_deref()),
-                        album: text(song.album.as_deref()),
-                        duration: song.duration.filter(|d| d.is_finite() && *d > 0.0),
-                        ..Default::default()
-                    },
-                )?;
-                tracks::set_hidden(tx, &[t.id], true)?;
-                tx.execute(
-                    "INSERT INTO playlist_unavailable (track_id, file_name) VALUES (?1, ?2)",
-                    params![t.id, song.file_name.as_deref().and_then(base_name)],
-                )?;
-                t.id
+                keep_by_name(tx, song)?
             }
         };
         let added_at = song

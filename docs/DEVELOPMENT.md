@@ -22,7 +22,7 @@ Modules depend only on `murmur-core`, never on each other. A module switched off
 
 ## Running the backend
 
-Needs [Rust](https://rustup.rs) 1.88 or newer (`rustup update`), and on PATH (or set in the config): [mpv](https://mpv.io) (playback; on Windows e.g. `winget install mpv` or `scoop install mpv`), [yt-dlp](https://github.com/yt-dlp/yt-dlp), ffmpeg with ffprobe, and Node or Deno (yt-dlp's JavaScript runtime for YouTube). The installer brings its own copies of all of these (see [Bundled tools](#bundled-tools)); a development build uses PATH.
+Needs [Rust](https://rustup.rs) 1.91 or newer (`rustup update`), and on PATH (or set in the config): [mpv](https://mpv.io) (playback; on Windows e.g. `winget install mpv` or `scoop install mpv`), [yt-dlp](https://github.com/yt-dlp/yt-dlp), ffmpeg with ffprobe, and Node or Deno (yt-dlp's JavaScript runtime for YouTube). The installer brings its own copies of all of these (see [Bundled tools](#bundled-tools)); a development build uses PATH.
 
 ```powershell
 cargo run --release -p murmur
@@ -63,12 +63,10 @@ App checks: `npm run lint` (design tokens: every color and size comes from `app/
 
 ## Browser extension
 
-Held back from 1.1, along with phone apps (Subsonic): the backend doesn't start either module (`BROWSER_AND_PHONES` in `crates/server/src/main.rs`).
-
-`extension/` adds a Murmur button to YouTube, YouTube Music and SoundCloud: download, add to library, add to playlist, save for later. It isn't in any extension store:
+`extension/` adds a Murmur button to YouTube, YouTube Music and SoundCloud: download, add to library, add to playlist, save for later. Installing and using it is in [Browser extension](browser-extension.md); each release has it as a zip. From the source:
 
 1. Open `chrome://extensions` (`edge://extensions` in Edge), turn on Developer mode, press **Load unpacked** and pick the `extension` folder.
-2. In Murmur, open Settings, find Browser extension and press **Connect a browser…**.
+2. In Murmur, open Settings > Devices and press **Connect a browser…**.
 3. Click Murmur's icon in the browser's toolbar and type the code.
 
 The button is in the row under a song, in the player bar on YouTube Music and SoundCloud, and in Share windows; when a site's layout has changed it floats in the corner. The toolbar icon has the same choices, the right-click menu works on links on any site, and Alt+right-click on a link downloads a song (or saves an artist or album for later) at once.
@@ -183,3 +181,12 @@ cargo test
 ```
 
 The integration tests in `crates/downloads/tests` run the whole job flow against a small fake yt-dlp, so they need no network or real tools. The playback tests in `crates/playback/tests` play generated WAV files through a real mpv with a silent audio output when mpv is installed, and skip those cases when it isn't.
+
+## Trying shared playlists on one PC
+
+`cargo run -p murmur --example two_murmurs` starts two backends with made-up songs that find each other through a relay on this PC; `--no-direct` lets only the relay through, as a strict VPN would. Nothing is kept. Open each in a browser from `app/`:
+
+```
+VITE_MURMUR_URL=http://127.0.0.1:8661 VITE_MURMUR_KEY=<the key it prints> npx vite --port 1420
+VITE_MURMUR_URL=http://127.0.0.1:8662 VITE_MURMUR_KEY=<the key it prints> npx vite --port 1421 --bypass-lock
+```

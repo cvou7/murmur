@@ -56,6 +56,14 @@ test("connecting tries both ports and keeps the key", async () => {
   await assert.rejects(setup({}).murmur.connect("1", "x"), { why: "offline" });
 });
 
+test("an installed Murmur without the extension doesn't keep a newer one from connecting", async () => {
+  const old = () => [403, { error: "browser extensions are not allowed" }];
+  const both = setup({ 8643: old, 8653: () => [200, { key: "k" }] });
+  await both.murmur.connect("123456", "Chrome");
+  assert.deepEqual(both.keys(), { 8653: "k" });
+  await assert.rejects(setup({ 8643: old }).murmur.connect("123456", "Chrome"), { message: /Update Murmur/ });
+});
+
 test("a key that stopped working is forgotten; a closed Murmur's isn't", async () => {
   const gone = setup({ 8643: () => [403, { error: "x" }] }, { 8643: "old" });
   await assert.rejects(gone.murmur.hello(), { why: "unconnected" });

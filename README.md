@@ -54,6 +54,7 @@ Murmur is a desktop music player for the library you already have and for everyt
 
 - **One search** for songs, artists, albums and playlists on YouTube Music and SoundCloud, and for songs by a line of their lyrics. Or paste a link.
 - **Stream or download.** Play right away, or save into your own library with tidied names.
+- **From your browser.** An [extension](docs/browser-extension.md) adds a Murmur button to YouTube, YouTube Music and SoundCloud.
 - **Playlists from anywhere.** Bring them in from YouTube, SoundCloud, Spotify and Apple Music links, and check the matches before anything is saved.
 - **Something new.** Artist pages, mixes, new releases and Autoplay when your queue ends.
 - **Coming from MusicBee?** Import your ratings, play counts and playlists.
@@ -97,6 +98,7 @@ Murmur tells you when there's an update. You can also open **Settings** and choo
 |---|---|
 | [Getting started](docs/getting-started.md) | Installing, the first run, importing from MusicBee, handy keys |
 | [Features](docs/features.md) | What Murmur does and where to find it |
+| [Browser extension](docs/browser-extension.md) | A Murmur button on YouTube, YouTube Music and SoundCloud |
 | [Backing up and moving](docs/moving-and-backup.md) | Keeping your library safe, or moving it to another computer |
 | [Questions and problems](docs/faq.md) | Common questions and fixes |
 | [What Murmur is and isn't](docs/scope.md) | What fits, worth a read before asking for a feature |
@@ -108,6 +110,7 @@ Murmur tells you when there's an update. You can also open **Settings** and choo
 - **Your folders are only read.** Murmur changes a file only if it downloaded it, or when you ask, for example by editing tags or organizing.
 - **Your library stays on your computer**, with its ratings, playlists and history.
 - **Online** is used to search and play, and to look up lyrics, pictures and song details. Lyrics are uploaded only when you press **Share**. Last.fm, ListenBrainz and Discord stay off until you turn them on.
+- **Shared playlists** connect to nothing until you share or join one. Friends get song names and links, never files. Your Murmurs connect straight to each other when they can, so friends could see your internet address; otherwise a public relay passes the data on, encrypted.
 - **Translation and lyric timing** run on your computer, after downloading their models the first time.
 
 Downloading from YouTube or SoundCloud is subject to those sites' terms and to copyright where you live. Only download what you're allowed to. Murmur isn't affiliated with any of the services named here.

@@ -10,12 +10,14 @@ pub mod folders;
 pub mod m3u;
 pub mod murmur;
 mod routes;
+mod shared;
 pub mod site;
 pub mod store;
 
 use std::sync::Arc;
 
 use murmur_core::module::{BoxFuture, ModuleHealth};
+use murmur_core::shared_lists::SharedListsSlot;
 use murmur_core::{CoreContext, Database, Module};
 
 pub const NAME: &str = "playlists";
@@ -23,6 +25,7 @@ pub const NAME: &str = "playlists";
 #[derive(Clone)]
 pub struct Playlists {
     db: Arc<Database>,
+    shared: SharedListsSlot,
 }
 
 impl Playlists {
@@ -33,7 +36,11 @@ impl Playlists {
             Ok(n) => tracing::info!(songs = n, "forgot unavailable songs no playlist holds"),
             Err(e) => tracing::warn!("couldn't tidy unavailable songs: {e}"),
         }
-        Ok(Playlists { db: ctx.db.clone() })
+        ctx.shared_lists.provide(Arc::new(shared::Access));
+        Ok(Playlists {
+            db: ctx.db.clone(),
+            shared: ctx.shared_lists.clone(),
+        })
     }
 }
 

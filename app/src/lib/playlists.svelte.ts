@@ -125,6 +125,14 @@ export class Playlists {
    */
   unavailable = $state<Record<number, string | null>>({});
 
+  /** Playlists the user can't change: a friend shares them to listen only. */
+  locked = $state.raw<ReadonlySet<number>>(new Set());
+
+  /** The playlists songs can be added to. */
+  get open(): PlaylistSummary[] {
+    return this.locked.size ? this.list.filter((p) => !this.locked.has(p.id)) : this.list;
+  }
+
   constructor(
     private library: Library,
     /** Where undoable edits are remembered; without it they are just done. */
@@ -940,7 +948,7 @@ export class Playlists {
    * nothing to tick from, so the items just add.
    */
   checklist(add: (p: PlaylistRef) => Promise<unknown>, songs: readonly (number | null | undefined)[] = []): MenuItem[] {
-    const items = this.list.map((p) => ({ p, item: { label: p.name, icon: "playlist" as const } }));
+    const items = this.open.map((p) => ({ p, item: { label: p.name, icon: "playlist" as const } }));
     if (!songs.length) return items.map(({ p, item }) => ({ ...item, run: () => void add(p) }));
 
     let ids = [...new Set(songs.filter((id): id is number => id != null))];

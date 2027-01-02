@@ -22,6 +22,7 @@ fn app() -> axum::Router {
         related: Default::default(),
         catalog: Default::default(),
         artist_order: Default::default(),
+        shared_lists: Default::default(),
     };
     let later = murmur_later::Later::start(&ctx).unwrap();
     axum::Router::new().nest("/api/later", later.router())

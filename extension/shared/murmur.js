@@ -13,6 +13,9 @@ export class Trouble extends Error {
 }
 
 const OFFLINE = "Murmur isn't running.";
+// What a Murmur without the extension module says to any extension.
+const NO_MODULE = "browser extensions are not allowed";
+const TOO_OLD = "This Murmur can't use the extension. Update Murmur, then try again.";
 const UNCONNECTED = "Connect this browser to Murmur first.";
 
 export class Murmur {
@@ -92,7 +95,8 @@ export class Murmur {
         await this.storage.set({ keys: { ...(await this.#keys()), [p]: r.json.key } });
         return true;
       }
-      trouble = new Trouble("failed", r.json?.error ?? "That didn't work.");
+      const why = r.json?.error ?? "That didn't work.";
+      trouble = new Trouble("failed", why === NO_MODULE ? TOO_OLD : why);
     }
     throw trouble;
   }

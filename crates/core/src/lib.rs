@@ -33,6 +33,7 @@ pub mod ready;
 pub mod related;
 pub mod same_song;
 pub mod settings;
+pub mod shared_lists;
 pub mod song_edits;
 pub mod sound;
 pub mod source_url;

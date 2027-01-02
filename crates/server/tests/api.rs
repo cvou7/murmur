@@ -55,6 +55,7 @@ fn app_with_bin(
         related: Default::default(),
         catalog: Default::default(),
         artist_order: Default::default(),
+        shared_lists: Default::default(),
     };
     let router = common::as_app(build_router(App {
         ctx,
@@ -960,6 +961,7 @@ async fn nothing_answers_without_the_key() {
             related: Default::default(),
             catalog: Default::default(),
             artist_order: Default::default(),
+            shared_lists: Default::default(),
         },
         modules: Arc::new(vec![]),
         bin: Arc::new(murmur_core::files::SystemBin),

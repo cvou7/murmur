@@ -306,6 +306,23 @@ describe("songs on a folder's page", () => {
     expect(v.playlist?.id).toBe(4);
   });
 
+  it("queues what a search shows, not the whole folder", async () => {
+    const { main } = await open();
+    await fireEvent.click(screen.getByRole("button", { name: "Search in Workout" }));
+    const box = screen.getByRole("textbox", { name: "Search in Workout" });
+    await fireEvent.input(box, { target: { value: "alpha" } });
+    const queued = () =>
+      calls.filter((c) => c.url.endsWith("/api/playback/play")).map((c) => (c.body as { items: unknown[] }).items);
+    await fireEvent.dblClick(within(main).getByText("Alpha"));
+    await waitFor(() => expect(queued()).toEqual([[{ track_id: 1 }]]));
+    await fireEvent.click(screen.getByRole("button", { name: "Play Workout" }));
+    await waitFor(() => expect(queued()).toEqual([[{ track_id: 1 }], [{ track_id: 1 }]]));
+    // Nothing found: nothing to play.
+    await fireEvent.input(box, { target: { value: "nothing like it" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play Workout" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Shuffle Workout" }).disabled).toBe(true);
+  });
+
   it("removes a song from the one playlist that holds it", async () => {
     const { main } = await open();
     await fireEvent.contextMenu(await within(main).findByText("Charlie"));
@@ -417,5 +434,77 @@ describe("double-clicking in the library panel", () => {
     await fireEvent.dblClick(await screen.findByRole("button", { name: /^Gym/ }));
     await new Promise((r) => setTimeout(r, 20));
     expect(calls.some((c) => c.url.includes("/api/playback"))).toBe(false);
+  });
+});
+
+describe("picking finished downloads", () => {
+  const FILES = [track(1, "Alpha", true), track(2, "Bravo", true)];
+  let gone: Set<number>;
+  beforeEach(() => {
+    gone = new Set();
+    const real = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const res = await real(input, init);
+        const one = url.match(/\/api\/tracks\/(\d+)/);
+        let body: unknown;
+        if (url.includes("/api/downloads/jobs"))
+          body = {
+            // A removed song's job stays, with its link to the song cut.
+            jobs: FILES.map((t) => ({
+              id: t.id,
+              url: t.source_url,
+              status: "done",
+              track_id: gone.has(t.id) ? null : t.id,
+              title: t.title,
+              source: "youtube",
+              attempts: 1,
+              duplicate: false,
+              updated_at: "2026-12-03T00:00:00Z",
+            })),
+          };
+        else if (one && init?.method === "DELETE") {
+          gone.add(Number(one[1]));
+          body = { undo: 100 + Number(one[1]), recycled: url.includes("recycle_file=true") };
+        } else if (one) body = FILES.find((t) => t.id === Number(one[1]));
+        else return res;
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+  });
+
+  const open = async () => {
+    const v = new View();
+    v.go("downloads");
+    render(Shell, { view: v, modules: MODULES });
+    await screen.findByRole("button", { name: "More for Bravo" });
+    return { alpha: await rowOf("Alpha"), bravo: await rowOf("Bravo") };
+  };
+  const deletes = () => calls.filter((c) => c.method === "DELETE").map((c) => c.url.replace(/^.*\/api/, "/api"));
+
+  it("removes the picked songs with Delete, keeping their files, and drops their rows", async () => {
+    const { alpha, bravo } = await open();
+    await fireEvent.click(alpha);
+    await fireEvent.click(bravo, { ctrlKey: true });
+    await fireEvent.keyDown(window, { key: "Delete" });
+    await screen.findByText("Remove 2 songs from your library?");
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(deletes()).toEqual(["/api/tracks/1?keep_file=true", "/api/tracks/2?keep_file=true"]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^More for/ })).toBeNull());
+  });
+
+  it("can delete their files too, from the menu", async () => {
+    const { alpha, bravo } = await open();
+    await fireEvent.click(alpha);
+    await fireEvent.click(bravo, { shiftKey: true });
+    await fireEvent.contextMenu(bravo);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("2 songs selected")).toBeTruthy();
+    await fireEvent.click(within(menu).getByRole("menuitem", { name: "Remove from library" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete files too…" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Delete files" }));
+    await waitFor(() => expect(deletes()).toEqual(["/api/tracks/1?recycle_file=true", "/api/tracks/2?recycle_file=true"]));
   });
 });

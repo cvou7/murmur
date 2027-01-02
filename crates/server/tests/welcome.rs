@@ -40,6 +40,7 @@ async fn offered_once_and_only_to_a_new_install() {
             related: Default::default(),
             catalog: Default::default(),
             artist_order: Default::default(),
+            shared_lists: Default::default(),
             sound: Default::default(),
         },
         modules: Arc::new(vec![]),

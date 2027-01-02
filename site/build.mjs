@@ -64,7 +64,7 @@ for (const f of ["base.css", "docs.css", "img"]) fs.cpSync(here + f, `${out}/${f
 }
 
 // ---- Docs ----
-const pages=[['getting-started','Getting started'],['features','Features'],['moving-and-backup','Backing up and moving'],['faq','Questions and problems'],['scope','What Murmur is and isn’t'],['whats-new','What’s new']];
+const pages=[['getting-started','Getting started'],['features','Features'],['browser-extension','Browser extension'],['moving-and-backup','Backing up and moving'],['faq','Questions and problems'],['scope','What Murmur is and isn’t'],['whats-new','What’s new']];
 // pictures shown under a heading: change the file here or replace it in img/
 const pics={'getting-started':{'Play something':['lib.webp','A playlist in Murmur with the playing song beside it']},features:{'Keeping it':['i-keep.webp','Murmur asking whether to download the songs just added'],'Finding music':['s-disc.webp','New releases in Discover'],'Playing it':['ly-english.webp','Lyrics in full screen with romaji and an English translation'],'Playlists':['i-list.webp','A playlist in the library'],'Ratings, battles and stats':['s-year.webp','A song at number one in Stats']}};
 const slug=s=>s.toLowerCase().replace(/<[^>]*>|&[^;]+;/g,'').replace(/[^\p{L}\p{N}\s-]/gu,'').trim().replace(/\s/g,'-');

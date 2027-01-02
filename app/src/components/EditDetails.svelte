@@ -18,6 +18,7 @@
     onClear,
     onSave,
     onClose,
+    fixed = null,
   }: {
     /** Without a description (an auto playlist) that field isn't shown. */
     item: { name: string; description?: string | null };
@@ -29,6 +30,8 @@
     onClear: () => void;
     onSave: (name: string, description: string) => void;
     onClose: () => void;
+    /** Why the name and description can't be changed, when they can't. */
+    fixed?: string | null;
   } = $props();
 
   // Starts from the playlist as it was when the dialog opened.
@@ -85,14 +88,15 @@
       <div class="fields">
         <label>
           <span>Name</span>
-          <input bind:this={nameInput} bind:value={name} maxlength="200" onkeydown={(e) => e.key === "Enter" && save()} />
+          <input bind:this={nameInput} bind:value={name} readonly={fixed != null} maxlength="200" onkeydown={(e) => e.key === "Enter" && save()} />
         </label>
         {#if described}
         <label>
             <span>Description</span>
-            <textarea bind:value={description} maxlength="1000" rows="4" placeholder="Add a description"></textarea>
+            <textarea bind:value={description} readonly={fixed != null} maxlength="1000" rows="4" placeholder="Add a description"></textarea>
           </label>
         {/if}
+        {#if fixed}<p class="fixed">{fixed}</p>{/if}
       </div>
     </div>
     <div class="buttons">
@@ -100,6 +104,10 @@
       <button class="primary" disabled={!valid} onclick={save}>Save</button>
     </div>
   </div>
+  <!-- In here, so it's above the dialog. -->
+  {#if menu}
+    <RowMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+  {/if}
 </div>
 
 <input
@@ -115,11 +123,12 @@
   }}
 />
 
-{#if menu}
-  <RowMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
-{/if}
-
 <style>
+  .fixed {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-tertiary);
+  }
   .backdrop {
     position: fixed;
     inset: 0;

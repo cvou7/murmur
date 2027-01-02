@@ -11,6 +11,7 @@
   // dropped on one), copied when dropped on "+", and its songs are added when
   // dropped on one of the user's playlists.
   import type { ScreenId, ScreenDef } from "../lib/modules";
+  import { deleteNote, useShared, withWhom } from "../lib/shared.svelte";
   import type { Playlists } from "../lib/playlists.svelte";
   import type { PlaylistFolder, PlaylistSummary, SitePlaylist } from "../lib/types";
   import { siteKey, type SiteDetails } from "../lib/playlists.svelte";
@@ -165,6 +166,9 @@
     else await playlists.removeFolder(what.folder);
   }
 
+  // Null when the shared playlists module is off.
+  const shared = useShared();
+  const deletingShared = $derived(deleting && "playlist" in deleting ? deleteNote(shared?.of(deleting.playlist) ?? null) : null);
   let deletingAuto = $state<AutoPlaylist | null>(null);
 
   /** A new one is made at once and opens, as a new playlist does; its rules
@@ -474,6 +478,8 @@
         items.push(pl.moveFolderMenu(f));
       }
     }
+    if (shared && "playlist" in what)
+      items.push({ label: "Share with friends…", run: () => (shared.sharing = { id: what.playlist, name: what.name }) });
     if (items.length) items.push(divider);
     items.push({ label: "folder" in what ? "Delete folder" : "Delete playlist", run: () => (deleting = what) });
     e.preventDefault();
@@ -544,6 +550,7 @@
         { label: "New folder", run: () => onCreateFolder?.() },
         ...(autos ? [{ label: "New auto playlist", icon: "autoplaylist" as const, run: () => void newAuto() }] : []),
         ...(onImportLink ? [{ label: "Import playlist from link…", run: () => onImportLink() }] : []),
+        ...(shared ? [{ label: "Join a shared playlist…", run: () => (shared.joining = true) }] : []),
         ...(onImport ? [{ label: "Import…", run: () => onImport() }] : []),
       ],
     };
@@ -554,6 +561,7 @@
   {@const isActive = active === "playlist" && activePlaylist === p.id}
   {@const c = playlistTile(p)}
   {@const here = playedFrom("playlist", p.id)}
+  {@const friends = shared?.of(p.id) ?? null}
   <li class="play-host">
     <button
       class:active={isActive}
@@ -578,7 +586,8 @@
       {#if named}
         <span class="text">
           <span class="name" title={p.name}>{p.name}</span>
-          {#if pictured}<span class="sub tabular">{p.track_count.toLocaleString()} {p.track_count === 1 ? "song" : "songs"}</span>{/if}
+          {#if pictured}<span class="sub tabular"
+            >{#if friends}<span class="from" title={withWhom(friends) ? `Shared with ${withWhom(friends)}` : "Shared"}><Icon name="friends" size="sm" /></span>{/if}{p.track_count.toLocaleString()} {p.track_count === 1 ? "song" : "songs"}</span>{/if}
         </span>
       {/if}
     </button>
@@ -883,6 +892,12 @@
       {#if styles && !compact && !(nothing && !autoList.length)}
         <LibraryTools what="playlists" bind:find sortName={SORT_LABELS[sort]} onSort={sortMenu} />
       {/if}
+      {#if shared?.pending.length && !compact}
+        <button class="joining" onclick={() => (shared.joining = true)}>
+          <Icon name="friends" size="sm" />
+          <span>{shared.pending.some((l) => l.status === "removed") ? "An invite code didn't work" : "Joining a shared playlist"}</span>
+        </button>
+      {/if}
       <div class="scroll">
       {#if compact && nothing && !autoList.length}
         <!-- nothing to show in the rail -->
@@ -951,13 +966,25 @@
     title={`Delete ${deleting.name}?`}
     note={"folder" in deleting
       ? "Only the folder goes. The playlists and folders in it move up one level, with all their songs."
-      : "Only the playlist goes. Its songs stay in your library."}
+      : `Only the playlist goes. Its songs stay in your library.${deletingShared ? ` ${deletingShared}` : ""}`}
     confirm={"folder" in deleting ? "Delete folder" : "Delete playlist"}
     onAnswer={answerDelete}
   />
 {/if}
 
 <style>
+  .joining {
+    border: none;
+    background: transparent;
+    text-align: left;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-secondary);
+  }
   .panel {
     /* Playlist rows a little smaller than the art size elsewhere. */
     --art-sm: var(--art-panel);

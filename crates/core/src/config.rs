@@ -21,6 +21,7 @@ port = 8643
 # data_dir = 'D:/Murmur'
 # Extra browser origins allowed to call the API. The Murmur desktop app is
 # always allowed. Every request also needs the key in config.key, beside this file.
+# The browser extension doesn't belong here: connect it in Settings.
 allowed_origins = []
 
 # Turn modules on or off. A module that is off is not loaded at all.
@@ -29,6 +30,9 @@ downloads = true
 playback = true
 search = true
 playlists = true
+# Share a playlist with friends: everybody has a copy, synced directly between the Murmurs.
+# Connects to nothing until you share a playlist or join one.
+shared = true
 library = true
 later = true
 ratings = true
@@ -68,6 +72,9 @@ organize = true
 # Shows the song playing on your Discord profile ("Listening to ..."), while Discord is
 # running on this PC. Off until you turn it on in Settings; needs your own application ID.
 discord = true
+# Lets the Murmur browser extension add songs, artists and albums from YouTube, YouTube
+# Music and SoundCloud pages. Nothing can connect until you connect a browser in Settings.
+extension = true
 # Backs up playlists, ratings, plays, settings and the rest of the app's data every day
 # (Settings > Backup), and restores them.
 backup = true

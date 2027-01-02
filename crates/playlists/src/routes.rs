@@ -61,7 +61,29 @@ pub fn router(p: Playlists) -> Router {
         .route("/{id}/export", post(export))
         .route("/{id}/murmur", get(murmur_text))
         .route("/{id}/export-murmur", post(export_murmur))
+        .layer(axum::middleware::from_fn_with_state(p.clone(), after))
         .with_state(p)
+}
+
+/// Tells whoever shares playlists that one may have changed.
+async fn after(
+    State(p): State<Playlists>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let reads = req.method() == axum::http::Method::GET;
+    let res = next.run(req).await;
+    if !reads && res.status().is_success() {
+        p.shared.changed();
+    }
+    res
+}
+
+/// Refuses to change the songs of a playlist a friend only lets the user
+/// listen to.
+fn songs_fixed(p: &Playlists, id: i64) -> Option<Response> {
+    let why = p.shared.limits(id).songs?;
+    Some(error(StatusCode::FORBIDDEN, why))
 }
 
 fn fail(e: Error) -> Response {
@@ -215,6 +237,9 @@ async fn edit(
         Ok(b) => b,
         Err(r) => return *r,
     };
+    if let Some(why) = p.shared.limits(id).details {
+        return error(StatusCode::FORBIDDEN, why);
+    }
     let conn = p.db.conn();
     let mut result = store::summary(&conn, id);
     if let Some(name) = &b.name {
@@ -366,6 +391,9 @@ async fn add(
     Path(id): Path<i64>,
     b: Result<Json<TrackIds>, JsonRejection>,
 ) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     let b = match body(b, r#"{"track_ids": [1, 2]}"#) {
         Ok(b) => b,
         Err(r) => return *r,
@@ -377,6 +405,9 @@ async fn add(
 }
 
 async fn remove_entry(State(p): State<Playlists>, Path((id, entry)): Path<(i64, i64)>) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     match store::remove(&mut p.db.conn(), id, entry) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(e),
@@ -395,6 +426,9 @@ async fn move_entry(
     Path((id, entry)): Path<(i64, i64)>,
     b: Result<Json<MoveTo>, JsonRejection>,
 ) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     match body(b, r#"{"to": <position>}"#) {
         Ok(b) => match store::move_entry(&mut p.db.conn(), id, entry, b.to) {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -417,6 +451,9 @@ async fn remove_entries(
     Path(id): Path<i64>,
     b: Result<Json<EntryIds>, JsonRejection>,
 ) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     let b = match body(b, r#"{"entry_ids": [1, 2]}"#) {
         Ok(b) => b,
         Err(r) => return *r,
@@ -444,6 +481,9 @@ async fn restore_entries(
     Path(id): Path<i64>,
     b: Result<Json<RestoreBody>, JsonRejection>,
 ) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     let b = match body(
         b,
         r#"{"items": [{"track_id": 1, "position": 0, "added_at": "..."}]}"#,
@@ -467,6 +507,9 @@ async fn set_order(
     Path(id): Path<i64>,
     b: Result<Json<EntryIds>, JsonRejection>,
 ) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     let b = match body(b, r#"{"entry_ids": [3, 1, 2]}"#) {
         Ok(b) => b,
         Err(r) => return *r,
@@ -494,6 +537,9 @@ async fn move_entries(
     Path(id): Path<i64>,
     b: Result<Json<MoveMany>, JsonRejection>,
 ) -> Response {
+    if let Some(no) = songs_fixed(&p, id) {
+        return no;
+    }
     let b = match body(b, r#"{"entry_ids": [1, 2], "slot": <position>}"#) {
         Ok(b) => b,
         Err(r) => return *r,

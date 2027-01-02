@@ -172,7 +172,7 @@
   /** Plays the song and queues the rest of the list after it, in the order shown. */
   function play(trackId: number) {
     if (!player) return;
-    const playableTracks = ordered.filter((t) => playable(t) || (t.id === trackId && t.source_url != null));
+    const playableTracks = shown.filter((t) => playable(t) || (t.id === trackId && t.source_url != null));
     const start = playableTracks.findIndex((t) => t.id === trackId);
     if (start < 0) return;
     player.playTracks(

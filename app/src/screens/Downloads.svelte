@@ -22,6 +22,9 @@
   import { usePlayer } from "../lib/player.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
+  import RemoveSongsDialog from "../components/RemoveSongsDialog.svelte";
+  import { Selection, onRowItself, selectionKeys, selectionTitle } from "../lib/selection.svelte";
+  import { hasFile } from "../lib/track";
 
   let jobs = $state<Job[]>([]);
   let tracks = $state<Record<number, Track>>({});
@@ -41,7 +44,10 @@
     try {
       const r = await get<{ jobs: Job[] }>(`/api/downloads/jobs?limit=${JOB_LIMIT}`);
       // Events that came in while the list loaded are kept (they're newer).
-      jobs = mergeJobs(r.jobs, jobs);
+      // A tie goes to the list: removing a song cuts its job's link without
+      // touching the job's time.
+      const fetched = new Map(r.jobs.map((j) => [j.id, j.updated_at]));
+      jobs = mergeJobs(r.jobs, jobs.filter((j) => j.updated_at > (fetched.get(j.id) ?? "")));
       loadError = null;
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e);
@@ -73,8 +79,29 @@
     }
   });
 
-  // A failed job that was retried is replaced by its retry.
-  const shown = $derived(hideRetried(jobs));
+  // A failed job that was retried is replaced by its retry. A finished one
+  // whose song has left the library goes too (Undo brings both back).
+  const shown = $derived(hideRetried(jobs).filter((j) => j.status !== "done" || j.track_id != null));
+
+  // Several rows can be picked, for the menu and the Delete key.
+  const selection = new Selection<number>();
+  const order = $derived(shown.map((j) => j.id));
+  $effect(() => selection.keep(order));
+
+  /** The library songs behind the picked rows, each once. */
+  function songsOf(jobIds: number[]): Track[] {
+    const picked = new Set(jobIds);
+    const ids = new Set(shown.filter((j) => picked.has(j.id) && j.track_id != null).map((j) => j.track_id as number));
+    return [...ids].map((id) => tracks[id]).filter((t) => t != null);
+  }
+
+  /** Songs waiting for "Remove from your library?". */
+  let removeAsk = $state<{ ids: number[]; withFiles: number } | null>(null);
+
+  function askRemove(ts: Track[]) {
+    if (!library || !ts.length) return;
+    removeAsk = { ids: ts.map((t) => t.id), withFiles: ts.filter(hasFile).length };
+  }
 
   onMount(() => {
     loadJobs();
@@ -120,17 +147,28 @@
   }
 
   /** Plays a finished download, with the other finished ones queued after it. */
-  function playJob(j: Job) {
-    if (!player || j.track_id == null) return;
+  function playTrack(trackId: number) {
+    if (!player) return;
     const ids = shown
       .filter((x) => x.status === "done" && x.track_id != null)
       .map((x) => x.track_id as number);
     const unique = [...new Set(ids)];
-    player.playTracks(unique, Math.max(0, unique.indexOf(j.track_id)), undefined, true);
+    player.playTracks(unique, Math.max(0, unique.indexOf(trackId)), undefined, true);
   }
 
+  /** The menu of the picked rows when the row is one of them, else of the row. */
   function jobMenu(e: MouseEvent, j: Job) {
-    void menus?.song(e, j.track_id != null ? { track_id: j.track_id, title: title(j) } : { url: j.url, title: title(j) });
+    const ts = songsOf(selection.target(j.id, order));
+    if (!ts.length) {
+      void menus?.song(e, j.track_id != null ? { track_id: j.track_id, title: title(j) } : { url: j.url, title: title(j) });
+      return;
+    }
+    const ids = ts.map((t) => t.id);
+    void menus?.tracks(e, ts, {
+      title: selectionTitle(ts.length),
+      play: () => (ts.length === 1 ? playTrack(ids[0]) : player?.playTracks(ids)),
+      end: [{ label: "Remove from library", run: () => askRemove(ts) }],
+    });
   }
 
   /** Streams the pasted link without downloading it. */
@@ -159,6 +197,15 @@
       return null;
     }
   })();
+
+  // A song removed, restored or changed anywhere: read the list and its songs again.
+  let seenVersion = library?.version;
+  $effect(() => {
+    if (!library || library.version === seenVersion) return;
+    seenVersion = library.version;
+    requested.clear();
+    void loadJobs();
+  });
 
   /** Whether cleaning changed what the app shows. */
   function cleaned(n: NameChanges): boolean {
@@ -245,13 +292,23 @@
     <p class="empty">Nothing downloaded yet. Paste a link above to start.</p>
   {:else}
     <ul class="jobs">
-      {#each shown as j (j.id)}
+      {#each shown as j, i (j.id)}
         {@const v = jobView(j)}
         {@const src = j.source ?? sourceFromUrl(j.url)}
         {@const playable = player != null && j.status === "done" && j.track_id != null}
-        <li class="job" oncontextmenu={(e) => jobMenu(e, j)} data-status={j.status} ondblclick={() => playable && playJob(j)}>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+        <li
+          class="job"
+          class:selected={selection.has(j.id)}
+          data-status={j.status}
+          data-row={i}
+          oncontextmenu={(e) => jobMenu(e, j)}
+          onmousedown={(e) => selection.sweep(e, i, order)}
+          onclick={(e) => onRowItself(e) && selection.click(e, j.id, order)}
+          ondblclick={(e) => onRowItself(e) && playable && playTrack(j.track_id!)}
+        >
           {#if playable}
-            <button class="cover-play" title="Play" aria-label={`Play ${title(j)}`} onclick={() => playJob(j)}>
+            <button class="cover-play" title="Play" aria-label={`Play ${title(j)}`} onclick={() => playTrack(j.track_id!)}>
               <Cover trackId={j.track_id} />
               <span class="overlay"><Icon name="play" filled /></span>
             </button>
@@ -312,11 +369,34 @@
               <span class="meta-text" class:done={v.kind === "done"}>{v.label}{v.kind === "done" && j.total_bytes ? ` · ${formatBytes(j.total_bytes)}` : ""}</span>
             {/if}
           </div>
+          {#if menus && j.track_id != null}
+            <button class="icon-button" title="More" aria-label={`More for ${title(j)}`} onclick={(e) => jobMenu(e, j)}>
+              <Icon name="more" size="sm" />
+            </button>
+          {:else if menus}
+            <span class="no-more"></span>
+          {/if}
         </li>
       {/each}
     </ul>
   {/if}
 </div>
+
+<svelte:window onkeydown={(e) => selectionKeys(e, selection, order, false, (ids) => askRemove(songsOf(ids)))} />
+
+{#if removeAsk}
+  <RemoveSongsDialog
+    count={removeAsk.ids.length}
+    withFiles={removeAsk.withFiles}
+    onAnswer={(yes, deleteFiles) => {
+      const ask = removeAsk;
+      removeAsk = null;
+      if (!yes || !ask) return;
+      selection.clear();
+      void library?.removeMany(ask.ids, ask.withFiles > 0 && !deleteFiles, deleteFiles);
+    }}
+  />
+{/if}
 
 <style>
   .screen {
@@ -461,6 +541,17 @@
   .job:hover {
     background: var(--color-surface-hover);
   }
+  .job.selected {
+    background: var(--color-surface-active);
+  }
+  .job.selected .pill {
+    background: var(--color-surface-hover);
+  }
+  /* Keeps the status column in line on rows with no menu button. */
+  .no-more {
+    flex: none;
+    width: var(--control-size);
+  }
   .text {
     flex: 1;
     min-width: 0;
@@ -530,6 +621,27 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .icon-button {
+    flex: none;
+    width: var(--control-size);
+    height: var(--control-size);
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--color-text-tertiary);
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease);
+  }
+  .job:hover .icon-button,
+  .icon-button:focus-visible {
+    opacity: 1;
+  }
+  .icon-button:hover {
+    color: var(--color-text);
+    background: var(--color-surface-active);
   }
   .ghost {
     display: inline-flex;

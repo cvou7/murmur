@@ -97,10 +97,10 @@ async fn terminated() {
     std::future::pending().await
 }
 
-/// The browser extension and phone apps are built but held back from this
-/// release: neither has been tried with a real browser or phone. `true` brings
-/// both back (with their lines in the default config and the changelog).
-const BROWSER_AND_PHONES: bool = false;
+/// Phone apps are built but held back from this release: they haven't been
+/// tried with a real phone. `true` brings them back (with their lines in the
+/// default config and the changelog).
+const PHONES: bool = false;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -150,6 +150,7 @@ async fn main() -> Result<()> {
         related: Default::default(),
         catalog: Default::default(),
         artist_order: Default::default(),
+        shared_lists: Default::default(),
     };
 
     let mut modules: Vec<Arc<dyn Module>> = Vec::new();
@@ -164,6 +165,10 @@ async fn main() -> Result<()> {
     }
     if config.module_enabled(murmur_playlists::NAME) {
         modules.push(Arc::new(murmur_playlists::Playlists::start(&ctx)?));
+        // Shares the playlists module's lists, so it comes after it.
+        if config.module_enabled(murmur_shared::NAME) {
+            modules.push(Arc::new(murmur_shared::Shared::start(&ctx)?));
+        }
     }
     if config.module_enabled(murmur_library::NAME) {
         let library = murmur_library::Library::start(&ctx)?;
@@ -221,7 +226,7 @@ async fn main() -> Result<()> {
     if config.module_enabled(murmur_discord::NAME) {
         modules.push(Arc::new(murmur_discord::Discord::start(&ctx)?));
     }
-    if BROWSER_AND_PHONES && config.module_enabled(murmur_extension::NAME) {
+    if config.module_enabled(murmur_extension::NAME) {
         modules.push(Arc::new(murmur_extension::Extension::start(&ctx)?));
     }
     if config.module_enabled(murmur_backup::NAME) {
@@ -263,7 +268,7 @@ async fn main() -> Result<()> {
         modules.push(Arc::new(discovery));
     }
     let mut phones = None;
-    if BROWSER_AND_PHONES && config.module_enabled(murmur_subsonic::NAME) {
+    if PHONES && config.module_enabled(murmur_subsonic::NAME) {
         let m = murmur_subsonic::Subsonic::start(&ctx)?;
         phones = Some(m.clone());
         modules.push(Arc::new(m));

@@ -1,14 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/downloads", "crates/playback", "crates/search", "crates/playlists", "crates/library", "crates/later", "crates/ratings", "crates/battle", "crates/credits", "crates/musicbee", "crates/lastfm", "crates/listenbrainz", "crates/artists", "crates/playlist-import", "crates/lyrics", "crates/discord", "crates/extension", "crates/metadata", "crates/tag-editor", "crates/backup", "crates/react", "crates/duplicates", "crates/autoplaylists", "crates/videos", "crates/palette", "crates/layout", "crates/stats", "crates/song-credits", "crates/sound", "crates/discovery", "crates/subsonic", "crates/highlights", "crates/server"]
+members = ["crates/core", "crates/downloads", "crates/playback", "crates/search", "crates/playlists", "crates/library", "crates/later", "crates/ratings", "crates/battle", "crates/credits", "crates/musicbee", "crates/lastfm", "crates/listenbrainz", "crates/artists", "crates/playlist-import", "crates/lyrics", "crates/discord", "crates/extension", "crates/metadata", "crates/tag-editor", "crates/backup", "crates/react", "crates/duplicates", "crates/autoplaylists", "crates/videos", "crates/palette", "crates/layout", "crates/stats", "crates/song-credits", "crates/sound", "crates/discovery", "crates/subsonic", "crates/highlights", "crates/shared", "crates/server"]
 # The desktop shell is its own workspace (it needs a web view to build).
 exclude = ["app/src-tauri"]
 
 [workspace.package]
-version = "1.3.0"
+version = "1.4.0"
 edition = "2021"
-# Locked dependencies (icu_* via url) need 1.88 or newer.
-rust-version = "1.88"
+# Locked dependencies (icu_* via url) need 1.88 or newer, iroh 1.91.
+rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
 
@@ -22,6 +22,8 @@ whatlang = "0.18"
 # kernel isn't proven on Windows.
 fxtranslate = { version = "0.5", default-features = false, features = ["lean-embed"] }
 sha2 = "0.10"
+# Direct, encrypted connections between friends' Murmurs (shared playlists).
+iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem", "portmapper"] }
 flate2 = "1"
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
@@ -62,4 +64,9 @@ opt-level = 3
 opt-level = 3
 # Translating lyrics too: about 35 times slower without.
 [profile.dev.package.fxtranslate]
+opt-level = 3
+# Checking signatures on a long shared playlist: seconds without.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
 opt-level = 3

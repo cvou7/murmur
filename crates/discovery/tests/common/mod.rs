@@ -177,6 +177,7 @@ pub fn app() -> App {
         related,
         catalog,
         artist_order: Default::default(),
+        shared_lists: Default::default(),
         sound: Default::default(),
     };
     let d = murmur_discovery::Discovery::start(&ctx)

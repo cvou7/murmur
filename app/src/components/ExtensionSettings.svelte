@@ -4,7 +4,10 @@
   // with the module on.
   import { onMount } from "svelte";
   import Loading from "./Loading.svelte";
+  import { openLink } from "../lib/open";
   import { ApiError, del, get, post } from "../lib/api";
+
+  const HOW = "https://cvou7.github.io/murmur/docs/browser-extension.html";
 
   interface Browser {
     id: number;
@@ -107,6 +110,7 @@
     {:else}
       <div class="actions">
         <button class="ghost" onclick={() => void connect()}>Connect a browser…</button>
+        <button class="ghost" onclick={() => void openLink(HOW)}>Get the extension</button>
         {#if note}<span class="detail" role="status">{note}</span>{/if}
       </div>
     {/if}
